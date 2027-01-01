@@ -46,7 +46,7 @@ pub struct GpuData {
 
 /// One ambient source's contribution to a single archive minute. The
 /// minute's timestamp is supplied by the writer, not carried per row -
-/// see [`crate::database::ambient_archive::insert_from_pool`].
+/// see [`crate::database::native_database::ambient_archive::insert`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct AmbientData {
   /// Sensor Source Label the reading is attributed to.

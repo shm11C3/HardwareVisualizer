@@ -9,7 +9,7 @@
 //! CPU-side query to carry a shape it has no use for.
 //!
 //! Periods of 30 days and below read `FAN_ARCHIVE` directly through
-//! `archive_queries::select_fan_archive_series`, matching how the other
+//! `native_database::fan_archive::select_fan_archive_series`, matching how the other
 //! lanes route those windows.
 //!
 //! A fan-day the rollup has no row for is simply absent: the caller renders

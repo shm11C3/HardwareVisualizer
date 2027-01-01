@@ -1,11 +1,5 @@
-//! The DATA_ARCHIVE family against a finalized native database.
-//!
-//! These run *beside* [`crate::database::hardware_archive`] and
-//! [`crate::database::archive_queries::select_data_archive_series`],
-//! not instead of them, for the reason given in
-//! [`super::process_stats`]: SQLite stays authoritative, and keeping both
-//! callable is what lets a test put one fixture through each path and compare
-//! the answers bit for bit.
+//! The `DATA_ARCHIVE` table: one row per minute with the readings of the whole
+//! machine.
 
 use chrono::{DateTime, Duration, Utc};
 use duckdb::types::Value;
@@ -24,24 +18,16 @@ use crate::database::archive_queries::{
 
 const TABLE: &str = "DATA_ARCHIVE";
 
-/// The measurement columns whose SQLite declaration is INTEGER but whose
-/// writers bind `Option<f32>`, so a finalized archive holds both storage
-/// classes in them as `UNION(i BIGINT, r DOUBLE)`. Every other measurement
-/// column is single-class DOUBLE in the stable schema.
+/// The measurement columns the schema holds as `UNION(i BIGINT, r DOUBLE)`.
+///
+/// 1.x declared them INTEGER in SQLite and wrote `Option<f32>` into them, so its
+/// database held integers and reals in one column, and a converted one still
+/// does. Every other measurement column is a DOUBLE.
 const TAGGED_COLUMNS: [&str; 6] = [
   "cpu_avg", "cpu_max", "cpu_min", "ram_avg", "ram_max", "ram_min",
 ];
 
-/// The native equivalent of the SQLite query's `CAST(<column> AS REAL)`.
-///
-/// The SQLite series queries cast every cell to REAL *before* aggregating, so
-/// the mixed storage classes of a tagged column are already reduced to binary64
-/// by the time SQLite sums or compares them. Extracting the union's members and
-/// converting the integer one the same way reproduces that exactly - including
-/// the rounding an integer beyond 2^53 undergoes, which both engines perform as
-/// one IEEE conversion. It is deliberately *not* an exact integer/real
-/// comparison: reproducing the source means reproducing the cast the source
-/// query performs.
+/// A tagged column as a DOUBLE, whichever member holds the value.
 pub(super) fn union_member_expression(column: &str) -> String {
   let name = quote_identifier(column);
   format!(
@@ -49,8 +35,6 @@ pub(super) fn union_member_expression(column: &str) -> String {
   )
 }
 
-/// Every other DATA_ARCHIVE measurement column is single-class DOUBLE, which is
-/// already what `CAST(... AS REAL)` would produce.
 pub(super) fn value_expression(column: &str) -> String {
   if TAGGED_COLUMNS.contains(&column) {
     union_member_expression(column)
@@ -59,18 +43,12 @@ pub(super) fn value_expression(column: &str) -> String {
   }
 }
 
-/// SQLite's INTEGER-affinity rule, which is why these columns hold two storage
-/// classes at all.
+/// The integer a reading in a tagged column is stored as, if it is one exactly.
+/// `-0.0` is the integer 0.
 ///
-/// A value bound to an INTEGER-affinity column is stored as an INTEGER when it
-/// is an exact integer that survives the round trip, and as a REAL otherwise.
-/// That is not a legacy quirk the writers outgrew: `Option<f32>` readings go
-/// through it on every write today, which is why a finalized archive holds
-/// integers in `cpu_avg` beside binary64 readings. `-0.0` converts (SQLite
-/// compares the round-tripped value, and `0.0 == -0.0`), so a negative zero
-/// reading is stored as the integer 0 - measured, not assumed, in
-/// `duckdb_data_archive`.
-pub(super) fn sqlite_integer_affinity(value: f64) -> Option<i64> {
+/// This is the rule of an INTEGER column in SQLite, kept so that the new rows
+/// have the same form as the converted ones.
+pub(super) fn exact_integer(value: f64) -> Option<i64> {
   if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&value) {
     return None;
   }
@@ -81,20 +59,15 @@ pub(super) fn sqlite_integer_affinity(value: f64) -> Option<i64> {
 /// The placeholder and bound parameter for one reading going into a tagged
 /// column, under the rule above.
 ///
-/// NaN is decided first, and not by the affinity rule: SQLite has no NaN, so
-/// there is no class for the rule to choose between - the reading is absent
-/// (see [`super::binding`]). `±Infinity` is a value in both engines and takes
-/// the ordinary path.
+/// A NaN is an absent reading (see [`super::binding`]). `±Infinity` is a value.
 pub(super) fn tagged_reading_placeholder(
   reading: f32,
   parameters: &mut Vec<Value>,
 ) -> String {
-  // The same widening sqlx performs when it binds an `f32`, so the value the
-  // rules below see is the value SQLite sees.
   let Some(value) = sqlite_real_binding(f64::from(reading)) else {
     return "NULL".to_owned();
   };
-  match sqlite_integer_affinity(value) {
+  match exact_integer(value) {
     Some(integer) => {
       parameters.push(Value::BigInt(integer));
       "union_value(i := CAST(? AS BIGINT))".to_owned()
@@ -106,21 +79,10 @@ pub(super) fn tagged_reading_placeholder(
   }
 }
 
-/// Insert one archived minute, stamped with the write cycle's own `timestamp`,
-/// the same boundary and the same shared instant as
-/// [`crate::database::hardware_archive::insert`].
+/// Insert one archived minute, stamped with the write cycle's own `timestamp`.
 ///
-/// The stored bytes are the ones sqlx stores for the same `DateTime<Utc>`, and
-/// the derived `__hv_timestamp_epoch_ms` key is what finalization would have
-/// derived from those bytes, because it comes from the same oracle (see
-/// [`super::write_stamp`]), so a row written here is indistinguishable from a
-/// converted one.
-///
-/// A reading going into one of the INTEGER-declared columns is stored in the
-/// class SQLite's affinity rule would have given it (see
-/// [`sqlite_integer_affinity`]), and a NaN reading is stored as the gap SQLite
-/// stores (see [`super::binding`]), so the row is the row the SQLite writer
-/// would have produced rather than one that merely reads back the same.
+/// Every table of the cycle gets the same instant, so the rows of one snapshot
+/// never land in adjacent buckets.
 pub async fn insert(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -194,9 +156,7 @@ pub async fn insert(
 /// parameter, because a tagged column's non-null values go in through
 /// `union_value` and a NULL union is not a union of a NULL member.
 ///
-/// A NaN reading is absent too, for the reason [`super::binding`] measures:
-/// SQLite stores a bound NaN as NULL, so an archive that recorded one as a
-/// number would answer a reading where the SQLite archive answers a gap.
+/// A NaN reading is absent too (see [`super::binding`]).
 fn reading_placeholder(
   column: &str,
   reading: Option<f32>,
@@ -211,20 +171,14 @@ fn reading_placeholder(
   let Some(value) = sqlite_real_binding(f64::from(reading)) else {
     return "NULL".to_owned();
   };
-  // A REAL-affinity column keeps the binary64 bits sqlx would have stored -
-  // with one exception. SQLite writes a REAL whose value is an exact integer
-  // using an integer serial type and reads it back through that integer, so a
-  // negative zero comes back as `+0.0` (measured: `typeof(r), r` over a REAL
-  // column holding `-0.0` answers `real|0.0`). It is the only value the round
-  // trip changes, and reproducing it is what makes the stored bits equal.
+  // A negative zero is stored as a plain one, as in the converted rows.
   parameters.push(Value::Double(if value == 0.0 { 0.0 } else { value }));
   "?".to_owned()
 }
 
 /// Delete rows older than the Retention Period, returning how many went.
 ///
-/// The membership rule is SQLite's byte-wise text comparison, reproduced for
-/// the reason spelled out in [`super::process_stats::delete_old_data`].
+/// The comparison is byte-wise on the stored text.
 ///
 /// The minutes in `kept` stay, whatever their age.
 pub async fn delete_old_data(
@@ -244,15 +198,10 @@ pub async fn delete_old_data(
     .await
 }
 
-/// The native form of
-/// [`crate::database::archive_queries::select_data_archive_series`].
+/// One column over a range, as one point per bucket.
 ///
-/// The range membership stays a byte-wise text comparison because that is what
-/// the SQLite query performs: `timestamp` has NUMERIC affinity, the rendered
-/// bound is not a number, so the comparison runs under BINARY collation and a
-/// caller's spelling selects exactly the stored spellings it selects today.
-/// Only the bucket grid moves to the derived epoch key, which is where the
-/// SQLite query itself leaves text behind for `strftime`.
+/// The rows are found by a byte-wise comparison of their stored text and put in
+/// their bucket by the derived epoch key.
 pub async fn select_data_archive_series(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -278,6 +227,9 @@ pub async fn select_data_archive_series(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::archive_data::HardwareData;
+  use crate::database::archive_queries::{ArchiveBucketTimestamp, ArchiveSeriesError};
+  use crate::database::test_database::{TestDatabase, empty_minute, steady, utc};
 
   #[test]
   fn only_the_mixed_class_columns_extract_union_members() {
@@ -307,10 +259,8 @@ mod tests {
     assert_eq!(parameters, vec![Value::Double(0.5)]);
   }
 
-  /// The rule SQLite applies on the way in, including the negative zero that
-  /// is the reason a test noticed the writers needed it at all.
   #[test]
-  fn an_integral_reading_takes_the_class_sqlite_affinity_gives_it() {
+  fn a_whole_reading_in_a_tagged_column_is_stored_as_an_integer() {
     let mut parameters = Vec::new();
     assert_eq!(
       reading_placeholder("cpu_avg", Some(-0.0), &mut parameters),
@@ -318,15 +268,14 @@ mod tests {
     );
     assert_eq!(parameters, vec![Value::BigInt(0)]);
 
-    assert_eq!(sqlite_integer_affinity(2.0), Some(2));
-    assert_eq!(sqlite_integer_affinity(-0.0), Some(0));
-    assert_eq!(sqlite_integer_affinity(0.5), None);
-    assert_eq!(sqlite_integer_affinity(f64::from(f32::MAX)), None);
-    assert_eq!(sqlite_integer_affinity(f64::NAN), None);
-    assert_eq!(sqlite_integer_affinity(f64::INFINITY), None);
+    assert_eq!(exact_integer(2.0), Some(2));
+    assert_eq!(exact_integer(-0.0), Some(0));
+    assert_eq!(exact_integer(0.5), None);
+    assert_eq!(exact_integer(f64::from(f32::MAX)), None);
+    assert_eq!(exact_integer(f64::NAN), None);
+    assert_eq!(exact_integer(f64::INFINITY), None);
 
-    // A REAL-affinity column is untouched by the rule, except that it cannot
-    // hold a negative zero either.
+    // A DOUBLE column is untouched by the rule, except for the negative zero.
     let mut parameters = Vec::new();
     assert_eq!(
       reading_placeholder("cpu_temperature_avg", Some(2.0), &mut parameters),
@@ -338,17 +287,13 @@ mod tests {
     );
     assert_eq!(parameters, vec![Value::Double(2.0), Value::Double(0.0)]);
     let Value::Double(stored) = parameters[1] else {
-      panic!("a REAL-affinity reading must bind as a double");
+      panic!("a reading of a DOUBLE column must bind as a double");
     };
     assert!(stored.is_sign_positive());
   }
 
-  /// A NaN reading is a gap in both paths, because that is what SQLite stores;
-  /// an infinite one is a value in both, because that is what SQLite stores
-  /// too. Deciding NaN before the affinity rule is what keeps the second claim
-  /// from swallowing the first.
   #[test]
-  fn a_nan_reading_is_absent_in_both_paths_and_an_infinite_one_is_not() {
+  fn a_nan_reading_is_absent_and_an_infinite_one_is_not() {
     for column in ["cpu_avg", "cpu_temperature_avg"] {
       let mut parameters = Vec::new();
       assert_eq!(
@@ -383,5 +328,272 @@ mod tests {
         "{column}"
       );
     }
+  }
+
+  impl TestDatabase {
+    async fn data_series(
+      &self,
+      column: DataArchiveColumn,
+      (start, end): (&str, &str),
+      bucket_width_ms: i64,
+      bucket_timestamp: ArchiveBucketTimestamp,
+    ) -> Vec<ArchiveSeriesPoint> {
+      let window = NativeSeriesWindow {
+        start: &utc(start),
+        end: &utc(end),
+        bucket_width_ms,
+        bucket_timestamp,
+      };
+      select_data_archive_series(self, NativeCancellation::new(), column, window)
+        .await
+        .unwrap()
+    }
+
+    /// The values of the minutes from `start` to `end`.
+    async fn minutes(
+      &self,
+      column: DataArchiveColumn,
+      range: (&str, &str),
+    ) -> Vec<Option<f64>> {
+      let series = self
+        .data_series(column, range, 60_000, ArchiveBucketTimestamp::Start)
+        .await;
+      series.into_iter().map(|point| point.value).collect()
+    }
+  }
+
+  fn reading(avg: f32, max: f32, min: f32) -> HardwareData {
+    HardwareData {
+      avg: Some(avg),
+      max: Some(max),
+      min: Some(min),
+    }
+  }
+
+  #[tokio::test]
+  async fn every_column_answers_with_its_own_reading() {
+    let database = TestDatabase::open().await;
+    let row = HardwareArchiveRow {
+      cpu: reading(1.0, 2.0, 3.0),
+      memory: reading(4.0, 5.0, 6.0),
+      cpu_temperature: reading(7.0, 8.0, 9.0),
+      cpu_power: reading(10.0, 11.0, 12.0),
+      gpu_power: reading(13.0, 14.0, 15.0),
+      ane_power: reading(16.0, 17.0, 18.0),
+      package_power: reading(19.0, 20.0, 21.0),
+    };
+    database
+      .insert_minute(utc("2026-06-08T00:00:10Z"), row)
+      .await;
+
+    let columns = [
+      DataArchiveColumn::CpuAvg,
+      DataArchiveColumn::CpuMax,
+      DataArchiveColumn::CpuMin,
+      DataArchiveColumn::RamAvg,
+      DataArchiveColumn::RamMax,
+      DataArchiveColumn::RamMin,
+      DataArchiveColumn::CpuTemperatureAvg,
+      DataArchiveColumn::CpuTemperatureMax,
+      DataArchiveColumn::CpuTemperatureMin,
+      DataArchiveColumn::CpuPowerAvg,
+      DataArchiveColumn::CpuPowerMax,
+      DataArchiveColumn::CpuPowerMin,
+      DataArchiveColumn::GpuPowerAvg,
+      DataArchiveColumn::GpuPowerMax,
+      DataArchiveColumn::GpuPowerMin,
+      DataArchiveColumn::AnePowerAvg,
+      DataArchiveColumn::AnePowerMax,
+      DataArchiveColumn::AnePowerMin,
+      DataArchiveColumn::PackagePowerAvg,
+      DataArchiveColumn::PackagePowerMax,
+      DataArchiveColumn::PackagePowerMin,
+    ];
+    for (index, column) in columns.into_iter().enumerate() {
+      let range = ("2026-06-08T00:00:00Z", "2026-06-08T00:00:59Z");
+      let found = database.minutes(column, range).await;
+      assert_eq!(found, vec![Some(index as f64 + 1.0)], "{}", column.sql());
+    }
+  }
+
+  /// Whole numbers and fractions are in different members of the same column.
+  #[tokio::test]
+  async fn a_bucket_has_the_average_the_highest_and_the_lowest_of_its_minutes() {
+    let database = TestDatabase::open().await;
+    for (at, avg, max, min) in [
+      ("2026-06-08T00:00:10Z", 10.0, 70.0, 8.5),
+      ("2026-06-08T00:01:10Z", 30.5, 90.5, 5.0),
+    ] {
+      let row = HardwareArchiveRow {
+        cpu: reading(avg, max, min),
+        ..empty_minute()
+      };
+      database.insert_minute(utc(at), row).await;
+    }
+
+    for (column, expected) in [
+      (DataArchiveColumn::CpuAvg, 20.25),
+      (DataArchiveColumn::CpuMax, 90.5),
+      (DataArchiveColumn::CpuMin, 5.0),
+    ] {
+      let range = ("2026-06-08T00:00:00Z", "2026-06-08T00:04:59Z");
+      let series = database
+        .data_series(column, range, 300_000, ArchiveBucketTimestamp::Start)
+        .await;
+      assert_eq!(series.len(), 1);
+      assert_eq!(series[0].value, Some(expected), "{}", column.sql());
+      assert_eq!(series[0].value_count, 2);
+    }
+  }
+
+  #[tokio::test]
+  async fn a_bucket_without_a_reading_is_a_gap() {
+    let database = TestDatabase::open().await;
+    database
+      .insert_idle_minute(utc("2026-06-08T00:00:10Z"), 52.5)
+      .await;
+    database
+      .insert_minute(utc("2026-06-08T00:01:10Z"), empty_minute())
+      .await;
+    let nan = HardwareArchiveRow {
+      cpu_temperature: steady(f32::NAN),
+      ..empty_minute()
+    };
+    database
+      .insert_minute(utc("2026-06-08T00:03:10Z"), nan)
+      .await;
+
+    let range = ("2026-06-08T00:00:00Z", "2026-06-08T00:03:59Z");
+    assert_eq!(
+      database
+        .minutes(DataArchiveColumn::CpuTemperatureAvg, range)
+        .await,
+      vec![Some(52.5), None, None, None]
+    );
+  }
+
+  #[tokio::test]
+  async fn a_bucket_named_by_its_end_includes_that_instant() {
+    let database = TestDatabase::open().await;
+    for (at, cpu) in [
+      ("2026-06-08T00:00:30Z", 10.0),
+      ("2026-06-08T00:01:00Z", 20.0),
+      ("2026-06-08T00:01:00.001Z", 30.0),
+    ] {
+      let row = HardwareArchiveRow {
+        cpu: steady(cpu),
+        ..empty_minute()
+      };
+      database.insert_minute(utc(at), row).await;
+    }
+
+    let series = database
+      .data_series(
+        DataArchiveColumn::CpuAvg,
+        ("2026-06-08T00:00:00.001Z", "2026-06-08T00:02:00.001Z"),
+        60_000,
+        ArchiveBucketTimestamp::End,
+      )
+      .await;
+
+    let point = |at: &str, value, value_count| ArchiveSeriesPoint {
+      timestamp: utc(at).timestamp_millis(),
+      value: Some(value),
+      value_count,
+    };
+    // Nothing was recorded after 00:02:00 yet, so that bucket is left out.
+    assert_eq!(
+      series,
+      vec![
+        point("2026-06-08T00:01:00Z", 15.0, 2),
+        point("2026-06-08T00:02:00Z", 30.0, 1),
+      ]
+    );
+  }
+
+  /// A 1.x database that was converted can hold spellings that the writer does
+  /// not use, and a timestamp that is none.
+  #[tokio::test]
+  async fn a_row_is_in_the_bucket_of_its_instant_however_it_is_spelled() {
+    let database = TestDatabase::open().await;
+    database
+      .execute(
+        "INSERT INTO DATA_ARCHIVE
+           (id, cpu_temperature_avg, timestamp, __hv_timestamp_epoch_ms)
+         SELECT id, temperature, text, epoch_ms(instant) FROM (VALUES
+           (1, 10.0, '2026-06-08T00:00:10Z', TIMESTAMP '2026-06-08 00:00:10'),
+           (2, 20.0, '2026-06-08T09:01:20+09:00', TIMESTAMP '2026-06-08 00:01:20'),
+           (3, 30.0, '2026-06-08T25:61:61+00:00', NULL)
+         ) AS minutes (id, temperature, text, instant)",
+      )
+      .await;
+
+    let range = ("2026-06-08T00:00:00Z", "2026-06-08T23:59:59Z");
+    let found = database
+      .minutes(DataArchiveColumn::CpuTemperatureAvg, range)
+      .await;
+    let values: Vec<_> = found.into_iter().enumerate().collect();
+    assert_eq!(values[..2], [(0, Some(10.0)), (1, Some(20.0))]);
+    assert!(values[2..].iter().all(|(_, value)| value.is_none()));
+  }
+
+  #[tokio::test]
+  async fn a_request_that_cannot_be_answered_is_refused() {
+    let database = TestDatabase::open().await;
+    let start = utc("2026-06-08T00:00:00Z");
+    let end = utc("2026-07-08T00:00:00Z");
+    let refusal = async |start: &DateTime<Utc>, end: &DateTime<Utc>, width| {
+      let window = NativeSeriesWindow {
+        start,
+        end,
+        bucket_width_ms: width,
+        bucket_timestamp: ArchiveBucketTimestamp::Start,
+      };
+      let refused = select_data_archive_series(
+        &database,
+        NativeCancellation::new(),
+        DataArchiveColumn::CpuAvg,
+        window,
+      )
+      .await;
+      match refused {
+        Err(NativeDatabaseError::ArchiveSeries { source }) => source,
+        other => panic!("{other:?}"),
+      }
+    };
+
+    assert!(matches!(
+      refusal(&end, &start, 60_000).await,
+      ArchiveSeriesError::InvalidTimeRange
+    ));
+    assert!(matches!(
+      refusal(&start, &end, 0).await,
+      ArchiveSeriesError::InvalidBucketWidth
+    ));
+    assert!(matches!(
+      refusal(&start, &end, 1).await,
+      ArchiveSeriesError::TooManyPoints { .. }
+    ));
+  }
+
+  #[tokio::test]
+  async fn a_cleanup_keeps_the_retention_period_and_the_minutes_asked_for() {
+    let database = TestDatabase::open().await;
+    let now = Utc::now();
+    let ages = [40, 35, 31, 29].map(Duration::days);
+    for age in ages {
+      database.insert_idle_minute(now - age, 40.0).await;
+    }
+
+    let kept = [(now - Duration::days(36), now - Duration::days(34))];
+    let deleted = delete_old_data(&database, NativeCancellation::new(), 30, &kept).await;
+
+    assert_eq!(deleted.unwrap(), 2);
+    let left = database
+      .rows("SELECT id FROM DATA_ARCHIVE ORDER BY id", |row| {
+        row.get::<_, i64>(0)
+      })
+      .await;
+    assert_eq!(left, vec![2, 4]);
   }
 }

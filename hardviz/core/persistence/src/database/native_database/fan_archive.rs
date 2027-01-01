@@ -1,12 +1,8 @@
-//! The `FAN_ARCHIVE` family against a finalized native database.
+//! The `FAN_ARCHIVE` table: one row per fan and minute.
 //!
-//! Runs beside [`crate::database::fan_archive`] and the fan
-//! lane of [`crate::database::archive_queries`], never instead
-//! of them.
-//!
-//! Row-per-fan, exactly as in SQLite: only a fan that reported an archivable
-//! reading gets a row, and a real 0 RPM Inactive Fan Reading is stored as the
-//! observation it is rather than treated as a gap.
+//! Only a fan that reported an archivable reading gets a row, and a real 0 RPM
+//! Inactive Fan Reading is stored as the observation it is rather than treated
+//! as a gap.
 
 use chrono::{DateTime, Duration, Utc};
 use duckdb::params;
@@ -74,8 +70,7 @@ pub async fn insert(
     .await
 }
 
-/// Delete rows older than the Retention Period, returning how many went. Same
-/// byte-wise bound as [`super::ambient_archive::delete_old_data`].
+/// Delete rows older than the Retention Period, returning how many went.
 ///
 /// The minutes in `kept` stay, whatever their age.
 pub async fn delete_old_data(
@@ -145,8 +140,11 @@ pub async fn select_fan_minutes_for_range(
 
 /// Whether the one-minute fan archive currently holds any reading at all - the
 /// evidence that separates "this machine has no readable fan" from "the daily
-/// rollup has not summarized the fan yet". Deliberately unbounded in time, as
-/// in SQLite.
+/// rollup has not summarized the fan yet" (#2022).
+///
+/// Deliberately unbounded in time: any archived reading is proof that the fan is
+/// readable, and retention already removes the readings of a sensor that has been
+/// gone long enough to be reported as absent honestly.
 pub async fn has_any_reading(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -168,9 +166,9 @@ pub async fn has_any_reading(
 
 /// The most recent archived fan timestamp strictly before `before`.
 ///
-/// Membership is decided by the derived epoch key, but the answer is
-/// `MAX(timestamp)` over the stored text - a byte-wise maximum in both engines,
-/// so a database mixing timestamp spellings picks the same row either way.
+/// `before` is the start of today in local time, so the answer only ever names a
+/// *completed* day - see `cooling_fan_rollup::fan_rollup_is_behind` for why
+/// today's readings must not count as evidence that the rollup fell behind.
 pub async fn max_fan_archive_timestamp_before(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -195,8 +193,8 @@ pub async fn max_fan_archive_timestamp_before(
     .await
 }
 
-/// The native form of
-/// [`crate::database::archive_queries::select_fan_archive_series`].
+/// Every archived fan's average RPM over `[start, end]`, on the bucket grid of the
+/// CPU series.
 ///
 /// One round trip for every fan, grouped in Rust: the rows already arrive
 /// ordered by source, and each source's buckets then go through the same
@@ -270,4 +268,207 @@ pub async fn select_fan_archive_series(
       Ok(series)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::database::test_database::{TestDatabase, utc};
+
+  impl TestDatabase {
+    async fn insert_fans(&self, at: DateTime<Utc>, fans: &[(&str, u32)]) {
+      let rows = fans
+        .iter()
+        .map(|(source, rpm)| FanArchiveRow {
+          source: (*source).to_owned(),
+          rpm: *rpm,
+        })
+        .collect();
+      insert(self, NativeCancellation::new(), rows, at)
+        .await
+        .unwrap();
+    }
+
+    /// The fans and their values in the minutes from `start` to `end`.
+    async fn fan_minutes(
+      &self,
+      start: &str,
+      end: &str,
+    ) -> Vec<(String, Vec<Option<f64>>)> {
+      let series = select_fan_archive_series(
+        self,
+        NativeCancellation::new(),
+        &utc(start),
+        &utc(end),
+        60_000,
+        ArchiveBucketTimestamp::Start,
+      )
+      .await
+      .unwrap();
+      series
+        .into_iter()
+        .map(|fan| {
+          let values = fan.points.iter().map(|point| point.value).collect();
+          (fan.source, values)
+        })
+        .collect()
+    }
+
+    async fn has_a_fan(&self) -> bool {
+      has_any_reading(self, NativeCancellation::new())
+        .await
+        .unwrap()
+    }
+
+    async fn latest_before(&self, before: &str) -> Option<DateTime<Utc>> {
+      max_fan_archive_timestamp_before(self, NativeCancellation::new(), &utc(before))
+        .await
+        .unwrap()
+    }
+  }
+
+  #[tokio::test]
+  async fn each_fan_has_its_own_series_with_gaps_and_real_zeros() {
+    let database = TestDatabase::open().await;
+    database
+      .insert_fans(utc("2026-06-08T00:00:10Z"), &[("Fan 2", 0), ("Fan 1", 900)])
+      .await;
+    database
+      .insert_fans(utc("2026-06-08T00:00:50Z"), &[("Fan 1", 1_100)])
+      .await;
+    database
+      .insert_fans(utc("2026-06-08T00:02:10Z"), &[("Fan 1", 1_200)])
+      .await;
+
+    let found = database
+      .fan_minutes("2026-06-08T00:00:00Z", "2026-06-08T00:02:59Z")
+      .await;
+    assert_eq!(
+      found,
+      vec![
+        ("Fan 1".to_owned(), vec![Some(1_000.0), None, Some(1_200.0)]),
+        ("Fan 2".to_owned(), vec![Some(0.0), None, None]),
+      ]
+    );
+  }
+
+  #[tokio::test]
+  async fn a_series_includes_both_ends_of_its_range() {
+    let database = TestDatabase::open().await;
+    for (at, rpm) in [
+      ("2026-06-07T23:59:59.999Z", 100),
+      ("2026-06-08T00:00:00Z", 800),
+      ("2026-06-08T00:01:00Z", 1_200),
+      ("2026-06-08T00:01:00.001Z", 9_000),
+    ] {
+      database.insert_fans(utc(at), &[("Fan 1", rpm)]).await;
+    }
+
+    let found = database
+      .fan_minutes("2026-06-08T00:00:00Z", "2026-06-08T00:01:00Z")
+      .await;
+    assert_eq!(
+      found,
+      vec![("Fan 1".to_owned(), vec![Some(800.0), Some(1_200.0)])]
+    );
+  }
+
+  #[tokio::test]
+  async fn a_machine_without_a_fan_has_no_series_and_no_reading() {
+    let database = TestDatabase::open().await;
+    database.insert_fans(Utc::now(), &[]).await;
+
+    let found = database
+      .fan_minutes("2026-06-08T00:00:00Z", "2026-06-08T00:01:00Z")
+      .await;
+    assert_eq!(found, Vec::new());
+    assert!(!database.has_a_fan().await);
+    assert_eq!(database.latest_before("2026-08-20T00:00:00Z").await, None);
+
+    // A fan that stands still is a fan.
+    database.insert_fans(Utc::now(), &[("Fan 1", 0)]).await;
+    assert!(database.has_a_fan().await);
+  }
+
+  #[tokio::test]
+  async fn the_minutes_of_a_range_do_not_include_its_end() {
+    let database = TestDatabase::open().await;
+    for (at, source, rpm) in [
+      ("2026-08-14T23:59:59.999Z", "Fan 1", 100),
+      ("2026-08-15T00:00:00Z", "Fan 1", 200),
+      ("2026-08-15T23:59:59.999Z", "Fan 2", 300),
+      ("2026-08-16T00:00:00Z", "Fan 1", 400),
+    ] {
+      database.insert_fans(utc(at), &[(source, rpm)]).await;
+    }
+
+    let found = select_fan_minutes_for_range(
+      &database,
+      NativeCancellation::new(),
+      &utc("2026-08-15T00:00:00Z"),
+      &utc("2026-08-16T00:00:00Z"),
+    )
+    .await
+    .unwrap();
+
+    let sample = |at: &str, source: &str, rpm| FanArchiveMinuteSample {
+      timestamp: utc(at),
+      source: source.to_owned(),
+      rpm,
+    };
+    assert_eq!(
+      found,
+      vec![
+        sample("2026-08-15T00:00:00Z", "Fan 1", 200),
+        sample("2026-08-15T23:59:59.999Z", "Fan 2", 300),
+      ]
+    );
+  }
+
+  /// With the minutes of today, a machine that records its fans right now would
+  /// look permanently behind.
+  #[tokio::test]
+  async fn the_latest_minute_is_the_one_before_the_bound() {
+    let database = TestDatabase::open().await;
+    for at in ["2026-08-19T23:59:59Z", "2026-08-20T00:00:00Z"] {
+      database.insert_fans(utc(at), &[("Fan 1", 100)]).await;
+    }
+
+    assert_eq!(
+      database.latest_before("2026-08-20T00:00:00Z").await,
+      Some(utc("2026-08-19T23:59:59Z"))
+    );
+  }
+
+  /// The minutes to keep are found by their instant. The order of the text would
+  /// put the second spelling before the day.
+  #[tokio::test]
+  async fn a_cleanup_keeps_the_minutes_asked_for_however_they_are_spelled() {
+    let database = TestDatabase::open().await;
+    database
+      .execute(
+        "INSERT INTO FAN_ARCHIVE
+         SELECT id, 'fan', 900, text, epoch_ms(instant) FROM (VALUES
+           (1, '2026-09-01T00:01:00+00:00', TIMESTAMP '2026-09-01 00:01:00'),
+           (2, '2026-09-01 00:02:00', TIMESTAMP '2026-09-01 00:02:00'),
+           (3, '2026-09-02 00:00:00', TIMESTAMP '2026-09-02 00:00:00'),
+           (4, '2026-08-45', NULL)
+         ) AS minutes (id, text, instant)",
+      )
+      .await;
+    database
+      .insert_fans(Utc::now() + Duration::days(1), &[("fan", 900)])
+      .await;
+
+    let kept = [(utc("2026-09-01T00:00:00Z"), utc("2026-09-02T00:00:00Z"))];
+    let deleted = delete_old_data(&database, NativeCancellation::new(), 0, &kept).await;
+
+    assert_eq!(deleted.unwrap(), 2);
+    let left = database
+      .rows("SELECT id FROM FAN_ARCHIVE ORDER BY id", |row| {
+        row.get::<_, i64>(0)
+      })
+      .await;
+    assert_eq!(left, vec![1, 2, 5]);
+  }
 }

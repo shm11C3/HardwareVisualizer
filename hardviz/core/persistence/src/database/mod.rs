@@ -21,18 +21,12 @@ pub(crate) const NATIVE_DATABASE_DEFAULT_BLOCK_SIZE_BYTES: &str = "65536";
 /// (no table-scan read-ahead, writes run on the calling thread).
 pub(crate) const NATIVE_DATABASE_ASYNC_THREADS: &str = "0";
 
-pub mod ambient_archive;
 pub mod archive_queries;
 pub mod candidate_database;
 pub mod db;
 pub mod dispatch;
-pub mod fan_archive;
-pub mod gpu_archive;
-pub mod hardware_archive;
 pub mod migrate;
 pub mod native_database;
 pub mod native_schema;
 #[cfg(test)]
 pub(crate) mod test_database;
-#[cfg(test)]
-pub(crate) mod test_schema;

@@ -418,7 +418,7 @@ a different room would be a confident wrong answer, and no reading is the honest
 one. No signal-strength rule is involved, and none is needed.
 
 `getAmbientArchiveSeries`
-(`archive_queries::select_ambient_archive_series`) reads that archive back for
+(`native_database::ambient_archive::select_ambient_archive_series`) reads that archive back for
 Cooling Insight's short-window timeline, bucketed on the same grid as the CPU,
 power and fan series. Each bucket carries the ambient average _and_ the paired
 Thermal Delta, because the pairing rule below is normative and a caller handed
