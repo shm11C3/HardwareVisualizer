@@ -4,16 +4,15 @@
 //!
 //! In a file of its own, because the boundary's state is process-wide.
 
-mod native_support;
+mod selected_database;
 
 use chrono::NaiveDateTime;
-use hardviz_persistence::database::native_database::select_native_database;
-use hardviz_persistence::database::{db, dispatch, native_schema};
+use hardviz_persistence::database::dispatch;
 use hardviz_persistence::detected_hardware::{self, DetectedChange, ReportedPart};
 use hardviz_persistence::hardware_change::{
   self, HardwareChange, HardwareChangePart, HardwareChangeParts,
 };
-use native_support::NativeFixture;
+use selected_database::SelectedDatabase;
 
 async fn start(cpu: &str, now: NaiveDateTime) {
   let part = ReportedPart {
@@ -32,18 +31,7 @@ async fn suggested() -> Vec<DetectedChange> {
 
 #[tokio::test]
 async fn going_back_after_a_recorded_change_is_another_change() {
-  let fixture = NativeFixture::new();
-  assert!(db::init(fixture.source.clone()));
-  fixture.migrated_pool().await.close().await;
-  fixture.finalize().await;
-  let (_, verified) = fixture.try_reconcile().await.unwrap();
-  let paths = fixture.authority_paths();
-  assert!(dispatch::init(
-    paths.clone(),
-    native_schema::NATIVE_SCHEMA_VERSION
-  ));
-  select_native_database(paths, verified).await.unwrap();
-  dispatch::reobserve_authority().await.unwrap();
+  let _database = SelectedDatabase::open().await;
 
   let at = |text: &str| text.parse::<NaiveDateTime>().unwrap();
   start("A", at("2026-09-01T09:00:00")).await;
