@@ -7,7 +7,7 @@ The local MCP server and the HardvizAPI query types behind it.
 
 | Path                           | Owns                                                                                       |
 | ------------------------------ | ------------------------------------------------------------------------------------------ |
-| `src/query.rs`                 | The queries, their results, and `QueryService`, which the application implements           |
+| `src/query.rs`, `src/query/`   | The queries, their results, and `QueryService`, which the application implements           |
 | `src/wire.rs`                  | The message format between the two ends, its version and size limits                       |
 | `src/endpoint.rs`              | The application's end: limits on time and connections                                      |
 | `src/client.rs`                | The MCP server's end                                                                       |

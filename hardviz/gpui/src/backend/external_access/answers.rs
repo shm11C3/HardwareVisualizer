@@ -13,9 +13,9 @@ use hardviz_core::{
   },
 };
 use hardviz_mcp::query::{
-  self, Capabilities, ClockLimitReason, Current, CurrentQuery, DriveKind, Inventory,
-  Metric, MetricCapability, MetricReading, Name, Platform, Reading, Subject, Support,
-  Value,
+  self, Capabilities, ClockLimitReason, Current, CurrentQuery, DriveKind,
+  HistoryCapability, Inventory, Metric, MetricCapability, MetricReading, Name, Platform,
+  Reading, Subject, Support, Value,
 };
 
 use crate::{
@@ -131,7 +131,10 @@ fn gigabytes(value: f32) -> Option<u64> {
     .then(|| (f64::from(value) * GIBIBYTE).round() as u64)
 }
 
-pub fn capabilities(snapshot: &MetricsSnapshot) -> Capabilities {
+pub fn capabilities(
+  snapshot: &MetricsSnapshot,
+  history: HistoryCapability,
+) -> Capabilities {
   Capabilities {
     app_version: env!("CARGO_PKG_VERSION").to_owned(),
     platform: if cfg!(windows) {
@@ -148,6 +151,7 @@ pub fn capabilities(snapshot: &MetricsSnapshot) -> Capabilities {
         MetricCapability::new(metric, support(&readings))
       })
       .into(),
+    history,
   }
 }
 
@@ -423,6 +427,16 @@ pub mod tests {
     readings.into_iter().map(|it| it.reading).collect()
   }
 
+  fn no_history() -> HistoryCapability {
+    HistoryCapability {
+      available: false,
+      recording: false,
+      oldest_record: None,
+      max_points: 0,
+      max_series: 0,
+    }
+  }
+
   #[test]
   fn a_value_is_converted_and_zero_is_one() {
     let snapshot = snapshot();
@@ -477,7 +491,7 @@ pub mod tests {
   fn every_metric_has_a_support_state() {
     let mut snapshot = snapshot();
     snapshot.power_draw = PowerDraw::default();
-    let capabilities = capabilities(&snapshot);
+    let capabilities = capabilities(&snapshot, no_history());
     assert_eq!(capabilities.metrics.len(), Metric::ALL.len());
     let of = |metric| {
       let mut metrics = capabilities.metrics.iter();
@@ -603,7 +617,7 @@ pub mod tests {
     let latest = Latest::new(Arc::new(snapshot()));
     let answers = [
       serde_json::to_string(&inventory(&parts(), Some(&[volume()]))),
-      serde_json::to_string(&capabilities(&latest.snapshot)),
+      serde_json::to_string(&capabilities(&latest.snapshot, no_history())),
       serde_json::to_string(&current(&latest, &CurrentQuery::default(), &mut Vec::new())),
     ];
     for answer in answers {

@@ -235,6 +235,7 @@ pub async fn select_fan_archive_series(
               timestamp: row.get(1)?,
               value: row.get(2)?,
               value_count: row.get(3)?,
+              minute_count: row.get(3)?,
             },
           ))
         })

@@ -212,6 +212,7 @@ pub async fn select_data_archive_series(
   let query = NativeSeriesQuery {
     table: TABLE,
     value_expression: value_expression(column.sql()),
+    shares_minutes: false,
     aggregation: column.aggregation(),
     predicate: "\"timestamp\" BETWEEN ? AND ?".to_owned(),
     parameters: vec![
@@ -500,6 +501,7 @@ mod tests {
       timestamp: utc(at).timestamp_millis(),
       value: Some(value),
       value_count,
+      minute_count: value_count,
     };
     // Nothing was recorded after 00:02:00 yet, so that bucket is left out.
     assert_eq!(

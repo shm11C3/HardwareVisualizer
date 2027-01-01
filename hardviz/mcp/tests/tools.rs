@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use hardviz_mcp::McpServer;
 use hardviz_mcp::query::{
-  Capabilities, Current, CurrentQuery, Inventory, Name, QueryError, QueryService,
+  Capabilities, Current, CurrentQuery, History, HistoryQuery, Inventory, Name,
+  QueryError, QueryService,
 };
 use sample::Sample;
 use serde_json::{Value, json};
@@ -120,7 +121,7 @@ async fn the_tool_list_is_as_recorded() {
   let mut client = Client::with_handshake(Sample).await;
   let answer = client.request("tools/list", json!({})).await;
   let tools = answer["result"]["tools"].as_array().unwrap();
-  assert_eq!(tools.len(), 3);
+  assert_eq!(tools.len(), 4);
   for tool in tools {
     assert_eq!(tool["annotations"]["readOnlyHint"], true);
     assert_golden(&format!("{}.schema", tool["name"].as_str().unwrap()), tool);
@@ -130,12 +131,20 @@ async fn the_tool_list_is_as_recorded() {
 #[tokio::test]
 async fn the_results_are_as_recorded() {
   let mut client = Client::with_handshake(Sample).await;
-  for tool in [
-    "get_capabilities",
-    "get_hardware_info",
-    "get_current_metrics",
+  for (tool, arguments) in [
+    ("get_capabilities", json!({})),
+    ("get_hardware_info", json!({})),
+    ("get_current_metrics", json!({})),
+    (
+      "get_metric_history",
+      json!({
+        "metrics": ["cpu.usage", "cpu.temperature", "gpu.usage", "motherboard.fan"],
+        "start": "2027-01-01T07:30:00+09:00",
+        "end": "2026-12-31T23:30:00Z",
+      }),
+    ),
   ] {
-    let answer = client.call(tool, json!({})).await;
+    let answer = client.call(tool, arguments).await;
     let result = &answer["result"];
     assert_golden(&format!("{tool}.result"), &result["structuredContent"]);
     // Older clients read only the text.
@@ -212,6 +221,20 @@ async fn wrong_arguments_are_a_tool_error_the_model_can_read() {
       "metric",
     ),
     ("get_hardware_info", json!({ "gpu": 1 }), "gpu"),
+    (
+      "get_metric_history",
+      json!({
+        "metrics": ["gpu.fan.level"],
+        "start": "2027-01-01T00:00:00Z",
+        "end": "2027-01-02T00:00:00Z",
+      }),
+      "gpu.fan.level",
+    ),
+    (
+      "get_metric_history",
+      json!({ "metrics": ["cpu.usage"] }),
+      "start",
+    ),
   ] {
     let error = error_of(&client.call(tool, arguments).await);
     assert_eq!(error["code"], "invalid_query");
@@ -243,13 +266,17 @@ impl QueryService for Closed {
   async fn current(&self, _: CurrentQuery) -> Result<Current, QueryError> {
     Err(QueryError::Internal)
   }
+
+  async fn metric_history(&self, _: HistoryQuery) -> Result<History, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
 }
 
 #[tokio::test]
 async fn the_tools_are_listed_and_explain_themselves_while_the_app_is_closed() {
   let mut client = Client::with_handshake(Closed).await;
   let list = client.request("tools/list", json!({})).await;
-  assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 3);
+  assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 4);
 
   let closed = error_of(&client.call("get_capabilities", json!({})).await);
   assert_eq!(closed["code"], "app_unavailable");
@@ -259,6 +286,13 @@ async fn the_tools_are_listed_and_explain_themselves_while_the_app_is_closed() {
   assert_eq!(starting["code"], "not_ready");
   let failed = error_of(&client.call("get_current_metrics", json!({})).await);
   assert_eq!(failed["code"], "internal");
+  let range = json!({
+    "metrics": ["cpu.usage"],
+    "start": "2027-01-01T00:00:00Z",
+    "end": "2027-01-02T00:00:00Z",
+  });
+  let unreadable = error_of(&client.call("get_metric_history", range).await);
+  assert_eq!(unreadable["code"], "history_unavailable");
 }
 
 #[derive(Default)]
@@ -279,6 +313,10 @@ impl QueryService for Askers {
 
   async fn current(&self, _: CurrentQuery) -> Result<Current, QueryError> {
     Err(QueryError::NotReady)
+  }
+
+  async fn metric_history(&self, _: HistoryQuery) -> Result<History, QueryError> {
+    Err(QueryError::HistoryUnavailable)
   }
 }
 

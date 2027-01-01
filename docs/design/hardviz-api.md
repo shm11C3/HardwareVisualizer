@@ -97,7 +97,7 @@ measurement before release.
 
 | Limit                                 | Value                                        |
 | ------------------------------------- | -------------------------------------------- |
-| Query size / answer size              | 16 KiB / 1 MiB                               |
+| Query size / answer size              | 16 KiB / 2 MiB                               |
 | Queries at once                       | 8, further ones get `busy`                   |
 | Time to send a query after connecting | 2 seconds                                    |
 | Time for one answer                   | 10 seconds                                   |
@@ -192,7 +192,8 @@ unsupported until Core can say so.
 
 - A query names its start, its end and the number of points it wants. The
   application picks the bucket width. The answer states the width, which is never
-  below the archive's one minute.
+  below the archive's one minute. A GPU metric has one series for each GPU and the
+  fan metric one for each fan, so a query can name one device.
 - Each point has the average, minimum and maximum of its bucket, and how many of
   its minutes were recorded. A gap stays a gap. The archive keeps only the average
   for motherboard fans, so their points have no minimum or maximum.
@@ -361,11 +362,10 @@ a second caller waits for the first. Only the drives are read each time, because
 their free space changes.
 
 History is the risk. The native database has one read lane, so a long external
-query delays the Insights screens. The dispatch functions create their own
-cancellation tokens, so a caller cannot stop a query today. Phase 2 therefore
-starts with two changes to persistence: pass a cancellation token through
-dispatch, and return the number of recorded minutes, which the queries compute
-and then drop.
+query would delay the Insights screens. Each series is therefore up to three short
+reads of its own, and the screens get their turn in between. Dropping the future of
+a read cancels it in the database, so a client that leaves or runs out of time
+stops its query.
 
 Measure before release on each platform: application CPU and memory with External
 Access off, on and under eight clients; collector interval and archive write time

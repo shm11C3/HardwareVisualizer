@@ -16,6 +16,10 @@
           "description": {
             "type": "string"
           },
+          "has_history": {
+            "description": "Whether get_metric_history knows this metric.",
+            "type": "boolean"
+          },
           "metric": {
             "enum": [
               "cpu.usage",
@@ -55,7 +59,7 @@
             "type": "string"
           }
         },
-        "required": ["metric", "unit", "description", "support"],
+        "required": ["metric", "unit", "description", "support", "has_history"],
         "type": "object"
       }
     },
@@ -64,6 +68,42 @@
       "app_version": {
         "description": "Version of the running HardwareVisualizer.",
         "type": "string"
+      },
+      "history": {
+        "description": "What a client has to know before it asks for the history.",
+        "properties": {
+          "available": {
+            "description": "False when the history cannot be read, for example because its file is\ndamaged. HardwareVisualizer shows the reason.",
+            "type": "boolean"
+          },
+          "max_points": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_series": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "oldest_record": {
+            "description": "Null when nothing was recorded yet, or the history cannot be read.",
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "recording": {
+            "description": "False when the user turned recording off. What was recorded before stays.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "recording",
+          "oldest_record",
+          "max_points",
+          "max_series"
+        ],
+        "type": "object"
       },
       "metrics": {
         "items": {
@@ -80,7 +120,7 @@
         "type": ["string", "null"]
       }
     },
-    "required": ["app_version", "platform", "time_zone", "metrics"],
+    "required": ["app_version", "platform", "time_zone", "metrics", "history"],
     "type": "object"
   },
   "title": "Get capabilities"

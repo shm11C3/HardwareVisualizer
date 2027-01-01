@@ -32,8 +32,11 @@ pub enum ArchiveBucketTimestamp {
 pub struct ArchiveSeriesPoint {
   pub timestamp: i64,
   pub value: Option<f64>,
-  /// The readings behind the value. The archive holds at most one per minute.
+  /// The readings behind the value.
   pub value_count: i64,
+  /// The recorded minutes behind the value. Fewer than the readings when GPUs of
+  /// the same name were recorded side by side: the archive has only their name.
+  pub minute_count: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,6 +210,7 @@ pub(crate) struct AggregatedArchiveBucket {
   pub(crate) timestamp: i64,
   pub(crate) value: Option<f64>,
   pub(crate) value_count: i64,
+  pub(crate) minute_count: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -408,6 +412,7 @@ pub(crate) fn fill_archive_series(
       series.push(ArchiveSeriesPoint {
         timestamp,
         value_count: row.as_ref().map_or(0, |row| row.value_count),
+        minute_count: row.as_ref().map_or(0, |row| row.minute_count),
         value: row.and_then(|row| row.value),
       });
     }

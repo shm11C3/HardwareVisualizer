@@ -57,6 +57,8 @@ pub(super) struct NativeSeriesQuery {
   pub(super) table: &'static str,
   /// The measurement column as a DOUBLE.
   pub(super) value_expression: String,
+  /// Whether one minute can have several rows that `predicate` accepts.
+  pub(super) shares_minutes: bool,
   pub(super) aggregation: ArchiveAggregation,
   /// The `WHERE` body, consuming `parameters` in order.
   pub(super) predicate: String,
@@ -94,7 +96,8 @@ impl NativeSeriesQuery {
     let sql = format!(
       "SELECT {bucket} AS bucket,
               {aggregation}({value}) AS value,
-              COUNT({value}) AS value_count
+              COUNT({value}) AS value_count,
+              {minutes} AS minute_count
        FROM {table}
        WHERE {predicate}
        GROUP BY 1
@@ -102,6 +105,7 @@ impl NativeSeriesQuery {
       bucket = self.bucket_expression(),
       aggregation = self.aggregation.sql(),
       value = self.value_expression,
+      minutes = self.minutes_expression(),
       table = quote_identifier(self.table),
       predicate = self.predicate,
     );
@@ -114,6 +118,7 @@ impl NativeSeriesQuery {
           row.get::<_, Option<i64>>(0)?,
           row.get::<_, Option<f64>>(1)?,
           row.get::<_, i64>(2)?,
+          row.get::<_, i64>(3)?,
         ))
       })
       .map_err(|error| {
@@ -125,7 +130,7 @@ impl NativeSeriesQuery {
       })?;
 
     let mut buckets = Vec::with_capacity(rows.len());
-    for (bucket, value, value_count) in rows {
+    for (bucket, value, value_count, minute_count) in rows {
       buckets.push(AggregatedArchiveBucket {
         // A converted row whose stored text is not an instant has no epoch key,
         // so its group has no bucket. It reads as `0`, as in 1.x. The query
@@ -134,9 +139,19 @@ impl NativeSeriesQuery {
         timestamp: bucket.unwrap_or(0),
         value,
         value_count,
+        minute_count,
       });
     }
     Ok(buckets)
+  }
+
+  fn minutes_expression(&self) -> String {
+    let value = &self.value_expression;
+    if self.shares_minutes {
+      format!("COUNT(DISTINCT CASE WHEN {value} IS NOT NULL THEN \"timestamp\" END)")
+    } else {
+      format!("COUNT({value})")
+    }
   }
 
   /// The bucket grid, computed from the epoch key.

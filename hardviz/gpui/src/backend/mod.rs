@@ -406,6 +406,7 @@ impl Backend {
     );
     let external_access = ExternalAccess::start(
       owns_identifier,
+      machine.has_archive(),
       settings.values(),
       machine.history_store(),
       bus,
