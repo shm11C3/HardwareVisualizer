@@ -39,6 +39,10 @@ const SCROLL_SPEED: f32 = 1_500.;
 /// The share of the page at the top and at the bottom where it starts to move.
 const SCROLL_ZONE: f32 = 0.2;
 
+/// The heading of every panel, whatever is in it, so that the controls of two panels side
+/// by side are level.
+pub const HEADER: f32 = 24.;
+
 pub struct PanelEditor {
   is_editing: bool,
   /// The panels there is something to show in.
@@ -170,7 +174,7 @@ impl PanelEditor {
       self.moving = None;
     }
     if let Some(moving) = &self.moving {
-      panels.move_to(moving.panel, self.target(moving));
+      panels.reorder(&self.moved(moving.panel, self.target(moving)));
     }
     self.visible(&panels)
   }
@@ -321,11 +325,22 @@ impl PanelEditor {
     }
   }
 
+  /// The order with `panel` in the place of `target`.
+  fn moved(&self, panel: Panel, target: Panel) -> Vec<Panel> {
+    let mut order = self.shown.clone();
+    let place = |wanted| order.iter().position(|panel| *panel == wanted);
+    if let (Some(from), Some(to)) = (place(panel), place(target)) {
+      move_straight(&mut order, from, to, self.columns);
+    }
+    order
+  }
+
   fn put_down(&mut self, cx: &mut Context<Self>) {
     if let Some(moving) = self.moving.take() {
       let (panel, target) = (moving.panel, self.target(&moving));
       if panel != target {
-        ViewState::change_panels(cx, |panels| panels.move_to(panel, target));
+        let order = self.moved(panel, target);
+        ViewState::change_panels(cx, |panels| panels.reorder(&order));
       }
       let place = self.shown.iter().position(|other| *other == target);
       if let Some(place) = place {
@@ -617,6 +632,25 @@ fn nearest(
   nearest.map_or(panel, |(panel, _)| *panel)
 }
 
+/// Within a column those between them close up. To the other column the two change places.
+/// So no other panel goes sideways when one is moved up or down.
+fn move_straight(order: &mut [Panel], from: usize, to: usize, columns: usize) {
+  if from % columns != to % columns {
+    order.swap(from, to);
+    return;
+  }
+  let mut place = from;
+  while place != to {
+    let next = if place < to {
+      place + columns
+    } else {
+      place - columns
+    };
+    order.swap(place, next);
+    place = next;
+  }
+}
+
 /// The place beside `index`, where `count` are in rows of `columns`.
 fn neighbor(
   index: usize,
@@ -658,6 +692,7 @@ pub fn panel_header(panel: Panel, aside: Option<AnyElement>, cx: &App) -> Div {
     .flex()
     .items_center()
     .gap_2()
+    .h(px(HEADER))
     .child(title.flex_none())
     .child(
       div()
@@ -868,6 +903,21 @@ mod tests {
     assert_eq!(steps(0, 5, 2), [None, Some(2), None, Some(1)]);
     assert_eq!(steps(3, 5, 2), [Some(1), Some(4), Some(2), None]);
     assert_eq!(steps(4, 5, 2), [Some(2), None, None, None]);
+  }
+
+  #[test]
+  fn no_other_panel_goes_sideways_when_one_is_moved_up_or_down() {
+    let moved = |from, to, columns| {
+      let mut order = Panel::ALL;
+      move_straight(&mut order, from, to, columns);
+      order.map(|panel| panel as usize)
+    };
+    assert_eq!(moved(0, 4, 2), [2, 1, 4, 3, 0, 5, 6]);
+    assert_eq!(moved(5, 1, 2), [0, 5, 2, 1, 4, 3, 6]);
+    // To the other column only two panels move.
+    assert_eq!(moved(0, 3, 2), [3, 1, 2, 0, 4, 5, 6]);
+    assert_eq!(moved(3, 1, 1), [0, 3, 1, 2, 4, 5, 6]);
+    assert_eq!(moved(2, 2, 2), [0, 1, 2, 3, 4, 5, 6]);
   }
 
   #[test]

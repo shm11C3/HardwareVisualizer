@@ -256,7 +256,15 @@ fn the_pointer_drags_a_panel_to_a_place(cx: &mut TestAppContext) {
   };
   let left = Some(MouseButton::Left);
 
-  // Two columns: the first panel goes to the second row.
+  // In the edit mode the cards and the grips of two panels side by side are level.
+  let [usage, processes] =
+    ["reorder-Usage", "reorder-Processes"].map(|grip| app.place(grip));
+  assert!(
+    (usage.y - processes.y).abs() < px(1.),
+    "{usage:?} {processes:?}"
+  );
+
+  // Two columns: the first panel goes to the second row, and the other column stays.
   let at = drag(&mut app, "reorder-Usage", "reorder-Power", left);
   // The others make room before the button is released.
   let held = app.place("reorder-Usage");
@@ -266,12 +274,12 @@ fn the_pointer_drags_a_panel_to_a_place(cx: &mut TestAppContext) {
     .window
     .simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
   app.settle();
-  assert_eq!(order(&mut app)[..3], [Processes, Power, Usage]);
+  assert_eq!(order(&mut app)[..3], [Power, Processes, Usage]);
 
   // Escape takes it back.
   drag(&mut app, "reorder-Usage", "reorder-Processes", left);
   app.press("escape");
-  assert_eq!(order(&mut app)[..3], [Processes, Power, Usage]);
+  assert_eq!(order(&mut app)[..3], [Power, Processes, Usage]);
   // So that the next one begins where the panels stay.
   app.pause(Duration::from_millis(250));
 
@@ -279,7 +287,7 @@ fn the_pointer_drags_a_panel_to_a_place(cx: &mut TestAppContext) {
   let at = drag(&mut app, "reorder-Usage", "reorder-Processes", left);
   app.window.simulate_mouse_move(at, None, Modifiers::none());
   app.settle();
-  assert_eq!(order(&mut app)[..3], [Usage, Processes, Power]);
+  assert_eq!(order(&mut app)[..3], [Power, Usage, Processes]);
   app.pause(Duration::from_millis(250));
   let rest = app.place("reorder-Usage");
   let away = Point::default();
@@ -311,7 +319,7 @@ fn the_pointer_takes_over_from_the_keyboard(cx: &mut TestAppContext) {
   app.settle();
   app.window.simulate_mouse_up(to, MouseButton::Left, none);
   app.settle();
-  assert_eq!(order(&mut app)[..3], [Power, Processes, Usage]);
+  assert_eq!(order(&mut app)[..3], [Power, Usage, Processes]);
 }
 
 /// The page also scrolls back while the same panel is held.
