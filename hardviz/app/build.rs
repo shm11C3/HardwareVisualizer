@@ -37,6 +37,12 @@ struct FieldPolicy {
 }
 
 const FIELD_POLICIES: &[FieldPolicy] = &[
+  // The frontend has no use for it, so it stays out of the wire format.
+  FieldPolicy {
+    struct_name: "ProcessInfo",
+    field_name: "start_time",
+    attrs: "  #[serde(skip)]\n",
+  },
   FieldPolicy {
     struct_name: "ProcessInfo",
     field_name: "cpu_usage",
