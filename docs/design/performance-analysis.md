@@ -804,15 +804,15 @@ All values are from the prototype on one PC with 16 logical processors
 [real game](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8275524303)).
 They are not limits that the product promises.
 
-| What was measured                                                                                           | Result                                                                                                     |
-| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Frame time of a game-like load at about 155 fps, threads and frames recorded                                | 0.8% longer on average, 1.4% longer at the 99th percentile                                                 |
-| Frame time of Cities: Skylines II, paused, at about 54 fps, threads and frames recorded                     | 4.9% longer at the median. With threads only, 1.9%                                                         |
-| Processor time of the service while it recorded threads                                                     | 1.2 to 1.9% of one processor                                                                               |
-| Memory of the service with frames and threads of the same load recorded                                     | 106 MB after 8 seconds                                                                                     |
-| Memory of the service under an extreme load, about 90 times the thread switches of the game measured so far | 494 MB at most in 6 seconds                                                                                |
-| Memory of Windows for the trace buffers of the thread session                                               | Configured for 32 MB, up to 128 MB                                                                         |
-| Lost thread events                                                                                          | None up to about 1.2 million thread switches per second. The game measured so far causes about 0.1 million |
+| What was measured                                                                                      | Result                                                                                                       |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| Frame time of a game-like load at about 155 fps, threads and frames recorded                           | 0.8% longer on average, 1.4% longer at the 99th percentile                                                   |
+| Frame time of Cities: Skylines II, paused, at about 54 fps, threads and frames recorded                | 4.9% longer at the median. With threads only, 1.9%                                                           |
+| Processor time of the service while it recorded threads                                                | 1.2 to 1.9% of one processor with a small test program. About 8% at about 340,000 thread switches per second |
+| Memory of the service with frames and threads of the game-like load recorded                           | 106 MB after 8 seconds                                                                                       |
+| Memory of the service under an extreme load, about 90 times the thread switches of Cities: Skylines II | 494 MB at most in 6 seconds                                                                                  |
+| Memory of Windows for the trace buffers of the thread session                                          | Configured for 32 MB, up to 128 MB                                                                           |
+| Lost thread events                                                                                     | None up to about 1.2 million thread switches per second. Cities: Skylines II causes about 0.1 million        |
 
 **Open questions for capture**
 
