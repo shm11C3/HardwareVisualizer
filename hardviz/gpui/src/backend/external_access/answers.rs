@@ -340,7 +340,8 @@ pub mod tests {
   use chrono::TimeDelta;
   use hardviz_core::{
     models::{
-      GpuClocks, MotherboardTemperature, PowerDraw, ProcessSample, hardware::CpuInfo,
+      GpuClocks, GpuPower, MotherboardTemperature, PowerDraw, ProcessSample,
+      hardware::CpuInfo,
     },
     utils::formatter::SizeUnit,
   };
@@ -365,6 +366,7 @@ pub mod tests {
         memory_mhz: None,
       },
       gpu_clock_limits: GpuClockLimits::Reported(vec![GpuClockLimitReason::Idle]),
+      gpu_power: GpuPower::Unknown,
     }
   }
 
