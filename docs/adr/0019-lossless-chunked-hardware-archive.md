@@ -118,7 +118,7 @@ counting is acceptable. An interrupted finalization may revert to its active
 rows; it must not lose the older samples they represent. Migration must not
 turn a small recent loss window into loss of an existing archive.
 
-The [current pool policy](../../hardviz/core/persistence/src/database/db.rs) uses
+The [current pool policy](https://github.com/shm11C3/HardwareVisualizer/blob/v1.15.0/hardviz/core/persistence/src/database/db.rs) uses
 WAL with `synchronous=NORMAL`. That setting alone does not establish a hard
 one-minute bound for OS crashes or power loss; verify the write/checkpoint
 strategy against the agreed target rather than asserting a guarantee from

@@ -7,7 +7,7 @@ use duckdb::types::Value;
 use super::NativeDatabaseError;
 use super::archive_sql::delete_expired_minutes;
 use super::binding::sqlite_real_binding;
-use super::cell::quote_identifier;
+use super::metadata::quote_identifier;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::series::{EPOCH_COLUMN, NativeSeriesQuery, NativeSeriesWindow, select_series};
 use super::write_stamp::write_stamp;

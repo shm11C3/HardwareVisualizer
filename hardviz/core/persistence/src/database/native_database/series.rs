@@ -17,7 +17,7 @@ use chrono::{DateTime, Utc};
 use duckdb::types::Value;
 
 use super::NativeDatabaseError;
-use super::cell::quote_identifier;
+use super::metadata::quote_identifier;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use crate::database::archive_queries::{
   AggregatedArchiveBucket, ArchiveAggregation, ArchiveBucketTimestamp,

@@ -1,28 +1,20 @@
 //! The stable native DuckDB schema.
 //!
-//! This is the authoritative runtime shape, not a translation of SQLite
-//! syntax. Candidate finalization
-//! ([`super::native_database::finalize_candidate_database`]) copies the
-//! validated snapshot into these constrained tables before the result can be
-//! exercised as a native backend.
-//!
 //! Every interface on this branch that opens the database takes the definition
 //! from here. The `v1.x` branch has its own copy and opens the same database, so
 //! a version number must mean the same step on both branches: never use one for
-//! something else. The ordered SQLite migrations stay with the App, the only
-//! interface that reads SQLite.
+//! something else.
 //!
 //! Original timestamp text stays stored verbatim. The `__hv_timestamp_epoch_ms`
-//! columns are derived query keys the finalizer fills from the stored text.
+//! columns are derived query keys: the instant of the stored text.
 
 use super::native_database::{
   NativeIdentity, NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade,
-  NativeTimestampColumn,
 };
 
 pub const NATIVE_SCHEMA_VERSION: u32 = 12;
 
-/// Every current domain table, ordered so a table is created and filled after
+/// The tables of the version 1 baseline, ordered so a table is created after
 /// the tables its foreign keys reference (`storage_health_daily_records`
 /// references `storage_devices`).
 const TABLES: &[&str] = &[
@@ -43,41 +35,7 @@ const TABLES: &[&str] = &[
   "cooling_fan_covariate_daily_summary",
 ];
 
-/// The four archive tables whose rows are read back by time range. Cooling
-/// summaries and Storage Health are keyed by a `date`/`hour_start` string
-/// rather than an instant, so they need no derived epoch key.
-///
-/// `GPU_DATA_ARCHIVE` belongs here for the same reason `DATA_ARCHIVE` does:
-/// `archive_queries::gpu_archive_series_sql` buckets its rows through
-/// `sqlite_epoch_milliseconds()`, so the native series query needs the same
-/// derived key rather than a second reading of SQLite's date-string grammar.
-const TIMESTAMPS: &[NativeTimestampColumn] = &[
-  NativeTimestampColumn {
-    table: "DATA_ARCHIVE",
-    source_column: "timestamp",
-    epoch_milliseconds_column: "__hv_timestamp_epoch_ms",
-  },
-  NativeTimestampColumn {
-    table: "GPU_DATA_ARCHIVE",
-    source_column: "timestamp",
-    epoch_milliseconds_column: "__hv_timestamp_epoch_ms",
-  },
-  NativeTimestampColumn {
-    table: "AMBIENT_ARCHIVE",
-    source_column: "timestamp",
-    epoch_milliseconds_column: "__hv_timestamp_epoch_ms",
-  },
-  NativeTimestampColumn {
-    table: "FAN_ARCHIVE",
-    source_column: "timestamp",
-    epoch_milliseconds_column: "__hv_timestamp_epoch_ms",
-  },
-];
-
-/// Which SQLite identity rule each `id` column carries, so the native
-/// allocator can reproduce it. `AutoIncrement` names the `sqlite_sequence` row
-/// whose high-water mark the finalizer imports; the remaining tables use plain
-/// `INTEGER PRIMARY KEY` rowid allocation.
+/// How each `id` column gets its values.
 const IDENTITIES: &[NativeIdentity] = &[
   NativeIdentity {
     table: "DATA_ARCHIVE",
@@ -92,16 +50,12 @@ const IDENTITIES: &[NativeIdentity] = &[
   NativeIdentity {
     table: "PROCESS_STATS",
     column: "id",
-    mode: NativeIdentityMode::AutoIncrement {
-      sqlite_sequence_name: "PROCESS_STATS",
-    },
+    mode: NativeIdentityMode::AutoIncrement,
   },
   NativeIdentity {
     table: "AMBIENT_ARCHIVE",
     column: "id",
-    mode: NativeIdentityMode::AutoIncrement {
-      sqlite_sequence_name: "AMBIENT_ARCHIVE",
-    },
+    mode: NativeIdentityMode::AutoIncrement,
   },
   NativeIdentity {
     table: "FAN_ARCHIVE",
@@ -111,9 +65,7 @@ const IDENTITIES: &[NativeIdentity] = &[
   NativeIdentity {
     table: "storage_health_daily_records",
     column: "id",
-    mode: NativeIdentityMode::AutoIncrement {
-      sqlite_sequence_name: "storage_health_daily_records",
-    },
+    mode: NativeIdentityMode::AutoIncrement,
   },
   NativeIdentity {
     table: "PROCESS_GPU_STATS",
@@ -122,9 +74,8 @@ const IDENTITIES: &[NativeIdentity] = &[
   },
 ];
 
-/// Tables with no SQLite source (ADR 0030). Conversion creates them empty and
-/// leaves them out of the copy and the reconciliation. Each one arrives with
-/// its family, as the step in [`UPGRADES`] that creates it, together with a
+/// Tables that version 1 did not have (ADR 0030). Each one arrives with its
+/// family, as the step in [`UPGRADES`] that creates it, together with a
 /// `NativeIdentityMode::NativeOnly` row in [`IDENTITIES`] when it has an
 /// allocated `id`.
 const NATIVE_ONLY_TABLES: &[&str] = &[
@@ -164,11 +115,7 @@ CREATE TABLE PROCESS_GPU_STATS (
 /// The ordered native schema steps after [`NATIVE_SCHEMA_SQL`], which stays
 /// the version 1 baseline. A new step takes `NATIVE_SCHEMA_VERSION` from the
 /// previous step's `to` to its own; App startup runs the steps a selected
-/// database still needs, and fresh creation and conversion run all of them.
-/// A step changes a SQLite-sourced table only in step with the SQLite
-/// migration that makes the same change, so conversion still finds every
-/// native column in the candidate; it never adds a native-only column to one
-/// (ADR 0030 decisions 2 and 3).
+/// database still needs, and fresh creation runs all of them.
 ///
 /// The upgrade is one-way: a build that predates a step stops on the
 /// upgraded database with a schema version mismatch, and the data is kept.
@@ -421,27 +368,24 @@ pub fn get_native_schema() -> NativeSchemaDefinition {
     sql: NATIVE_SCHEMA_SQL,
     tables: TABLES,
     native_only_tables: NATIVE_ONLY_TABLES,
-    timestamp_columns: TIMESTAMPS,
     identities: IDENTITIES,
     upgrades: UPGRADES,
   }
 }
 
-/// The fifteen current application data tables. Finalizer-owned metadata and
-/// allocator state live outside these domain tables.
+/// The fifteen tables of version 1. Metadata and allocator state live outside
+/// these domain tables.
 ///
 /// `UNION(i BIGINT, r DOUBLE)` marks the ten measurement columns whose SQLite
-/// declaration is INTEGER but whose production writers bind `Option<f32>`, so
-/// existing databases hold both storage classes in the same column (see the
+/// declaration was INTEGER but whose writers bound `Option<f32>`, so databases
+/// that 1.x converted hold both storage classes in the same column (see the
 /// Design Doc, "Preserving meaning through conversion"). Converting them to
 /// DOUBLE would round large integers; converting them to BIGINT would drop the
-/// fractional readings. Every other column is single-class in the source, and
-/// finalization refuses - naming the table, column and row - any cell the
-/// declared type cannot hold rather than coercing it.
+/// fractional readings.
 ///
 /// `__hv_timestamp_epoch_ms` is nullable even where its source `timestamp` is
-/// NOT NULL: it must be NULL exactly when SQLite's `strftime` returns NULL for
-/// the stored text, and an absent conversion is not a guessable zero (DP-02).
+/// NOT NULL: 1.x left it NULL for a stored text SQLite could not read as an
+/// instant, and an absent conversion is not a guessable zero (DP-02).
 const NATIVE_SCHEMA_SQL: &str = r#"
 CREATE TABLE DATA_ARCHIVE (
   id BIGINT PRIMARY KEY,
@@ -713,7 +657,6 @@ mod tests {
 
   #[test]
   fn derived_epoch_columns_stay_nullable_so_an_unconvertible_stamp_reads_absent() {
-    assert_eq!(TIMESTAMPS.len(), 4);
     assert_eq!(
       NATIVE_SCHEMA_SQL
         .matches("__hv_timestamp_epoch_ms BIGINT\n")
@@ -784,9 +727,7 @@ mod tests {
     }
     let autoincrement = IDENTITIES
       .iter()
-      .filter(|identity| {
-        matches!(identity.mode, NativeIdentityMode::AutoIncrement { .. })
-      })
+      .filter(|identity| matches!(identity.mode, NativeIdentityMode::AutoIncrement))
       .count();
     assert_eq!(autoincrement, 3);
   }

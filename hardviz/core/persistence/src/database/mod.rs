@@ -1,11 +1,8 @@
-//! SQLite-backed persistence used by [`crate`].
+//! The history database of [`crate`].
 //!
-//! Core owns the database: callers initialize its location once at startup
-//! via [`db::init`] (Core never resolves the path itself because that
-//! depends on Tauri's bundle identifier), and Core applies the schema
-//! migrations through [`migrate::run`] before any worker writes. App owns
-//! the ordered migration definitions and hands them to the runner. Every
-//! read / write that Core executes goes through this module.
+//! Callers name its location once at startup via [`dispatch::init`]: the
+//! persistence crate never resolves the path itself. Every read and write goes
+//! through this module.
 
 /// 64 KiB reduces append-time memory in the measured sparse history workload;
 /// dense synthetic files grew about 40% versus 256 KiB. DuckDB applies this
@@ -22,10 +19,7 @@ pub(crate) const NATIVE_DATABASE_DEFAULT_BLOCK_SIZE_BYTES: &str = "65536";
 pub(crate) const NATIVE_DATABASE_ASYNC_THREADS: &str = "0";
 
 pub mod archive_queries;
-pub mod candidate_database;
-pub mod db;
 pub mod dispatch;
-pub mod migrate;
 pub mod native_database;
 pub mod native_schema;
 #[cfg(test)]

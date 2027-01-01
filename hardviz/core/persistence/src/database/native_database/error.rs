@@ -4,10 +4,6 @@ use std::path::PathBuf;
 pub enum NativeDatabaseError {
   #[error("native database file does not exist or is not a file: {path}")]
   Unavailable { path: PathBuf },
-  #[error("candidate database does not exist or is not a file: {path}")]
-  CandidateUnavailable { path: PathBuf },
-  #[error("native database destination already exists: {path}")]
-  DestinationExists { path: PathBuf },
   #[error("fresh native database creation found an existing artifact: {path}")]
   FreshInstallArtifactExists { path: PathBuf },
   #[error("native database request capacity must be greater than zero")]
@@ -44,20 +40,8 @@ pub enum NativeDatabaseError {
     #[source]
     source: duckdb::Error,
   },
-  #[error("candidate snapshot cannot be finalized: {message}")]
-  CandidateSnapshot { message: String },
   #[error("candidate table {table} does not match the supplied native schema: {detail}")]
   SchemaMismatch { table: String, detail: String },
-  #[error(
-    "candidate cell at {table}.{column}, source row ordinal {row_ordinal}, is {candidate} and the native column is {destination}"
-  )]
-  UnrepresentableCell {
-    table: String,
-    column: String,
-    row_ordinal: u64,
-    candidate: &'static str,
-    destination: String,
-  },
   #[error(
     "{table}.{column} is NOT NULL and the reading is NaN, which SQLite refuses to store"
   )]
@@ -65,23 +49,8 @@ pub enum NativeDatabaseError {
     table: &'static str,
     column: &'static str,
   },
-  #[error(
-    "NULL in required native column {table}.{column} at source row ordinal {row_ordinal}"
-  )]
-  NullInRequiredColumn {
-    table: String,
-    column: String,
-    row_ordinal: u64,
-  },
   #[error("finalized native database failed verification: {message}")]
   Verification { message: String },
-  #[error(
-    "native database was moved to recovery backup {backup_path}, but the backup could not be verified: {message}"
-  )]
-  RecoveryBackupVerification {
-    backup_path: PathBuf,
-    message: String,
-  },
   #[error(
     "the exact sum of {column} for Process ({pid}, {process_name:?}) exceeds a signed 64-bit integer, where SQLite's average is no longer exact"
   )]
@@ -110,8 +79,6 @@ pub enum NativeDatabaseError {
   UnstampableWrite { timestamp: String },
   #[error("native database finalization failed during {context}: {message}")]
   Finalization { context: String, message: String },
-  #[error("failed to capture a new source snapshot for reconciliation: {message}")]
-  SourceSnapshot { message: String },
   #[error(
     "a native database in state {state} cannot be {operation}; it must be {expected}"
   )]
@@ -120,20 +87,6 @@ pub enum NativeDatabaseError {
     state: String,
     expected: &'static str,
   },
-  #[error(
-    "the native database does not hold the verified conversion the caller is selecting: {detail}"
-  )]
-  UnverifiedSelection { detail: String },
-  #[error(
-    "{path} needs {required_bytes} bytes for the conversion but reports {available_bytes} available"
-  )]
-  InsufficientWorkspace {
-    path: PathBuf,
-    required_bytes: u64,
-    available_bytes: u64,
-  },
-  #[error("free space on the volume holding {path} could not be determined")]
-  WorkspaceSpaceUnknown { path: PathBuf },
   #[error("failed to record the durable authority selection: {context}: {message}")]
   Selection {
     context: &'static str,

@@ -355,7 +355,6 @@ CREATE TABLE cooling_band_fan_daily_summary (
       sql: SQL,
       tables: &[],
       native_only_tables: &[POWER_TABLE, FAN_TABLE],
-      timestamp_columns: &[],
       identities: &[],
       upgrades: &[],
     }

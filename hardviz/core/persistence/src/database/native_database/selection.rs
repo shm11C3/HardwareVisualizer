@@ -1,18 +1,12 @@
-//! Durable authority selection, and what to conclude from the files left on
+//! Which database holds the history, and what to conclude from the files left on
 //! disk.
-//!
-//! Selecting a backend is the one step of the conversion that cannot be undone
-//! by deleting a file: afterwards the native database, not SQLite, holds the
-//! rows the application has written. It therefore has to survive a crash at any
-//! point, and - more importantly - a crash must never leave a state where two
-//! files both look authoritative.
 //!
 //! # The order, and the single repairable gap
 //!
-//! The record is written twice: once inside the native database's own metadata
-//! (`state = 'selected'`, committed, checkpointed and synced) and once in a
-//! small marker file beside it. The native database is written **first**. The
-//! only state a crash can leave between the two writes is therefore "the
+//! The selection is recorded twice: once inside the native database's own
+//! metadata (`state = 'selected'`, committed, checkpointed and synced) and once
+//! in a small marker file beside it. The native database is written **first**.
+//! The only state a crash can leave between the two writes is therefore "the
 //! database says selected, the marker is missing", and that state is
 //! repairable without guessing: the database that says `selected` is the one
 //! that was chosen, and the marker is rewritten from it
@@ -30,12 +24,12 @@
 //! history gets lost silently, and the numbers needed to decide are in the
 //! report.
 //!
-//! # What is deliberately not here
+//! # A history that only 1.x can read
 //!
-//! Retiring the SQLite source once a later startup has verified the selection
-//! is App lifecycle work: the source is renamed in place (decided 2026-09-13;
-//! [`super::preflight`] budgets no second copy of it). Nothing in this module
-//! removes or renames the source.
+//! 1.x converts the SQLite database of older versions; this app cannot
+//! (ADR 0025). It still recognizes that database and every state an unfinished
+//! conversion leaves, so that it never starts an empty history beside one. It
+//! does not change those files: 1.x finishes the conversion.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -45,18 +39,18 @@ use duckdb::{AccessMode, Connection, params};
 use serde::{Deserialize, Serialize};
 
 use super::NativeDatabaseError;
-use super::cell::quote_identifier;
 use super::compatibility::{
   engine_storage_version, has_storage_version_column, require_storage_version_column,
   verify_storage_version,
 };
-use super::finalize::{
+use super::metadata::{
   FINALIZED_UNSELECTED, NATIVE_IDENTITY_TABLE, NATIVE_METADATA_TABLE, SELECTED,
-  create_work_database, insert_identity, open_database, open_database_under,
-  open_database_with_storage_version, require_no_wal,
+  insert_identity, quote_identifier,
+};
+use super::open::{
+  create_work_database, open_database, open_database_under, require_no_wal,
 };
 use super::publish::publish_without_replacing;
-use super::reconcile::NativeReconciliationReport;
 use super::runtime::OpenClaim;
 use super::schema::NativeSchemaDefinition;
 
@@ -70,61 +64,6 @@ const WORK_PREFIX: &str = ".hardwarevisualizer-duckdb-";
 const FRESH_WORK_PREFIX: &str = ".hardwarevisualizer-duckdb-fresh-";
 
 pub(super) const MARKER_VERSION: u32 = 1;
-
-/// Proof that a reconciliation caught this file up to its source and read it
-/// back afterwards.
-///
-/// It has no public constructor: the only way to obtain one is
-/// [`super::reconcile_native_database`], so "select whatever is lying there"
-/// cannot be expressed, and neither can "select the file finalization just
-/// produced" - a finalized file copies one snapshot taken while the
-/// application kept writing, so it is stale by construction.
-///
-/// # Precondition the caller owns
-///
-/// Reconciliation makes the native database equal the source *at the moment it
-/// captured its candidate*. Rows written to SQLite after that are not in the
-/// file, and nothing here can see them. The App lifecycle owner must therefore
-/// quiesce every SQLite writer before the final reconciliation and keep them
-/// quiesced until [`select_native_database`] returns; selecting after a
-/// reconciliation that ran against a live writer silently drops whatever was
-/// written in between.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VerifiedNativeDatabase {
-  path: PathBuf,
-  schema_version: u32,
-  source_schema_sha256: String,
-  total_rows: u64,
-}
-
-impl VerifiedNativeDatabase {
-  /// Only [`super::reconcile`] may mint proof, and only from a report it has
-  /// just verified against the reopened file.
-  pub(super) fn from_reconciliation(report: &NativeReconciliationReport) -> Self {
-    Self {
-      path: report.native_database_path.clone(),
-      schema_version: report.schema_version,
-      source_schema_sha256: report.source_schema_sha256.clone(),
-      total_rows: report.total_rows,
-    }
-  }
-
-  pub fn path(&self) -> &Path {
-    &self.path
-  }
-
-  pub fn schema_version(&self) -> u32 {
-    self.schema_version
-  }
-
-  pub fn source_schema_sha256(&self) -> &str {
-    &self.source_schema_sha256
-  }
-
-  pub fn total_rows(&self) -> u64 {
-    self.total_rows
-  }
-}
 
 /// The on-disk marker. Deliberately small: every field is one the native
 /// database records too, so the two can be compared rather than trusted.
@@ -291,134 +230,20 @@ pub enum AuthorityState {
   /// The ordinary state before native creation or conversion: SQLite is
   /// authoritative and no native artifact exists.
   SqliteAuthoritative,
-  /// Debris from an interrupted conversion. `resumable` means a complete
-  /// finalized file is present, so the conversion resumes at reconciliation;
-  /// otherwise the debris is discarded and the copy restarts.
+  /// Debris from a conversion that 1.x did not finish. `resumable` means the
+  /// converted file is complete, so 1.x continues with it; otherwise 1.x
+  /// starts the copy again.
   ConversionInProgress {
     resumable: bool,
   },
-  /// A verified native database exists, and SQLite is still authoritative.
+  /// 1.x completed a converted file and did not select it yet, so SQLite is
+  /// still authoritative.
   FinalizedUnselected,
   NativeSelected,
   Inconsistent {
     reason: AuthorityInconsistency,
     recovery: AuthorityRecovery,
   },
-}
-
-/// Record `native_database` as the authoritative backend.
-///
-/// Opens the database itself, so no [`super::NativeDatabase`] owner may be live
-/// on the same file: DuckDB refuses a second instance, and on Windows the file
-/// could not be synced afterwards either.
-///
-/// The database's own metadata is committed, checkpointed and synced before the
-/// marker is written, so the only interruption window leaves the one state
-/// [`repair_authority_marker`] can close.
-pub async fn select_native_database(
-  paths: AuthorityPaths,
-  verified: VerifiedNativeDatabase,
-) -> Result<AuthorityMarker, NativeDatabaseError> {
-  tokio::task::spawn_blocking(move || select(&paths, &verified))
-    .await
-    .map_err(|error| NativeDatabaseError::Worker {
-      message: error.to_string(),
-    })?
-}
-
-fn select(
-  paths: &AuthorityPaths,
-  verified: &VerifiedNativeDatabase,
-) -> Result<AuthorityMarker, NativeDatabaseError> {
-  if paths.native_database != verified.path {
-    return Err(NativeDatabaseError::UnverifiedSelection {
-      detail: format!(
-        "the verified conversion is {} but {} is being selected",
-        verified.path.display(),
-        paths.native_database.display()
-      ),
-    });
-  }
-  let spill = selection_spill()?;
-
-  // Scoped so every DuckDB handle on the file is released before the file is
-  // synced and the marker is written: Windows refuses to reopen, rename or
-  // delete a file another instance still holds.
-  {
-    let connection = open_database_with_storage_version(
-      &paths.native_database,
-      AccessMode::ReadWrite,
-      spill.path(),
-    )?;
-    require_storage_version_column(&connection, NATIVE_METADATA_TABLE)?;
-    let (
-      state,
-      schema_version,
-      storage_version,
-      source_schema_sha256,
-      source_rows,
-      reconciled,
-    ) = read_metadata_row(&connection)?;
-    verify_storage_version(&connection, &storage_version)?;
-    if state != FINALIZED_UNSELECTED {
-      return Err(NativeDatabaseError::UnexpectedState {
-        operation: "selected",
-        state,
-        expected: FINALIZED_UNSELECTED,
-      });
-    }
-    // The file says for itself whether a reconciliation committed into it, so
-    // a proof that happens to describe a look-alike file - one re-finalized
-    // from the same unchanged source, say - still cannot select it.
-    if !reconciled {
-      return Err(NativeDatabaseError::UnverifiedSelection {
-        detail: format!(
-          "{} records no committed reconciliation, so it holds one snapshot \
-           taken while the source was still being written",
-          paths.native_database.display()
-        ),
-      });
-    }
-    let schema_version = u32::try_from(schema_version).unwrap_or(u32::MAX);
-    let source_rows = u64::try_from(source_rows).unwrap_or(u64::MAX);
-    if schema_version != verified.schema_version
-      || source_schema_sha256 != verified.source_schema_sha256
-      || source_rows != verified.total_rows
-    {
-      return Err(NativeDatabaseError::UnverifiedSelection {
-        detail: format!(
-          "the file records schema version {schema_version}, source schema \
-           {source_schema_sha256} and {source_rows} rows; the verified \
-           conversion recorded {}, {} and {}",
-          verified.schema_version, verified.source_schema_sha256, verified.total_rows
-        ),
-      });
-    }
-
-    connection
-      .execute_batch(&format!(
-        "BEGIN TRANSACTION; UPDATE {} SET state = '{SELECTED}'; COMMIT",
-        quote_identifier(NATIVE_METADATA_TABLE)
-      ))
-      .map_err(|error| {
-        NativeDatabaseError::duckdb("record the native selection", error)
-      })?;
-    connection.execute_batch("CHECKPOINT").map_err(|error| {
-      NativeDatabaseError::duckdb("checkpoint the selected database", error)
-    })?;
-  }
-  require_no_wal(&paths.native_database)?;
-  sync_file(&paths.native_database)?;
-
-  let marker = AuthorityMarker {
-    version: MARKER_VERSION,
-    native_database_file_name: file_name_of(&paths.native_database)?,
-    schema_version: verified.schema_version,
-    source_schema_sha256: verified.source_schema_sha256.clone(),
-    total_rows: verified.total_rows,
-  };
-  write_marker_atomically(&paths.marker, &marker)?;
-  Ok(marker)
 }
 
 /// Create and durably select the native database for a profile that has no
@@ -661,7 +486,8 @@ pub(super) fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
 /// marker never landed, or one whose committed schema upgrade the marker does
 /// not record yet. Either way the marker is rewritten from the database.
 ///
-/// Refuses anything else, including a database that is merely finalized: the
+/// Refuses anything else, including a converted database that 1.x did not
+/// select: the
 /// marker is a record of a decision, never the decision itself.
 ///
 /// Opens the database, so it carries the same "no live owner" precondition as
@@ -1176,8 +1002,8 @@ pub fn inspect_authority(facts: &AuthorityFacts) -> AuthorityState {
       match &facts.native_metadata {
         // A native file can be selected even when its marker is absent; the
         // marker is written after the database records selection. If the
-        // database cannot be read, treating it as partial conversion output
-        // sends retries into a conversion with an existing native file.
+        // database cannot be read, it is not taken for partial conversion
+        // output.
         NativeMetadataFacts::Unreadable => {
           stop(AuthorityInconsistency::NativeMetadataUnreadable)
         }
@@ -1188,7 +1014,7 @@ pub fn inspect_authority(facts: &AuthorityFacts) -> AuthorityState {
           if *schema_version != facts.expected_schema_version =>
         {
           // A complete but unselected database from an older/newer schema
-          // cannot resume reconciliation with this build. Keep that distinct
+          // is not a state this build knows how to describe. Keep that distinct
           // from a selected database, which was handled above and remains the
           // authority even when this build cannot open it.
           stop(AuthorityInconsistency::SchemaVersionMismatch)
@@ -1196,7 +1022,7 @@ pub fn inspect_authority(facts: &AuthorityFacts) -> AuthorityState {
         NativeMetadataFacts::Present { .. } => {
           // Finalized and unselected. A write-ahead log or leftover work
           // directory means the conversion was interrupted after the file was
-          // complete, so it resumes at reconciliation rather than recopying.
+          // complete.
           if facts.native_write_ahead_log_present || facts.work_directory_present {
             AuthorityState::ConversionInProgress { resumable: true }
           } else {
@@ -1319,8 +1145,8 @@ mod tests {
       AuthorityState::FinalizedUnselected
     );
 
-    // Debris beside a complete file means the conversion stopped after
-    // finalization, so it resumes at reconciliation.
+    // Debris beside a complete file means the conversion stopped after the
+    // copy, so 1.x resumes it.
     observed.work_directory_present = true;
     assert_eq!(
       inspect_authority(&observed),
@@ -1712,7 +1538,6 @@ mod tests {
       sql: "CREATE TABLE smoke (id BIGINT PRIMARY KEY)",
       tables: &["smoke"],
       native_only_tables: &[],
-      timestamp_columns: &[],
       identities: IDENTITIES,
       upgrades: &[],
     }

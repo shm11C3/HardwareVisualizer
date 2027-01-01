@@ -360,7 +360,6 @@ CREATE TABLE volume_capacity_daily_records (
       sql: SQL,
       tables: &[],
       native_only_tables: &["volume_capacity_samples", "volume_capacity_daily_records"],
-      timestamp_columns: &[],
       identities: &[],
       upgrades: &[],
     }

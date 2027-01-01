@@ -15,14 +15,13 @@ use hardviz_core::log_warn;
 use tempfile::TempDir;
 
 use super::NativeDatabaseError;
-use super::cell::quote_identifier;
 use super::compatibility::{require_storage_version_column, verify_storage_version};
-use super::finalize::{
-  NATIVE_METADATA_TABLE, SELECTED, create_work_database, open_database,
-  open_database_with_storage_version, open_database_with_storage_version_under,
-  require_no_wal,
-};
 use super::kept::{self, beside};
+use super::metadata::{NATIVE_METADATA_TABLE, SELECTED, quote_identifier};
+use super::open::{
+  create_work_database, open_database, open_database_with_storage_version,
+  open_database_with_storage_version_under, require_no_wal,
+};
 use super::publish::publish_without_replacing;
 use super::runtime::{
   NativeCancellation, NativeDatabase, OpenClaim, opens, runtime_work,

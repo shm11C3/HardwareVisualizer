@@ -348,7 +348,6 @@ CREATE TABLE cooling_period_delta_baseline (
         "cooling_period_baseline",
         "cooling_period_delta_baseline",
       ],
-      timestamp_columns: &[],
       identities: &[],
       upgrades: &[],
     }

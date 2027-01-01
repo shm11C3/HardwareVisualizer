@@ -132,7 +132,7 @@ scope of #1666 before implementation.
 
 ## References
 
-- [Current database access](../../hardviz/core/persistence/src/database/db.rs)
-- [Migration definitions](../../hardviz/core/persistence/tests/sqlite_migrations/definitions.rs)
+- [Current database access](https://github.com/shm11C3/HardwareVisualizer/blob/v1.15.0/hardviz/core/persistence/src/database/db.rs)
+- [Migration definitions](https://github.com/shm11C3/HardwareVisualizer/blob/v1.15.0/hardviz/app/src/database/migration_definitions.rs)
 - [SQLite WAL concurrency](https://sqlite.org/wal.html#concurrency)
 - [SQLite durability policies](https://sqlite.org/pragma.html#pragma_synchronous)
