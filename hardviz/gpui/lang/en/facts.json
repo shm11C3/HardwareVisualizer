@@ -7,6 +7,7 @@
   "memoryDetailsFailed": "Could not load the memory details.",
   "dimmTemperature": "DIMM temperature at last read",
   "dimmTemperatureUnavailable": "The temperature of the memory modules could not be read.",
-  "copyIdentifiers": "Include serial number and addresses in the copy",
+  "copyWithIdentifiers": "Copy with serial number and addresses",
+  "copyOptions": "Copy options",
   "copyFailed": "Couldn't copy to the clipboard."
 }
