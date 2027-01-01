@@ -408,9 +408,92 @@ known cause is among those it names, so report how many it names too.
 - Whether these rules hold on other GPUs and with Direct3D 12, Vulkan and OpenGL.
   PresentMon has less information about the last two
 
+## Analysis logic for the latency goal (proposed)
+
+This section covers the Analysis Goal for an application that is slow while the PC
+looks idle. Nothing here is implemented. It uses the same judgements and certainty
+levels as the frame rate goal. The differences are below.
+
+The evidence so far comes from [one test program on one PC](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8270890289).
+It made its window wait about 0.2 seconds for one known reason at a time.
+
+### Finding the slow interval
+
+- **A window that does not respond can be measured from outside.** The app sends the
+  window an empty message every 10 ms and times the reply. In the test, this found
+  every operation that blocked the window, and its times were up to about 10 ms
+  too short. It needs no administrator rights.
+- This is the response time of the window, not the duration of an operation. The
+  result says so.
+- **Slow work behind a responsive window cannot be found this way.** The user then
+  marks the delay, and the result shows it as marked by the user, without a measured
+  duration.
+
+### From the interval to the reasons
+
+1. Start with the thread that owns the window. Split the interval into running, ready
+   and waiting.
+2. When a storage request or a page read of that thread ended just before the wait did,
+   name that request as a possible reason, next to "reason unknown". The timing does not
+   prove a link: a read in the background can end just before a timer does.
+3. When another thread ended the wait, continue with what that thread did during the
+   wait. Repeat for the threads that it waited for. The test followed up to four threads.
+4. When an interrupt ended the wait and no request explains it, the wait has no
+   known reason. A timer and a delayed answer from another program looked the same.
+5. Report every reason that covers a clear part of the interval, not only the largest.
+
+| What the chain shows                             | What it means for the user                                                      | What it does not prove                                                    |
+| ------------------------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| The window's thread, or one it waits for, runs   | The application computes                                                        | Useful work. A thread that checks in a loop for a result also runs        |
+| The window's thread, or one it waits for, sleeps | The application paused itself                                                   | That the pause is the cause. A loop can sleep while it waits for a result |
+| A thread in the chain is ready but not running   | It waited for a processor                                                       | Which program should be closed                                            |
+| A storage request or a page read                 | The application may have waited for data from a drive                           | That the wait was for this request, or that the drive is slow             |
+| A thread of another program runs                 | The application waited for that program. A program of another user is not named | Why that program took so long                                             |
+| A wait without a known reason                    | The application waited for something not recorded                               | That anything is wrong                                                    |
+| The window's thread waits for messages           | The window was responsive                                                       | That nothing was slow. The work can be in another thread                  |
+
+### Avoiding wrong answers
+
+- **Other activity is not a cause by itself.** It belongs in the answer only when the
+  chain leads to it, or when it occupied the processors during ready time. In the
+  test, an unrelated busy program was never named.
+- **A loop that checks for a result hides the real reason.** In the test, a window that
+  waited this way for a read looked as if it computed or paused. Another thread of the same
+  program was active the whole time. When that is the case, the answer names
+  both, and neither is ruled out.
+- **For now, one recording gives at most "possible".** Real applications have not been
+  measured, and the sign above has not been tested in them.
+- **An intended wait is not a fault.** A pause is described as a pause, without
+  advice to fix it.
+
+### Evidence that a latency run must keep
+
+- Each slow interval, and whether it was measured or marked by the user
+- The parts of each interval with their reasons, and the chain of threads that led
+  to them, including the part without a known reason
+- Other threads of the application that were active during the interval
+- For ready time, how much processor time other programs used in it. Programs of
+  other users are an unnamed total
+
+### Open questions for latency
+
+- Whether the rules hold in real applications, which have more threads, several windows
+  or a user interface in another process
+- Whether the window of an application that runs as administrator can be measured the
+  same way, and what the empty messages cost the application
+- How long a delay must be before it is shown
+- How far back to look from the moment when the user marks a delay
+- How to tell a timer from a delayed answer over the network
+- What links a wait to a storage request. Windows also records a kind for each wait, and
+  in the test it differed between direct reads and timers. Reads in the
+  background have not been tested
+- Waits for the GPU and low memory, which have not been measured
+- How to reduce the events while recording. The test kept every event of the PC,
+  about seven million in a minute, and analyzed them afterwards
+
 ## Analysis logic for the benchmark goal (proposed)
 
-This section covers a second Analysis Goal: why a benchmark score is lower than
+This section covers another Analysis Goal: why a benchmark score is lower than
 that of a comparable run. Nothing here is implemented. It uses the same
 judgements and certainty levels as the frame rate goal. The differences are below.
 
