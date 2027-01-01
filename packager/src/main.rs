@@ -169,7 +169,7 @@ fn linux_version(version: &str) -> String {
 
 /// The version the executable was built with.
 fn version(repository: &Path) -> Result<String> {
-  let manifest = std::fs::read_to_string(repository.join("hardviz/gpui/Cargo.toml"))?;
+  let manifest = std::fs::read_to_string(repository.join("app/gpui/Cargo.toml"))?;
   let manifest: toml::Table = manifest.parse()?;
   let version = manifest["package"]["version"].as_str();
   Ok(version.ok_or("hardviz-gpui has no version")?.to_owned())
@@ -247,7 +247,7 @@ fn macos(repository: &Path) -> Result<MacOsSettings> {
   // One folder per language. Without this list macOS shows the menu items that it
   // adds itself in English.
   let mut languages = Vec::new();
-  for entry in std::fs::read_dir(repository.join("hardviz/gpui/lang"))? {
+  for entry in std::fs::read_dir(repository.join("app/gpui/lang"))? {
     let entry = entry?;
     if entry.file_type()?.is_dir() {
       languages.push(text(Path::new(&entry.file_name())));

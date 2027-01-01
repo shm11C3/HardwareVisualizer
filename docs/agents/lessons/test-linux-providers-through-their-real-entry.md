@@ -2,7 +2,7 @@
 id: LRN-20261211-test-linux-providers-through-their-real-entry
 status: promoted
 cause_status: confirmed
-scope: hardviz/core/src/providers/linux/**, hardviz/core/src/platform/linux/**
+scope: app/core/src/providers/linux/**, app/core/src/platform/linux/**
 trigger: adding or changing a Linux provider that reads /sys, /proc or /dev, or runs a command such as ip, lspci, dmidecode or intel_gpu_top
 failure_signature: "an audit of the Linux-only code on 2026-12-11 found bugs that the Ubuntu CI suite passed: ip addr stacked links (eth0.100@eth0) dropped every address, every default gateway was copied to every interface, a missing ip command emptied the network panel, the AMD SCLK regex never matched the kernel's '800 MHz (SCLK)' line, GPUs were named with the whole lspci line, and SMART skipped sdaa and mmcblk10"
 root_cause: the older Linux providers hard-code their /sys, /proc and command sources, so their real entry points cannot run in a test; kernel.rs and procfs.rs test a copy of the parser written inside the test module, and the copy and its fixtures followed the author's assumption of the output format instead of a captured one

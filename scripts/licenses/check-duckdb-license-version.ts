@@ -21,7 +21,7 @@ const pinnedVersion = (crate: string) =>
  * versions.
  *
  * Read from the resolved graph rather than from the dependency declaration in
- * `hardviz/core/persistence/Cargo.toml`, because a feature can also be turned
+ * `app/core/persistence/Cargo.toml`, because a feature can also be turned
  * on by forwarding from a `[features]` table (`name = ["duckdb/json"]`), which leaves that declaration untouched. `--locked` keeps
  * the check from silently resolving against an updated lockfile; a failure
  * here propagates and fails the guard.

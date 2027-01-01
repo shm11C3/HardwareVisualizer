@@ -40,7 +40,7 @@ const before = gitStatus();
 runHook(
   "normal edit",
   "pre",
-  { tool_input: { file_path: "hardviz/gpui/src/main.rs" } },
+  { tool_input: { file_path: "app/gpui/src/main.rs" } },
   0,
 );
 runHook(
@@ -79,9 +79,9 @@ runHook("malformed payload", "pre", "{", 2);
 runHook(
   "subdirectory invocation",
   "pre",
-  { tool_input: { file_path: "hardviz/gpui/src/main.rs" } },
+  { tool_input: { file_path: "app/gpui/src/main.rs" } },
   0,
-  { cwd: path.join(root, "hardviz", "gpui", "src") },
+  { cwd: path.join(root, "app", "gpui", "src") },
 );
 runHook(
   "touched guidance validation",
@@ -154,9 +154,9 @@ for (const configPath of [".codex/hooks.json", ".claude/settings.json"]) {
   const config = JSON.parse(readFileSync(path.join(root, configPath), "utf8"));
   const command = config.hooks.PreToolUse[0].hooks[0].command;
   const result = spawnSync(command, {
-    cwd: path.join(root, "hardviz", "gpui", "src"),
+    cwd: path.join(root, "app", "gpui", "src"),
     input: JSON.stringify({
-      tool_input: { file_path: "hardviz/gpui/src/main.rs" },
+      tool_input: { file_path: "app/gpui/src/main.rs" },
     }),
     encoding: "utf8",
     shell: true,

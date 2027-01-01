@@ -75,10 +75,10 @@ jobs:
               - '**/*.mjs'
               - '**/*.cjs'
             backend:
-              - 'hardviz/core/**'
-              - 'hardviz/sensor-service/**'
-              - 'hardviz/mcp/**'
-              - 'hardviz/gpui/**'
+              - 'app/core/**'
+              - 'app/sensor-service/**'
+              - 'app/mcp/**'
+              - 'app/gpui/**'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'
@@ -86,9 +86,9 @@ jobs:
               - '.github/scripts/**'
               - '!**/*.md'
             core:
-              - 'hardviz/core/**'
-              - 'hardviz/sensor-service/**'
-              - 'hardviz/mcp/**'
+              - 'app/core/**'
+              - 'app/sensor-service/**'
+              - 'app/mcp/**'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'
@@ -102,22 +102,22 @@ jobs:
             # module this list misses. Modules those imports use in turn are
             # left out; pushes to main still run every test.
             persistence:
-              - 'hardviz/core/persistence/**'
-              - 'hardviz/core/Cargo.toml'
-              - 'hardviz/core/src/lib.rs'
-              - 'hardviz/core/src/collector/**'
-              - 'hardviz/core/src/event_bus.rs'
-              - 'hardviz/core/src/providers/environmental.rs'
-              - 'hardviz/core/src/providers/*/smart.rs'
-              - 'hardviz/core/src/providers/sysinfo_provider.rs'
-              - 'hardviz/core/src/models/**'
-              - 'hardviz/core/src/platform/linux/gpu_archive_name.rs'
-              - 'hardviz/core/src/platform/process_executable.rs'
-              - 'hardviz/core/src/platform/windows/process_executable.rs'
-              - 'hardviz/core/src/settings/**'
-              - 'hardviz/core/src/storage_health.rs'
-              - 'hardviz/core/src/utils/logger.rs'
-              - 'hardviz/core/src/utils/sync.rs'
+              - 'app/core/persistence/**'
+              - 'app/core/Cargo.toml'
+              - 'app/core/src/lib.rs'
+              - 'app/core/src/collector/**'
+              - 'app/core/src/event_bus.rs'
+              - 'app/core/src/providers/environmental.rs'
+              - 'app/core/src/providers/*/smart.rs'
+              - 'app/core/src/providers/sysinfo_provider.rs'
+              - 'app/core/src/models/**'
+              - 'app/core/src/platform/linux/gpu_archive_name.rs'
+              - 'app/core/src/platform/process_executable.rs'
+              - 'app/core/src/platform/windows/process_executable.rs'
+              - 'app/core/src/settings/**'
+              - 'app/core/src/storage_health.rs'
+              - 'app/core/src/utils/logger.rs'
+              - 'app/core/src/utils/sync.rs'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'
@@ -125,8 +125,8 @@ jobs:
               - '.github/scripts/**'
               - '!**/*.md'
             gpui:
-              - 'hardviz/gpui/**'
-              - 'hardviz/mcp/**'
+              - 'app/gpui/**'
+              - 'app/mcp/**'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'
@@ -134,11 +134,11 @@ jobs:
               - '.github/scripts/**'
               - '!**/*.md'
             backend-deps:
-              - 'hardviz/sensor-service/Cargo.toml'
-              - 'hardviz/mcp/Cargo.toml'
-              - 'hardviz/core/Cargo.toml'
-              - 'hardviz/core/*/Cargo.toml'
-              - 'hardviz/gpui/Cargo.toml'
+              - 'app/sensor-service/Cargo.toml'
+              - 'app/mcp/Cargo.toml'
+              - 'app/core/Cargo.toml'
+              - 'app/core/*/Cargo.toml'
+              - 'app/gpui/Cargo.toml'
               - 'Cargo.*'
               - '.cargo/**'
               - '.github/actions/**'
@@ -148,20 +148,20 @@ jobs:
             cargo-license-config:
               - 'deny.toml'
               # Inputs to the DuckDB bundled-library notice check. The
-              # hardviz/core/persistence/ manifest also reaches this job
+              # app/core/persistence/ manifest also reaches this job
               # through backend-deps; it is named here too because the duckdb
               # dependency's features decide which vendored C/C++ libraries the
               # notice must cover, not just which crates are built.
-              - 'hardviz/core/persistence/Cargo.toml'
+              - 'app/core/persistence/Cargo.toml'
               - 'docs/licenses/manual/**'
               - 'scripts/licenses/check-duckdb-license-version.ts'
               - '.github/actions/setup-rust/**'
               - '.github/workflows/ci.yml'
             packages:
               - 'packager/**'
-              - 'hardviz/sensor-service/**'
-              - 'hardviz/gpui/Cargo.toml'
-              - 'hardviz/gpui/build.rs'
+              - 'app/sensor-service/**'
+              - 'app/gpui/Cargo.toml'
+              - 'app/gpui/build.rs'
               - 'scripts/licenses/**'
               - 'docs/licenses/manual/**'
               # Packed beside the app, so this Markdown is a build input.
@@ -205,10 +205,10 @@ jobs:
               - '**'
               - '!package*.json'
               - '!.github/tsconfig.json'
-              - '!hardviz/core/**'
-              - '!hardviz/sensor-service/**'
-              - '!hardviz/mcp/**'
-              - '!hardviz/gpui/**'
+              - '!app/core/**'
+              - '!app/sensor-service/**'
+              - '!app/mcp/**'
+              - '!app/gpui/**'
               - '!packager/**'
               - '!Cargo.*'
               - '!.cargo/**'
@@ -449,7 +449,7 @@ jobs:
           tool: cargo-nextest
 
       # nextest runs each test in its own process, so the DuckDB integration
-      # binaries under hardviz/core/persistence/tests/ run in parallel without sharing the
+      # binaries under app/core/persistence/tests/ run in parallel without sharing the
       # process-wide database path. Scheduling rules live in .config/nextest.toml.
       - name: Run persistence tests
         run: cargo nextest run -p hardviz-persistence --profile ci --partition count:${{ matrix.partition }}

@@ -62,11 +62,11 @@ Use `area:` labels for the code or repository boundary affected by a pull
 request. They can also be useful on implementation-ready issues, but avoid
 guessing before the likely owner is clear.
 
-- `area:frontend` - the interface in `hardviz/gpui/**`, or the React interface of
+- `area:frontend` - the interface in `app/gpui/**`, or the React interface of
   1.x.
 - `area:backend` - manually assigned during triage for backend behavior that
   spans App and Core.
-- `area:core` - `hardviz/core/**`.
+- `area:core` - `app/core/**`.
 - `area:tauri` - the Tauri application of 1.x, on the `v1.x` branch only.
 - `area:github-actions` - workflows and composite actions under `.github/**`.
 - `area:javascript` - JavaScript/TypeScript dependency or tooling work.

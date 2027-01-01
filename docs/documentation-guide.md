@@ -44,9 +44,9 @@ Use the closest stable owner:
   under `.github/` should remain configuration, workflow, template, or
   integration artifacts rather than the primary home for agent-neutral rules.
 - Code-owner guides live near the code they describe:
-  - `hardviz/gpui/README.md` for the app and its interface.
-  - `hardviz/core/README.md` for `hardviz-core`, and the README of each
-    feature crate under `hardviz/core/` for that crate.
+  - `app/gpui/README.md` for the app and its interface.
+  - `app/core/README.md` for `hardviz-core`, and the README of each
+    feature crate under `app/core/` for that crate.
 - Task guides that cross code owners live under `docs/development/`.
 - User-facing guides that are published by the website live under `docs/user/`.
 - Design Docs explaining proposed structures, evaluated alternatives and

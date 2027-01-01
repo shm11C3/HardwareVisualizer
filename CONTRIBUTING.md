@@ -61,7 +61,7 @@ When submitting a Pull Request (PR), please:
 
 Choose the base branch by the code the change touches:
 
-- **Shared code** (`hardviz/core/`, `hardviz/sensor-service/`, the Windows
+- **Shared code** (`app/core/`, `app/sensor-service/`, the Windows
   installer): open the PR against `main`. If 1.x needs it too, cherry-pick it to
   `v1.x` before the next 1.x release.
 - **Only in 1.x** (the React interface, the Tauri App, the SQLite conversion):
@@ -75,6 +75,12 @@ Collect the cherry-picks for a release in one `chore/<version>-backports` branch
 made from `v1.x`, use `git cherry-pick -x`, and merge that PR with a merge commit so
 that each fix stays its own commit. Never merge `main` into `v1.x` or `v1.x`
 into `main`.
+
+The `app/` folder is called `hardviz/` on `v1.x`. Git follows the rename for files that
+exist on both branches. For a commit that adds files, use
+`git -c merge.directoryRenames=true cherry-pick -x <sha>`, or Git stops with a
+"file location" conflict. Paths written inside files, such as in workflows, need an edit
+by hand.
 
 `develop` was renamed to `main`. Never create a branch with that name again:
 released versions link to `blob/develop/...`, and GitHub redirects those links
@@ -95,7 +101,7 @@ Development requires the following tools:
 - [Rust Stable](https://www.rust-lang.org/)
 - On Windows, the [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
   and, to make an installer, [PowerShell 7 (`pwsh`)](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows).
-  Windows PowerShell 5.1 cannot run `hardviz/sensor-service/build-bundle.ps1`.
+  Windows PowerShell 5.1 cannot run `app/sensor-service/build-bundle.ps1`.
 - On macOS, Xcode with its command line tools
 - On Linux, a C++ compiler and the libraries that the app links. On Ubuntu:
 
@@ -119,7 +125,7 @@ cargo run -p hardviz-gpui            # this machine, with data of its own for de
 cargo run -p hardviz-gpui -- --demo  # generated data, nothing is read or saved
 ```
 
-The [guide of the app](hardviz/gpui/README.md) describes its options, its data and its tests.
+The [guide of the app](app/gpui/README.md) describes its options, its data and its tests.
 
 ### Production Build
 

@@ -123,7 +123,7 @@ function corePaths(source) {
 // The source file of the deepest hardviz-core module a path names, or of the
 // `#[macro_export]` macro it names at the crate root.
 function coreModuleFile(segments) {
-  const base = "hardviz/core/src";
+  const base = "app/core/src";
   let dir = base;
   let file = null;
   for (const segment of segments) {
@@ -153,7 +153,7 @@ function coreModuleFile(segments) {
 
 test("the persistence filter covers every hardviz-core module hardviz-persistence imports", () => {
   const modules = new Set();
-  for (const path of rustFiles("hardviz/core/persistence/")) {
+  for (const path of rustFiles("app/core/persistence/")) {
     const source = readFileSync(new URL(path, repoRoot), "utf8");
     // An alias (`use hardviz_core as core;`) would hide the paths below.
     assert.doesNotMatch(source, /\bhardviz_core\b(?!::)/, path);
@@ -162,22 +162,20 @@ test("the persistence filter covers every hardviz-core module hardviz-persistenc
     }
   }
   assert.ok(modules.size > 0, "Found no hardviz_core imports");
-  const crateRoot = ["hardviz/core/Cargo.toml", "hardviz/core/src/lib.rs"];
+  const crateRoot = ["app/core/Cargo.toml", "app/core/src/lib.rs"];
   for (const module of [...modules, ...crateRoot]) {
     assert.ok(
       filterMatches("persistence", module),
       `${module} is used by hardviz-persistence but missing from the persistence filter`,
     );
   }
-  assert.ok(
-    filterMatches("persistence", "hardviz/core/persistence/tests/x.rs"),
-  );
+  assert.ok(filterMatches("persistence", "app/core/persistence/tests/x.rs"));
   assert.equal(
-    filterMatches("persistence", "hardviz/core/persistence/README.md"),
+    filterMatches("persistence", "app/core/persistence/README.md"),
     false,
   );
   assert.equal(
-    filterMatches("persistence", "hardviz/core/src/platform/mod.rs"),
+    filterMatches("persistence", "app/core/src/platform/mod.rs"),
     false,
   );
 });
@@ -264,10 +262,10 @@ test("the cache credentials stay away from Dependabot and forks", () => {
 });
 
 test("sensor-service is covered by CodeQL, CI lint/test, and excluded from unclassified", () => {
-  assert.ok(filterMatches("core", "hardviz/sensor-service/src/main.rs"));
-  assert.ok(filterMatches("packages", "hardviz/sensor-service/src/main.rs"));
+  assert.ok(filterMatches("core", "app/sensor-service/src/main.rs"));
+  assert.ok(filterMatches("packages", "app/sensor-service/src/main.rs"));
   assert.equal(
-    filterMatches("unclassified", "hardviz/sensor-service/src/main.rs"),
+    filterMatches("unclassified", "app/sensor-service/src/main.rs"),
     false,
   );
 
@@ -284,12 +282,12 @@ test("sensor-service is covered by CodeQL, CI lint/test, and excluded from uncla
   );
   assert.match(
     codeql,
-    /git diff --quiet "\$sha" HEAD --[^\n]*hardviz\/sensor-service\b/,
+    /git diff --quiet "\$sha" HEAD --[^\n]*app\/sensor-service\b/,
   );
 });
 
 test("the GPUI interface is linted, tested and started, and excluded from unclassified", () => {
-  const source = "hardviz/gpui/src/main.rs";
+  const source = "app/gpui/src/main.rs";
   for (const name of ["backend", "gpui"]) {
     assert.ok(filterMatches(name, source), name);
   }
@@ -323,13 +321,10 @@ test("changes to the packages build them, and the gate waits for it", () => {
 });
 
 test("hardviz-mcp is covered by CodeQL, CI lint/test, and excluded from unclassified", () => {
-  assert.ok(filterMatches("core", "hardviz/mcp/src/server.rs"));
+  assert.ok(filterMatches("core", "app/mcp/src/server.rs"));
   // The GPUI app answers through it, so its own tests run as well.
-  assert.ok(filterMatches("gpui", "hardviz/mcp/src/server.rs"));
-  assert.equal(
-    filterMatches("unclassified", "hardviz/mcp/src/server.rs"),
-    false,
-  );
+  assert.ok(filterMatches("gpui", "app/mcp/src/server.rs"));
+  assert.equal(filterMatches("unclassified", "app/mcp/src/server.rs"), false);
   assert.match(block("lint-core"), /-p hardviz-mcp\b/);
   assert.match(block("test-core"), /-p hardviz-mcp\b/);
 
@@ -337,5 +332,5 @@ test("hardviz-mcp is covered by CodeQL, CI lint/test, and excluded from unclassi
     new URL("../../workflows/codeql.yml", import.meta.url),
     "utf8",
   );
-  assert.match(codeql, /git diff --quiet "\$sha" HEAD --[^\n]*hardviz\/mcp\b/);
+  assert.match(codeql, /git diff --quiet "\$sha" HEAD --[^\n]*app\/mcp\b/);
 });

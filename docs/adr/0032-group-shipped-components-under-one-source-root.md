@@ -6,6 +6,16 @@ Implementation status: all four migration slices land in
 [#2769](https://github.com/shm11C3/HardwareVisualizer/pull/2769). The Context
 section describes the layout before that change.
 
+Amended 2027-01-01 ([#3549](https://github.com/shm11C3/HardwareVisualizer/issues/3549)):
+the source root is `app/` instead of `hardviz/`. `hardviz/` was chosen because
+`app` was the name of the Tauri App inside it. Since
+[ADR 0038](0038-replace-tauri-and-react-with-gpui.md) neither that folder nor
+`hardviz/frontend/` is on `main`, so the name is free. The root now holds `core/`,
+`gpui/`, `mcp/` and `sensor-service/`, and the App of the Core / App split is
+`app/gpui/`. The decision is otherwise unchanged. Crate names keep `hardviz`, and
+the `v1.x` branch keeps `hardviz/`. ADRs up to 0039 name paths under `hardviz/`;
+read them as `app/`, except for the two removed folders.
+
 ## Context
 
 The repository root mixes the four components that ship in the product with

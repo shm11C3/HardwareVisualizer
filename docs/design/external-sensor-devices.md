@@ -73,16 +73,16 @@ ANE and package power only.
 
 ## Ownership
 
-| Concern                                                               | Owner                                                                                                                                                |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Detection, safety gates, decode, admitted ranges, resume rule         | One Core provider per spec under `hardviz/core/src/providers/linux/`, written by the clean-room implementer role from the pinned spec                |
-| Device and reading model, raw SI units                                | Core `models`                                                                                                                                        |
-| Per-endpoint provider state (Kraken resume rule, label qualification) | The provider instance, owned by the collector below                                                                                                  |
-| Rate floor, aggregation of providers, the one sampling owner          | An on-demand Core collector in `hardviz/core/src/collector/`, held by App `WorkersState` like `LiveStorageHealthCollector` (ADR 0006, Design Rule 8) |
-| Platform selection                                                    | `PlatformFactory`; the Linux platform supplies both providers, other platforms supply none                                                           |
-| Temperature unit conversion, wire DTOs, command                       | App service and hand-written DTOs (like the motherboard display values, ADR 0009 keeps them out of generation)                                       |
-| Polling while visible, layout, labels, formatting                     | Frontend Performance panel                                                                                                                           |
-| Persistence                                                           | None                                                                                                                                                 |
+| Concern                                                               | Owner                                                                                                                                            |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Detection, safety gates, decode, admitted ranges, resume rule         | One Core provider per spec under `app/core/src/providers/linux/`, written by the clean-room implementer role from the pinned spec                |
+| Device and reading model, raw SI units                                | Core `models`                                                                                                                                    |
+| Per-endpoint provider state (Kraken resume rule, label qualification) | The provider instance, owned by the collector below                                                                                              |
+| Rate floor, aggregation of providers, the one sampling owner          | An on-demand Core collector in `app/core/src/collector/`, held by App `WorkersState` like `LiveStorageHealthCollector` (ADR 0006, Design Rule 8) |
+| Platform selection                                                    | `PlatformFactory`; the Linux platform supplies both providers, other platforms supply none                                                       |
+| Temperature unit conversion, wire DTOs, command                       | App service and hand-written DTOs (like the motherboard display values, ADR 0009 keeps them out of generation)                                   |
+| Polling while visible, layout, labels, formatting                     | Frontend Performance panel                                                                                                                       |
+| Persistence                                                           | None                                                                                                                                             |
 
 ## Device Entity
 
