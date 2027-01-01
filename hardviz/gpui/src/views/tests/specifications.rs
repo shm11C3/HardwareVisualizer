@@ -84,7 +84,10 @@ fn identifiers_are_copied_only_when_asked_for(cx: &mut TestAppContext) {
   for identifier in ["DEMO-0000", "192.0.2", "02:00:00", "2001:db8", "fe80"] {
     assert!(!text.contains(identifier), "{identifier}");
   }
-  app.activate("CheckBox", "Include serial number and addresses");
+  app.activate(
+    "CheckBox",
+    "Include serial number and addresses in the copy",
+  );
   let text = copied(&mut app);
   for line in IDENTIFIERS {
     assert!(text.lines().any(|copied| copied == line), "{line}");

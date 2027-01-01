@@ -7,6 +7,6 @@
   "memoryDetailsFailed": "メモリの詳細を読み込めませんでした。",
   "dimmTemperature": "前回取得時の DIMM 温度",
   "dimmTemperatureUnavailable": "メモリモジュールの温度を読み取れませんでした。",
-  "copyIdentifiers": "シリアル番号とアドレスを含める",
+  "copyIdentifiers": "コピーにシリアル番号とアドレスを含める",
   "copyFailed": "クリップボードにコピーできませんでした。"
 }

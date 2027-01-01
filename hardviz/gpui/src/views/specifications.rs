@@ -1156,8 +1156,10 @@ impl Render for Specifications {
         div()
           .flex()
           .flex_none()
+          .flex_wrap()
           .items_center()
           .justify_between()
+          .gap_y_3()
           .child(screen_title(
             Icon::ComputerTower,
             Text::SystemSpecifications,
