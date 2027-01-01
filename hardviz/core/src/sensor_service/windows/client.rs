@@ -200,55 +200,31 @@ impl Connection {
   }
 }
 
-/// A frame capture that ends when this is dropped. The service also ends it when
-/// it is not read for 15 seconds.
-pub struct FrameCapture(Connection);
+/// A capture that ends when this is dropped. The service also ends it when it is
+/// not asked anything for 15 seconds.
+pub struct PerformanceCapture(Connection);
 
-impl FrameCapture {
+impl PerformanceCapture {
   pub async fn start(
     executable: String,
+    evidence: Evidence,
   ) -> Result<Result<Self, CaptureRefusal>, PlatformError> {
-    let operation = Operation::StartFrameCapture { executable };
-    match start_capture(operation).await? {
-      (connection, Payload::FrameCaptureStarted(started)) => {
-        Ok(started.map(|()| Self(connection)))
-      }
+    let mut connection = handshake().await.map_err(PlatformError::unavailable)?;
+    let operation = Operation::StartCapture {
+      executable,
+      evidence,
+    };
+    let reply = connection.request(operation).await;
+    match reply.map_err(PlatformError::unavailable)? {
+      Payload::CaptureStarted(started) => Ok(started.map(|()| Self(connection))),
       _ => Err(unexpected_capture_response()),
     }
   }
 
   /// Takes the next frames. Read again at once while `remaining` is not zero.
-  pub async fn read(&mut self) -> Result<FrameBatch, PlatformError> {
-    self.batch(Operation::ReadFrameCapture).await
-  }
-
-  /// Stops recording. Later reads return the frames that were still waiting.
-  pub async fn stop(&mut self) -> Result<FrameBatch, PlatformError> {
-    self.batch(Operation::StopFrameCapture).await
-  }
-
-  async fn batch(&mut self, operation: Operation) -> Result<FrameBatch, PlatformError> {
-    let reply = self.0.request(operation).await;
-    match reply.map_err(PlatformError::unavailable)? {
-      Payload::FrameCapture(Some(batch)) => Ok(*batch),
-      _ => Err(unexpected_capture_response()),
-    }
-  }
-}
-
-/// A thread capture that ends when this is dropped. The service also ends it when
-/// it is not asked anything for 15 seconds.
-pub struct ThreadCapture(Connection);
-
-impl ThreadCapture {
-  pub async fn start(
-    executable: String,
-  ) -> Result<Result<Self, CaptureRefusal>, PlatformError> {
-    let operation = Operation::StartThreadCapture { executable };
-    match start_capture(operation).await? {
-      (connection, Payload::ThreadCaptureStarted(started)) => {
-        Ok(started.map(|()| Self(connection)))
-      }
+  pub async fn read_frames(&mut self) -> Result<FrameBatch, PlatformError> {
+    match self.request(Operation::ReadFrames).await? {
+      Payload::Frames(Some(batch)) => Ok(*batch),
       _ => Err(unexpected_capture_response()),
     }
   }
@@ -264,42 +240,41 @@ impl ThreadCapture {
       thread_id,
       intervals,
     };
-    self.report(operation).await
+    self.threads(operation).await
   }
 
-  pub async fn active(
+  pub async fn active_threads(
     &mut self,
     interval: Interval,
   ) -> Result<ThreadReport, PlatformError> {
-    self.report(Operation::ListActiveThreads { interval }).await
+    self
+      .threads(Operation::ListActiveThreads { interval })
+      .await
   }
 
-  /// Stops recording. The history can still be asked about.
-  pub async fn stop(&mut self) -> Result<ThreadReport, PlatformError> {
-    self.report(Operation::StopThreadCapture).await
-  }
-
-  async fn report(
-    &mut self,
-    operation: Operation,
-  ) -> Result<ThreadReport, PlatformError> {
-    let reply = self.0.request(operation).await;
-    match reply.map_err(PlatformError::unavailable)? {
-      Payload::ThreadCapture(Some(report)) => Ok(*report),
+  /// Stops recording. Waiting frames can still be read, and the history of the
+  /// threads can still be asked about.
+  pub async fn stop(&mut self) -> Result<CaptureEnd, PlatformError> {
+    match self.request(Operation::StopCapture).await? {
+      Payload::CaptureEnded(Some(end)) => Ok(end),
       _ => Err(unexpected_capture_response()),
     }
   }
-}
 
-async fn start_capture(
-  operation: Operation,
-) -> Result<(Connection, Payload), PlatformError> {
-  let start = async {
-    let mut connection = handshake().await?;
-    let reply = connection.request(operation).await?;
-    Ok::<_, String>((connection, reply))
-  };
-  start.await.map_err(PlatformError::unavailable)
+  async fn threads(
+    &mut self,
+    operation: Operation,
+  ) -> Result<ThreadReport, PlatformError> {
+    match self.request(operation).await? {
+      Payload::Threads(Some(report)) => Ok(*report),
+      _ => Err(unexpected_capture_response()),
+    }
+  }
+
+  async fn request(&mut self, operation: Operation) -> Result<Payload, PlatformError> {
+    let reply = self.0.request(operation).await;
+    reply.map_err(PlatformError::unavailable)
+  }
 }
 
 fn unexpected_capture_response() -> PlatformError {
@@ -326,10 +301,7 @@ async fn exchange(
 ) -> Result<Reply, String> {
   let limit = match operation {
     // The service answers once the recorder has started or fully stopped.
-    Operation::StartFrameCapture { .. }
-    | Operation::StopFrameCapture
-    | Operation::StartThreadCapture { .. }
-    | Operation::StopThreadCapture => Duration::from_secs(10),
+    Operation::StartCapture { .. } | Operation::StopCapture => Duration::from_secs(10),
     _ => Duration::from_secs(2),
   };
   tokio::time::timeout(limit, async {

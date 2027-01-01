@@ -8,6 +8,7 @@ use windows::Win32::System::Diagnostics::Etw::{
 };
 use windows::core::PCWSTR;
 
+use super::Failure;
 use crate::sensor_service::protocol::CaptureRefusal;
 
 // The sizes that lost no event in the recordings of #3215.
@@ -36,7 +37,7 @@ impl TraceSession {
   }
 
   /// Starts the session with the scheduler and read events of every process.
-  pub(super) fn start_scheduler_events(&self) -> Result<(), (CaptureRefusal, String)> {
+  pub(super) fn start_scheduler_events(&self) -> Result<(), Failure> {
     let (name, mut properties) = properties(self.0);
     let trace = &mut properties.trace;
     trace.Wnode.Flags = WNODE_FLAG_TRACED_GUID;

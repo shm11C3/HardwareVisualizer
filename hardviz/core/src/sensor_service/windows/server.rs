@@ -9,7 +9,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use super::{
   MAX_CLIENTS,
-  capture::{self, CaptureSlot, FrameCapture, ThreadCapture},
+  capture::{self, Capture, CaptureSlot},
   core_temperatures::CoreTemperatures,
   providers::Providers,
   security,
@@ -21,12 +21,6 @@ const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
 const PROVIDER_GATE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Within the time the service asks Windows for when it stops.
 const CAPTURE_STOP_TIMEOUT: Duration = Duration::from_secs(7);
-
-/// Frames and threads can be captured at the same time.
-struct Captures {
-  frames: CaptureSlot,
-  threads: CaptureSlot,
-}
 
 pub(super) fn invalidate() {
   INVALIDATE.store(true, Ordering::Release);
@@ -82,10 +76,7 @@ pub(super) async fn serve(
   let providers_gate = Arc::new(Semaphore::new(1));
   let core_temperatures = Arc::new(CoreTemperatures::default());
   let clients = Arc::new(Semaphore::new(MAX_CLIENTS));
-  let captures = Arc::new(Captures {
-    frames: CaptureSlot::new(),
-    threads: CaptureSlot::new(),
-  });
+  let captures = Arc::new(CaptureSlot::new());
   capture::remove_leftover_sessions();
   let mut pipe = security::server_pipe(true)?;
   // Only report SERVICE_RUNNING after the initial named pipe exists.
@@ -170,10 +161,7 @@ pub(super) async fn serve(
     }
   }
 
-  tokio::join!(
-    captures.frames.wait_until_free(CAPTURE_STOP_TIMEOUT),
-    captures.threads.wait_until_free(CAPTURE_STOP_TIMEOUT),
-  );
+  captures.wait_until_free(CAPTURE_STOP_TIMEOUT).await;
   Ok(())
 }
 
@@ -189,7 +177,7 @@ fn capture_caller(pipe: &NamedPipeServer) -> Result<security::Identity, CaptureR
 }
 
 fn has_waiting_frames(payload: &Payload) -> bool {
-  matches!(payload, Payload::FrameCapture(Some(batch)) if batch.remaining > 0)
+  matches!(payload, Payload::Frames(Some(batch)) if batch.remaining > 0)
 }
 
 async fn backoff_or_stop(stop: &mut watch::Receiver<bool>, duration: Duration) {
@@ -238,7 +226,7 @@ async fn connection(
   providers: Arc<Mutex<Providers>>,
   providers_gate: Arc<Semaphore>,
   core_temperatures: Arc<CoreTemperatures>,
-  captures: Arc<Captures>,
+  captures: Arc<CaptureSlot>,
   mut stop: watch::Receiver<bool>,
 ) -> Result<(), String> {
   let Some(hello_result) = wait_or_stop(
@@ -274,8 +262,7 @@ async fn connection(
   write_result.map_err(|_| "Sensor handshake write timed out")??;
 
   // Ends with the connection, however that ends.
-  let mut capture: Option<FrameCapture> = None;
-  let mut thread_capture: Option<ThreadCapture> = None;
+  let mut capture: Option<Capture> = None;
 
   loop {
     let Some(request_result) = wait_or_stop(
@@ -298,10 +285,13 @@ async fn connection(
         };
         Payload::CpuCoreTemperatures(reading)
       }
-      Operation::StartFrameCapture { executable } => {
+      Operation::StartCapture {
+        executable,
+        evidence,
+      } => {
         let started = match capture_caller(&pipe) {
           Ok(caller) => {
-            let start = captures.frames.start_frames(caller, executable);
+            let start = captures.start(caller, &executable, evidence);
             let Some(started) = wait_or_stop(&mut stop, start).await else {
               return Ok(());
             };
@@ -309,63 +299,38 @@ async fn connection(
           }
           Err(refusal) => Err(refusal),
         };
-        Payload::FrameCaptureStarted(started.map(|started| capture = Some(started)))
+        Payload::CaptureStarted(started.map(|started| capture = Some(started)))
       }
-      Operation::ReadFrameCapture => {
-        Payload::FrameCapture(capture.as_ref().map(|capture| Box::new(capture.read())))
+      Operation::ReadFrames => {
+        let batch = capture.as_ref().and_then(Capture::read_frames);
+        Payload::Frames(batch.map(Box::new))
       }
-      Operation::StopFrameCapture => {
-        if let Some(capture) = &mut capture
-          && wait_or_stop(&mut stop, capture.stop()).await.is_none()
-        {
-          return Ok(());
-        }
-        Payload::FrameCapture(capture.as_ref().map(|capture| Box::new(capture.read())))
-      }
-      Operation::StartThreadCapture { executable } => {
-        let started = match capture_caller(&pipe) {
-          Ok(caller) => {
-            let start = captures.threads.start_threads(caller, executable);
-            let Some(started) = wait_or_stop(&mut stop, start).await else {
-              return Ok(());
-            };
-            started
-          }
-          Err(refusal) => Err(refusal),
-        };
-        Payload::ThreadCaptureStarted(
-          started.map(|started| thread_capture = Some(started)),
-        )
-      }
-      operation @ (Operation::ExplainThread { .. }
-      | Operation::ListActiveThreads { .. }
-      | Operation::StopThreadCapture) => {
-        let report = match &mut thread_capture {
+      Operation::ExplainThread {
+        thread_id,
+        intervals,
+      } => {
+        let report = match &capture {
+          Some(capture) => capture.explain(thread_id, intervals).await?,
           None => None,
-          Some(capture) => {
-            let answer = async {
-              match operation {
-                Operation::ExplainThread {
-                  thread_id,
-                  intervals,
-                } => capture.explain(thread_id, intervals).await,
-                Operation::ListActiveThreads { interval } => {
-                  capture.active(interval).await
-                }
-                _ => {
-                  capture.stop().await;
-                  capture.status().await
-                }
-              }
-            };
-            let Some(report) = wait_or_stop(&mut stop, answer).await else {
-              return Ok(());
-            };
-            Some(Box::new(report?))
-          }
         };
-        Payload::ThreadCapture(report)
+        Payload::Threads(report.map(Box::new))
       }
+      Operation::ListActiveThreads { interval } => {
+        let report = match &capture {
+          Some(capture) => capture.active_threads(interval).await?,
+          None => None,
+        };
+        Payload::Threads(report.map(Box::new))
+      }
+      Operation::StopCapture => match &mut capture {
+        Some(capture) => {
+          let Some(end) = wait_or_stop(&mut stop, capture.stop()).await else {
+            return Ok(());
+          };
+          Payload::CaptureEnded(Some(end))
+        }
+        None => Payload::CaptureEnded(None),
+      },
       operation @ (Operation::Sample
       | Operation::Diagnostics
       | Operation::CpuCcdTemperatures) => {
@@ -445,7 +410,7 @@ mod tests {
   #[test]
   fn only_waiting_frames_skip_the_pause_after_a_reply() {
     let batch = |remaining| {
-      Payload::FrameCapture(Some(Box::new(FrameBatch {
+      Payload::Frames(Some(Box::new(FrameBatch {
         state: CaptureState::Recording,
         qpc_frequency: 1,
         frames: Vec::new(),
@@ -458,7 +423,7 @@ mod tests {
     };
     assert!(has_waiting_frames(&batch(1)));
     assert!(!has_waiting_frames(&batch(0)));
-    assert!(!has_waiting_frames(&Payload::FrameCapture(None)));
+    assert!(!has_waiting_frames(&Payload::Frames(None)));
     assert!(!has_waiting_frames(&Payload::CpuCcdTemperatures(None)));
   }
 

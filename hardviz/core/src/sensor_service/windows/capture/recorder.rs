@@ -36,6 +36,7 @@ use windows::Win32::System::Threading::{
 use windows::core::{PCWSTR, PWSTR, w};
 
 use super::super::security;
+use super::Failure;
 use super::session::TraceSession;
 use crate::sensor_service::protocol::CaptureRefusal;
 
@@ -53,8 +54,6 @@ const START_TIMEOUT: Duration = Duration::from_secs(5);
 const EXIT_TIMEOUT_MS: u32 = 3_000;
 const OUTPUT_PIPE_BYTES: u32 = 1 << 20;
 const MAX_ERROR_TEXT: u64 = 4096;
-
-type Failure = (CaptureRefusal, String);
 
 fn failed(step: &str) -> impl Fn(windows::core::Error) -> Failure {
   move |error| (CaptureRefusal::RecorderFailed, format!("{step}: {error}"))

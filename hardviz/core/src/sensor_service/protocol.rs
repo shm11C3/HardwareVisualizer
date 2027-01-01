@@ -28,18 +28,13 @@ pub enum Operation {
   // so a service predating it can keep serving ordinary sample batches.
   CpuCoreTemperatures,
   CpuCcdTemperatures,
-  /// Record frames of the caller's own processes with this executable name,
-  /// including ones that start later. The capture belongs to the connection.
-  StartFrameCapture {
+  /// Record the caller's own processes with this executable name, including ones
+  /// that start later. The capture belongs to the connection.
+  StartCapture {
     executable: String,
+    evidence: Evidence,
   },
-  ReadFrameCapture,
-  StopFrameCapture,
-  /// Record what the threads of the same processes do. Independent of a frame
-  /// capture, and uses its own connection.
-  StartThreadCapture {
-    executable: String,
-  },
+  ReadFrames,
   /// Explain intervals of one thread of the target. Without intervals, this only
   /// keeps the capture alive and returns its state.
   ExplainThread {
@@ -50,7 +45,8 @@ pub enum Operation {
   ListActiveThreads {
     interval: Interval,
   },
-  StopThreadCapture,
+  /// Frames and threads that were recorded can still be read afterwards.
+  StopCapture,
 }
 
 impl Request {
@@ -60,11 +56,13 @@ impl Request {
     }
 
     match &self.operation {
-      Operation::StartFrameCapture { executable }
-      | Operation::StartThreadCapture { executable }
-        if !is_plain_file_name(executable) =>
-      {
+      Operation::StartCapture { executable, .. } if !is_plain_file_name(executable) => {
         Err("The capture target must be a plain file name")
+      }
+      Operation::StartCapture { evidence, .. }
+        if !evidence.frames && !evidence.threads =>
+      {
+        Err("The capture has nothing to record")
       }
       Operation::ExplainThread { intervals, .. }
         if intervals.len() > MAX_INTERVALS
@@ -88,7 +86,17 @@ fn is_plain_file_name(name: &str) -> bool {
     && !name.contains(|c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c))
 }
 
-/// Why a capture did not start.
+/// What a capture records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+  pub frames: bool,
+  /// What each thread of the target does, and what it waits for.
+  pub threads: bool,
+}
+
+/// Why a capture did not start. It records everything that was asked for, or
+/// does not start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureRefusal {
   /// Another capture is running on this machine.
@@ -433,12 +441,12 @@ pub enum Payload {
   Diagnostics(SuperIoChipIdDiagnostics),
   CpuCoreTemperatures(Option<Reading<Vec<CpuCoreTemperature>>>),
   CpuCcdTemperatures(Option<Reading<Vec<CpuCcdTemperature>>>),
-  FrameCaptureStarted(Result<(), CaptureRefusal>),
+  CaptureStarted(Result<(), CaptureRefusal>),
+  // `None` when this connection has no capture that records it.
+  Frames(Option<Box<FrameBatch>>),
+  Threads(Option<Box<ThreadReport>>),
   /// `None` when this connection has not started a capture.
-  FrameCapture(Option<Box<FrameBatch>>),
-  ThreadCaptureStarted(Result<(), CaptureRefusal>),
-  /// `None` when this connection has not started a thread capture.
-  ThreadCapture(Option<Box<ThreadReport>>),
+  CaptureEnded(Option<CaptureEnd>),
   Failure(String),
 }
 
@@ -568,8 +576,12 @@ mod tests {
       decode_request(
         &serde_json::to_vec(&Request {
           version: VERSION,
-          operation: Operation::StartFrameCapture {
+          operation: Operation::StartCapture {
             executable: executable.into(),
+            evidence: Evidence {
+              frames: true,
+              threads: false,
+            },
           },
         })
         .unwrap(),
@@ -601,24 +613,28 @@ mod tests {
     }
     assert!(
       decode_request(
-        br#"{"version":3,"operation":{"StartFrameCapture":{"executable":"a.exe","arguments":"--x"}}}"#,
+        br#"{"version":3,"operation":{"StartCapture":{"executable":"a.exe","evidence":{"frames":true,"threads":true},"arguments":"--x"}}}"#,
       )
       .is_err()
     );
   }
 
   #[test]
-  fn thread_requests_need_a_plain_file_name_and_ordered_intervals() {
+  fn capture_requests_name_their_evidence_and_ordered_intervals() {
     let accepted = |operation: &str| {
       decode_request(format!(r#"{{"version":3,"operation":{operation}}}"#).as_bytes())
         .is_ok()
     };
-    assert!(accepted(
-      r#"{"StartThreadCapture":{"executable":"App.exe"}}"#
-    ));
-    assert!(!accepted(
-      r#"{"StartThreadCapture":{"executable":"C:\\App.exe"}}"#
-    ));
+    let start = |evidence: &str| {
+      accepted(&format!(
+        r#"{{"StartCapture":{{"executable":"App.exe","evidence":{evidence}}}}}"#
+      ))
+    };
+    assert!(start(r#"{"frames":true,"threads":true}"#));
+    assert!(start(r#"{"frames":false,"threads":true}"#));
+    assert!(!start(r#"{"frames":false,"threads":false}"#));
+    assert!(!start(r#"{"frames":true}"#));
+    assert!(!start(r#"{"frames":true,"threads":true,"registry":true}"#));
 
     let list = |from: i64, to: i64| {
       format!(
@@ -667,7 +683,7 @@ mod tests {
       let reply = Reply {
         version: VERSION,
         generation: u64::MAX,
-        payload: Payload::ThreadCapture(Some(Box::new(ThreadReport {
+        payload: Payload::Threads(Some(Box::new(ThreadReport {
           state: CaptureState::Ended(CaptureEnd::SystemSuspended),
           qpc_frequency: i64::MAX,
           covered: Some(Interval {
@@ -688,7 +704,7 @@ mod tests {
       let bytes = serde_json::to_vec(&reply).unwrap();
       assert!(bytes.len() <= MAX_FRAME, "{}", bytes.len());
       let decoded: Reply = serde_json::from_slice(&bytes).unwrap();
-      assert!(matches!(decoded.payload, Payload::ThreadCapture(Some(_))));
+      assert!(matches!(decoded.payload, Payload::Threads(Some(_))));
     }
   }
 
@@ -716,7 +732,7 @@ mod tests {
     let reply = Reply {
       version: VERSION,
       generation: u64::MAX,
-      payload: Payload::FrameCapture(Some(Box::new(FrameBatch {
+      payload: Payload::Frames(Some(Box::new(FrameBatch {
         state: CaptureState::Ended(CaptureEnd::SystemSuspended),
         qpc_frequency: i64::MAX,
         frames: vec![frame; MAX_BATCH_FRAMES],
@@ -737,7 +753,7 @@ mod tests {
     assert!(bytes.len() <= MAX_FRAME, "{}", bytes.len());
 
     let decoded: Reply = serde_json::from_slice(&bytes).unwrap();
-    let Payload::FrameCapture(Some(batch)) = decoded.payload else {
+    let Payload::Frames(Some(batch)) = decoded.payload else {
       panic!("wrong payload");
     };
     assert_eq!(batch.frames[0], frame);

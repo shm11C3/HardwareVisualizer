@@ -22,11 +22,10 @@ use windows::Win32::System::Threading::{
 use windows::core::PWSTR;
 
 use super::session::{EtwLoss, TraceSession};
-use super::target::{self, Selector, Verdict};
-use super::{Capture, CaptureSlot, EndSignals, Started};
+use super::target::{Selector, Verdict};
+use super::{Failure, SharedSelector};
 use crate::sensor_service::protocol::*;
 use crate::sensor_service::thread_history::{Event, EventKind, ReadKind, ThreadHistory};
-use crate::sensor_service::windows::security::Identity;
 use crate::utils::sync::lock_unpoisoned;
 
 pub(super) const SESSION_NAME: &str = "HardwareVisualizerThreadCapture";
@@ -34,74 +33,8 @@ const BLOCK_EVENTS: usize = 4096;
 /// About a million events, or 25 MB.
 const MAX_QUEUED_BLOCKS: usize = 256;
 
-pub(in super::super) type ThreadCapture = Capture<Shared>;
-
-impl CaptureSlot {
-  pub(in super::super) async fn start_threads(
-    &self,
-    caller: Identity,
-    executable: String,
-  ) -> Result<ThreadCapture, CaptureRefusal> {
-    let shared = Shared::new(target::qpc_frequency());
-    self
-      .start("thread-capture", shared, move |shared, stop, started| {
-        supervise(caller, &executable, shared, stop, started);
-      })
-      .await
-  }
-}
-
-impl ThreadCapture {
-  pub(in super::super) async fn status(&self) -> Result<ThreadReport, String> {
-    self.answer(|_, _| {}).await
-  }
-
-  pub(in super::super) async fn explain(
-    &self,
-    thread_id: u32,
-    intervals: Vec<Interval>,
-  ) -> Result<ThreadReport, String> {
-    self
-      .answer(move |history, report| {
-        report.explanations = intervals
-          .iter()
-          .map(|i| history.explain(thread_id, i.from_qpc, i.to_qpc))
-          .collect();
-      })
-      .await
-  }
-
-  pub(in super::super) async fn active(
-    &self,
-    interval: Interval,
-  ) -> Result<ThreadReport, String> {
-    self
-      .answer(move |history, report| {
-        report.active = history.active(interval.from_qpc, interval.to_qpc);
-      })
-      .await
-  }
-
-  /// Long intervals take milliseconds, which must not delay sensor requests.
-  async fn answer(
-    &self,
-    question: impl FnOnce(&ThreadHistory, &mut ThreadReport) + Send + 'static,
-  ) -> Result<ThreadReport, String> {
-    let shared = Arc::clone(&self.shared);
-    tokio::task::spawn_blocking(move || {
-      let shared = lock_unpoisoned(&shared);
-      let mut report = shared.report();
-      question(&shared.history, &mut report);
-      report
-    })
-    .await
-    .map_err(|e| e.to_string())
-  }
-}
-
-pub(in super::super) struct Shared {
+pub(super) struct Shared {
   qpc_frequency: i64,
-  end: Option<CaptureEnd>,
   history: ThreadHistory,
   etw: Option<EtwLoss>,
   dropped: Arc<AtomicU64>,
@@ -109,10 +42,9 @@ pub(in super::super) struct Shared {
 }
 
 impl Shared {
-  fn new(qpc_frequency: i64) -> Self {
+  pub(super) fn new(qpc_frequency: i64) -> Self {
     Self {
       qpc_frequency,
-      end: None,
       history: ThreadHistory::new(qpc_frequency),
       etw: None,
       dropped: Arc::default(),
@@ -120,11 +52,29 @@ impl Shared {
     }
   }
 
-  fn report(&self) -> ThreadReport {
+  pub(super) fn explain(
+    &self,
+    state: CaptureState,
+    thread_id: u32,
+    intervals: &[Interval],
+  ) -> ThreadReport {
+    let explain = |i: &Interval| self.history.explain(thread_id, i.from_qpc, i.to_qpc);
     ThreadReport {
-      state: self
-        .end
-        .map_or(CaptureState::Recording, CaptureState::Ended),
+      explanations: intervals.iter().map(explain).collect(),
+      ..self.report(state)
+    }
+  }
+
+  pub(super) fn active(&self, state: CaptureState, interval: Interval) -> ThreadReport {
+    ThreadReport {
+      active: self.history.active(interval.from_qpc, interval.to_qpc),
+      ..self.report(state)
+    }
+  }
+
+  fn report(&self, state: CaptureState) -> ThreadReport {
+    ThreadReport {
+      state,
       qpc_frequency: self.qpc_frequency,
       covered: self
         .history
@@ -142,91 +92,77 @@ impl Shared {
   }
 }
 
-fn supervise(
-  caller: Identity,
-  executable: &str,
-  shared: &Arc<Mutex<Shared>>,
-  stop: &mpsc::Receiver<()>,
-  started: Started,
-) {
-  let signals = EndSignals::new(stop);
-  // Declared before the recording, so that it is stopped after it on a panic.
-  let session = TraceSession::claim(SESSION_NAME);
-  let selector = Selector::new(caller, executable);
-  let recording = match record(&session, selector, shared) {
-    Ok(recording) => recording,
-    Err((refusal, detail)) => {
-      crate::log_warn!("thread_capture_refused", "threads::supervise", Some(detail));
-      let _ = started.send(Err(refusal));
-      return;
+pub(super) struct Recording {
+  /// The thread that receives events and the one that reduces them.
+  workers: [JoinHandle<()>; 2],
+  session: TraceSession,
+  shared: Arc<Mutex<Shared>>,
+}
+
+impl Recording {
+  pub(super) fn start(
+    shared: &Arc<Mutex<Shared>>,
+    selector: &SharedSelector,
+  ) -> Result<Self, Failure> {
+    let failed =
+      |error: std::io::Error| (CaptureRefusal::RecorderFailed, error.to_string());
+    let session = TraceSession::claim(SESSION_NAME);
+    session.start_scheduler_events()?;
+    let (blocks, received) = mpsc::sync_channel::<Vec<Event>>(MAX_QUEUED_BLOCKS);
+
+    let (reduced, selector) = (Arc::clone(shared), Arc::clone(selector));
+    let reduce = thread::Builder::new()
+      .name("capture-reduce".into())
+      .spawn(move || {
+        for block in received {
+          add(&mut lock_unpoisoned(&reduced), &selector, &block);
+        }
+      })
+      .map_err(failed)?;
+
+    let receiver = Receiver {
+      block: Vec::with_capacity(BLOCK_EVENTS),
+      blocks,
+      dropped: Arc::clone(&lock_unpoisoned(shared).dropped),
+    };
+    let (opened, is_open) = oneshot::channel();
+    let receive = thread::Builder::new()
+      .name("capture-events".into())
+      .spawn(move || receive(receiver, opened))
+      .map_err(failed)?;
+    if is_open.blocking_recv() != Ok(true) {
+      let reason = "The trace session could not be read".to_string();
+      return Err((CaptureRefusal::RecorderFailed, reason));
     }
-  };
 
-  let end = if started.send(Ok(())).is_err() {
-    // The client has gone.
-    CaptureEnd::Stopped
-  } else {
-    signals.wait(|| {
-      let loss = session.loss();
-      lock_unpoisoned(shared).etw = loss;
-      loss.is_some() && !recording.iter().any(JoinHandle::is_finished)
+    Ok(Self {
+      workers: [receive, reduce],
+      session,
+      shared: Arc::clone(shared),
     })
-  };
-
-  // Stopping the session makes Windows deliver the last events.
-  let last = session.stop();
-  for thread in recording {
-    let _ = thread.join();
   }
 
-  let mut shared = lock_unpoisoned(shared);
-  shared.etw = last;
-  shared.end = Some(end);
-}
-
-/// Starts the thread that receives events and the one that reduces them.
-fn record(
-  session: &TraceSession,
-  mut selector: Selector,
-  shared: &Arc<Mutex<Shared>>,
-) -> Result<[JoinHandle<()>; 2], (CaptureRefusal, String)> {
-  let failed =
-    |error: std::io::Error| (CaptureRefusal::RecorderFailed, error.to_string());
-  session.start_scheduler_events()?;
-  let (blocks, received) = mpsc::sync_channel::<Vec<Event>>(MAX_QUEUED_BLOCKS);
-
-  let reduced = Arc::clone(shared);
-  let reduce = thread::Builder::new()
-    .name("thread-capture-reduce".into())
-    .spawn(move || {
-      for block in received {
-        add(&mut lock_unpoisoned(&reduced), &mut selector, &block);
-      }
-    })
-    .map_err(failed)?;
-
-  let receiver = Receiver {
-    block: Vec::with_capacity(BLOCK_EVENTS),
-    blocks,
-    dropped: Arc::clone(&lock_unpoisoned(shared).dropped),
-  };
-  let (opened, is_open) = oneshot::channel();
-  let receive = thread::Builder::new()
-    .name("thread-capture-events".into())
-    .spawn(move || receive(receiver, opened))
-    .map_err(failed)?;
-  if is_open.blocking_recv() != Ok(true) {
-    let reason = "The trace session could not be read".to_string();
-    return Err((CaptureRefusal::RecorderFailed, reason));
+  pub(super) fn is_running(&self) -> bool {
+    let loss = self.session.loss();
+    lock_unpoisoned(&self.shared).etw = loss;
+    loss.is_some() && !self.workers.iter().any(JoinHandle::is_finished)
   }
 
-  Ok([receive, reduce])
+  /// Stopping the session makes Windows deliver the last events.
+  pub(super) fn finish(self) {
+    let last = self.session.stop();
+    for worker in self.workers {
+      let _ = worker.join();
+    }
+    lock_unpoisoned(&self.shared).etw = last;
+  }
 }
 
-fn add(shared: &mut Shared, selector: &mut Selector, events: &[Event]) {
+fn add(shared: &mut Shared, selector: &Mutex<Selector>, events: &[Event]) {
   for event in events {
     if let EventKind::Owner { process, .. } = event.kind {
-      match selector.check(process, event.time) {
+      let verdict = lock_unpoisoned(selector).check(process, event.time);
+      match verdict {
         Verdict::Target => shared.history.add_target(process),
         Verdict::Other => {}
         Verdict::Unidentified => {
@@ -379,6 +315,7 @@ fn decode(provider: u32, opcode: u8, cpu: u16, data: &[u8]) -> Option<EventKind>
 
 #[cfg(test)]
 mod tests {
+  use super::super::target::qpc_frequency;
   use super::*;
   use crate::sensor_service::windows::security::current_process_identity;
 
@@ -479,7 +416,7 @@ mod tests {
 
     assert_eq!(received.try_recv().unwrap().len(), BLOCK_EVENTS);
     assert!(received.try_recv().is_err());
-    let loss = shared.report().loss.unwrap();
+    let loss = shared.report(CaptureState::Recording).loss.unwrap();
     assert_eq!(loss.dropped_events, BLOCK_EVENTS as u64 + 3);
   }
 
@@ -498,8 +435,9 @@ mod tests {
     let owner = |thread, process| event(now, EventKind::Owner { thread, process });
 
     for (executable, is_target) in [(own.as_str(), true), ("other.exe", false)] {
-      let mut selector = Selector::new(current_process_identity().unwrap(), executable);
-      let mut shared = Shared::new(target::qpc_frequency());
+      let selector = Selector::new(current_process_identity().unwrap(), executable);
+      let selector = Mutex::new(selector);
+      let mut shared = Shared::new(qpc_frequency());
       let events = [
         owner(1, std::process::id()),
         owner(2, missing),
@@ -508,12 +446,17 @@ mod tests {
         event(now, run(1, 0, 2)),
         event(now + 100, run(0, 1, 0)),
       ];
-      add(&mut shared, &mut selector, &events);
+      add(&mut shared, &selector, &events);
 
       let work = |thread| shared.history.explain(thread, now, now + 100).parts[0].work;
       assert_eq!(work(1) == ThreadWork::Running, is_target);
       assert_eq!(work(2), ThreadWork::NotRecorded);
-      assert_eq!(shared.report().unidentified_processes, 1);
+      assert_eq!(
+        shared
+          .report(CaptureState::Recording)
+          .unidentified_processes,
+        1
+      );
     }
   }
 }
