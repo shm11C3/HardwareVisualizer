@@ -88,9 +88,11 @@ impl RangeForm {
   ) {
     let this = form.read(cx);
     let fields = [&this.start, &this.end];
-    let is_focused =
-      (fields.iter()).any(|field| field.text.focus_handle(cx).is_focused(window));
-    if this.selection == selection && (this.is_edited || is_focused) {
+    // An open calendar would leave the month the user went to.
+    let is_used = fields
+      .iter()
+      .any(|field| field.is_open || field.text.focus_handle(cx).is_focused(window));
+    if this.selection == selection && (this.is_edited || is_used) {
       return;
     }
     let range = selection.resolve(crate::clock::now());
