@@ -1,4 +1,4 @@
-//! The `cooling_hourly_summary` projection against a finalized native
+//! The `cooling_hourly_summary` projection in the native
 //! database.
 //!
 //! `hour_start` is the local wall-clock hour string `cooling_hourly_rollup`
@@ -105,8 +105,7 @@ pub async fn max_summarized_date(
         .map_err(|error| {
           NativeDatabaseError::duckdb("read the latest summarized hour", error)
         })?;
-      // An unparseable `MAX` reads as "no summarized day", the same answer
-      // the sqlx reader's `and_then` gives.
+      // An unparseable `MAX` reads as "no summarized day".
       Ok(latest.and_then(|raw| parse_hour_start(&raw).map(|hour| hour.date())))
     })
     .await

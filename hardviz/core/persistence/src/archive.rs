@@ -110,10 +110,8 @@ impl ArchiveController {
   /// an ambient reading and the CPU temperature it explains land on the
   /// same minute. An empty registry behaves exactly like [`Self::setup`].
   ///
-  /// With `process_gpu`, the worker demands per-process GPU usage while the
-  /// native database can store it (#2720, ADR 0030). It re-checks on every
-  /// write cycle, so a conversion that selects the native database starts
-  /// the demand, and it withdraws the demand when it stops.
+  /// With `process_gpu`, the worker demands per-process GPU usage for as long as it
+  /// runs (#2720, ADR 0030).
   pub fn setup_with_environmental_sensors(
     bus: &EventBus,
     runtime: Handle,
@@ -315,9 +313,8 @@ pub async fn cleanup_old_data(retention_days: u32) {
   crate::cooling_rollup::cleanup_old_data().await;
 
   // Last: one explicit checkpoint after this boot's whole daily expiry pass
-  // (every family above, plus the cooling rollup's own cleanup) - a no-op on
-  // SQLite, and reaches the native database only through the boundary's own
-  // live owner (#2135; see `dispatch::checkpoint`'s own documentation for
+  // (every family above, plus the cooling rollup's own cleanup). It reaches the
+  // database only through the boundary's own live owner (#2135; see `dispatch::checkpoint`'s own documentation for
   // the measured cost/benefit this schedule is built on).
   if let Err(e) = dispatch::checkpoint().await {
     log_error!(
@@ -1014,8 +1011,7 @@ fn process_executables(
 /// A GPU row is the companion of the `PROCESS_STATS` row written for the
 /// same process in the same cycle, so GPU rows are written only after those
 /// committed. A failed process insert rolls back, and writing its GPU rows
-/// anyway would leave them without a companion. On SQLite the GPU insert is
-/// a no-op.
+/// anyway would leave them without a companion.
 async fn write_process_rows<S, SF, G, GF, E>(
   rows: ProcessArchiveRows,
   insert_stats: S,
@@ -2800,7 +2796,7 @@ mod tests {
 }
 
 /// The archive worker's side of #3060, through `write_archive` against a
-/// SQLite archive and a fixture `/sys/bus/pci/devices`. Which names move
+/// history database and a fixture `/sys/bus/pci/devices`. Which names move
 /// is tested in `hardviz_core::platform::linux::gpu_archive_name`.
 #[cfg(all(test, target_os = "linux"))]
 mod legacy_gpu_name_tests {

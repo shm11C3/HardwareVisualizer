@@ -13,14 +13,13 @@
 //! - [`BaselinePeriod::FromHistoryStart`] covers every day before the first
 //!   Hardware Change. Its pinned baselines are the existing single-row
 //!   `cooling_baseline` and `cooling_delta_baseline`, so a machine without a
-//!   Hardware Change, and every machine while SQLite is authoritative, keeps
-//!   exactly the behavior it had.
+//!   Hardware Change keeps exactly the behavior it had.
 //! - [`BaselinePeriod::AfterChange`] covers the days after one Hardware
 //!   Change, up to the next. The change day itself mixes both
 //!   configurations: its rollup row belongs to the period before, and the part
 //!   of it after the change, if the time is known, to this one
 //!   ([`CurrentPeriod`]). Its pinned baselines
-//!   are native-only rows keyed by the change's date (ADR 0030 decision 3).
+//!   are rows of their own, keyed by the change's date.
 //!
 //! Every recorded change starts a period; there is no per-record choice. A
 //! pinned baseline is never recomputed in place: moving a change re-derives

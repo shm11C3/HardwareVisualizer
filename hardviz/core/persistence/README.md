@@ -2,9 +2,9 @@
 
 The persistence crate of HardwareVisualizer.
 
-`hardviz-persistence` (library name `hardviz_persistence`) owns the SQLite and
-native DuckDB engines, the dispatch boundary every database consumer goes
-through, migration execution, and the workers and queries for the Hardware
+`hardviz-persistence` (library name `hardviz_persistence`) owns the DuckDB history
+database, the dispatch boundary every consumer of it goes through, its schema
+and upgrades, and the workers and queries for the Hardware
 Archive, the Storage Health Record and the cooling rollups. It is the first
 feature crate split out of [`hardviz-core`](../README.md) under
 [ADR 0033](../../../docs/adr/0033-split-core-into-base-and-feature-crates.md).
@@ -30,18 +30,13 @@ dependency on GPUI or another interface toolkit, raw facts only.
    never through a second sampler inside the archive (Design Rule 8 in
    [`docs/architecture/backend.md`](../../../docs/architecture/backend.md)).
 2. **One dispatch boundary.** Every worker and query calls through
-   `database::dispatch` rather than reaching SQLite or the native DuckDB
-   database directly. Which engine answers is decided by a durable selection
-   record the App-owned lifecycle maintains, not by a per-call flag.
+   `database::dispatch` rather than opening the database itself.
 3. **One native owner.** Only one process-local owner may hold the native
    database file open at a time.
 
-The App crate still owns the decisions at the start: resolving the
-SQLite, native database, and marker paths, supplying the ordered migration
-definitions, driving the conversion from SQLite to native (started only by
-explicit user intent), and deciding whether DB-dependent workers can start
-after preflight. This crate owns the pool, migration execution, and the native
-database's single-owner runtime. See
+The App decides at the start: where the database is, whether to create, upgrade or
+only report it, and whether the workers can start. This crate never resolves the
+path itself. See
 [`docs/architecture/backend.md`](../../../docs/architecture/backend.md) for the
 dispatch boundary and lifecycle detail.
 
@@ -55,14 +50,11 @@ hardviz/core/persistence/src/
 ├── archive_export.rs      ← Archive Export: a period of the archive as CSV
 ├── backup.rs              ← Backup and restore of the history and settings
 ├── cooling_*.rs           ← cooling rollup workers and Cooling Insight queries
-├── preflight.rs           ← SQLite schema-version compatibility check
 ├── process_usage.rs       ← use of each app and its processes over a period
 ├── storage_health.rs      ← daily Storage Health Record worker
-└── database/              ← dispatch boundary, SQLite and native DuckDB access
-    ├── dispatch.rs          selection-record routing for every consumer
-    ├── migrate.rs           runs the App-supplied migration set
-    ├── candidate_database/  SQLite-to-native conversion candidate builder
-    ├── native_database/     native DuckDB runtime and families
+└── database/              ← dispatch boundary and DuckDB access
+    ├── dispatch.rs          opens the database once for every consumer
+    ├── native_database/     the runtime, the upgrade and the tables
     └── native_schema.rs     the native schema: version, tables, upgrade steps
 ```
 

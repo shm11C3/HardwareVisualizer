@@ -442,8 +442,7 @@ fn to_idle_sample(day: &DailyCoolingSummary) -> DailyIdleSample {
   }
 }
 
-/// [`load_cooling_baseline_delta_from`], routed through the dispatch
-/// boundary (#2134) instead of Core's process-wide SQLite database, over the
+/// [`load_cooling_baseline_delta_from`] with the history database, over the
 /// current Baseline Period's days (#2544): the recent window never reaches
 /// back across the latest Hardware Change.
 pub async fn load_cooling_baseline_delta()

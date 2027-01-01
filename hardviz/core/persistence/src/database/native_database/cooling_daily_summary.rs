@@ -1,5 +1,5 @@
 //! The `cooling_daily_summary` projection, and the `DATA_ARCHIVE` reads the
-//! cooling rollup folds it from, against a finalized native database.
+//! cooling rollup folds it from, in the native database.
 //!
 //! `cpu_avg` is a `UNION(i BIGINT, r DOUBLE)` column, so it is read through
 //! [`union_real`]. The temperature and power columns are plain DOUBLE.
@@ -145,9 +145,8 @@ pub async fn max_powered_summarized_date(
   .await
 }
 
-/// `MAX(date)` over `cooling_daily_summary`, decoded as
-/// decodes it. Shared by the three cursors above so one decoding rule covers
-/// all of them.
+/// `MAX(date)` over `cooling_daily_summary`, decoded with `stored_text::date`.
+/// Shared by the three cursors above so one decoding rule covers all of them.
 async fn max_date_matching(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -170,8 +169,7 @@ async fn max_date_matching(
 
 /// The oldest archived instant, or `None` on an empty archive.
 ///
-/// `MIN(timestamp)` over the stored text, a byte-wise minimum in both engines,
-/// then decoded - the same order the SQLite reader works in.
+/// `MIN(timestamp)` over the stored text, a byte-wise minimum, then decoded.
 pub async fn earliest_archived_timestamp(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -230,7 +228,7 @@ pub async fn max_powered_archive_timestamp_before(
 }
 
 /// Every summarized day's idle-band facts, oldest first, for the cooling
-/// baseline derivation. Reads the whole table for the same reason SQLite does:
+/// baseline derivation. Reads the whole table:
 /// it holds at most one retention window of three narrow columns, and the
 /// baseline is defined over the *first* qualifying days.
 pub async fn select_daily_idle_samples(
@@ -365,8 +363,8 @@ pub(super) fn upsert_in(
   summary: &DailyCoolingSummary,
 ) -> Result<(), NativeDatabaseError> {
   let minutes = |band: &BandSummary| i64::from(band.sample_minutes);
-  // Every real column here is nullable, so a NaN reading becomes the gap
-  // SQLite would have stored rather than failing the day.
+  // Every real column here is nullable, so a NaN reading becomes a gap
+  // rather than failing the day.
   let value =
     |reading: Option<f32>| reading.and_then(|reading| real_binding(f64::from(reading)));
   transaction

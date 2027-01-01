@@ -1,5 +1,5 @@
 //! The `cooling_covariate_daily_summary` and
-//! `cooling_fan_covariate_daily_summary` projections against a finalized
+//! `cooling_fan_covariate_daily_summary` projections in the
 //! native database.
 //!
 //! One module for both tables: they are two shapes of one

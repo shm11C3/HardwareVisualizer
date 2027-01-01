@@ -1,7 +1,6 @@
 //! The four raw archive families through the dispatch boundary (#2134):
 //! `DATA_ARCHIVE`, `GPU_DATA_ARCHIVE`, Ambient and Fan. The arithmetic of each is
-//! in `duckdb_data_archive.rs`, `duckdb_gpu_archive.rs` and
-//! `duckdb_ambient_fan.rs`.
+//! in the `tests` module of its file in `src/database/native_database/`.
 
 mod selected_database;
 

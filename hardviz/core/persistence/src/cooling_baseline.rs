@@ -532,11 +532,9 @@ pub(crate) async fn resolve_baseline_state_from(
     None => {
       let derived = derive_baseline_state(days);
       if let Some(baseline) = EstablishedBaseline::from_state(&derived) {
-        // Pinning is write-once bookkeeping (`INSERT OR IGNORE`), not
-        // part of the answer: a transient write failure (e.g.
-        // SQLITE_BUSY while the rollup worker holds the database) must
-        // not turn a valid derivation into a read error. The pin is
-        // simply retried on the next resolution.
+        // Pinning is write-once bookkeeping, not part of the answer: a
+        // failed write must not turn a valid derivation into a read
+        // error. The pin is simply retried on the next resolution.
         if let Err(e) =
           crate::database::native_database::cooling_baseline::insert_established_baseline(
             database,
@@ -671,8 +669,7 @@ pub(crate) async fn load_cooling_baseline_from(
   Ok(CoolingBaseline { state, recent })
 }
 
-/// [`load_cooling_baseline_from`], routed through the dispatch
-/// boundary (#2134) instead of Core's process-wide SQLite database, over the
+/// [`load_cooling_baseline_from`] with the history database, over the
 /// current Baseline Period's days (#2544): neither the baseline nor the
 /// recent window reaches back across the latest Hardware Change.
 pub async fn load_cooling_baseline()

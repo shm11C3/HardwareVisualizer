@@ -1,4 +1,4 @@
-//! The `cooling_baseline` single pinned row against a finalized native
+//! The `cooling_baseline` single pinned row in the native
 //! database.
 //!
 //! Establishment is write-once: the insert is `ON CONFLICT DO NOTHING`, and

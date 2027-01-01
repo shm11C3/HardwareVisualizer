@@ -362,8 +362,7 @@ pub(crate) async fn load_cooling_load_temperature_explorer_from(
   ))
 }
 
-/// [`load_cooling_load_temperature_explorer_from`], routed through the
-/// dispatch boundary (#2134) instead of Core's process-wide SQLite database,
+/// [`load_cooling_load_temperature_explorer_from`] with the history database,
 /// over the current Baseline Period (#2544): the recent hours never reach
 /// back across the latest Hardware Change.
 pub async fn load_cooling_load_temperature_explorer(

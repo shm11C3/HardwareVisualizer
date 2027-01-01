@@ -1,4 +1,4 @@
-//! Where each archived process name's executable is, native-only (ADR 0030).
+//! Where each archived process name's executable is.
 //!
 //! `process_executables` holds the path last seen for a process name, so a
 //! view of past minutes can show the icon of a program that no longer runs. It

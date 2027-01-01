@@ -12,7 +12,7 @@
 //! ([`super::selection`]): the database first, then the marker.
 //!
 //! 1. One DuckDB transaction runs every step's DDL, adds the identity rows the
-//!    new native-only tables need, and records the new version in
+//!    new tables need, and records the new version in
 //!    `__hv_native_metadata`. A failure anywhere rolls all of it back, and the
 //!    file stays at the version it had.
 //! 2. The committed file is checkpointed and synced.

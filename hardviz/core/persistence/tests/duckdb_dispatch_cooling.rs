@@ -69,7 +69,7 @@ fn fit(n: u32) -> PairedFitStatistics {
   }
 }
 
-/// The native-only per-band power and fan rows of `date` (#2543 slice 3).
+/// The per-band power and fan rows of `date` (#2543 slice 3).
 fn band_power_fans(date: NaiveDate) -> BandPowerFanDaySummary {
   BandPowerFanDaySummary {
     power: vec![BandPowerDailySummary {

@@ -2,6 +2,11 @@
 
 Status: accepted
 
+Status update (2027-01-01): the SQLite backend and the conversion are gone from
+`main` (ADR 0025), so every family is native only and the rule is met by
+construction. What remains of it there is the order of the schema steps. It still
+holds on `v1.x`.
+
 Decided on 2026-11-08. This amends one consequence of
 [ADR 0025](0025-retire-sqlite-conversion-path-in-v2.md): that anything persisted
 before v2.0.0 needs a SQLite implementation, a native implementation and a

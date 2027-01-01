@@ -1,4 +1,4 @@
-//! The parts of this PC as they were last reported, native-only (ADR 0030).
+//! The parts of this PC as they were last reported.
 //!
 //! `detected_hardware` keeps one row per part that can be asked for its name. A
 //! row whose `previous` is set waits for the user: the rules are documented on

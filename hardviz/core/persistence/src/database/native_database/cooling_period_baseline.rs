@@ -1,5 +1,5 @@
 //! The pinned baselines of the periods after Hardware Changes (#2544,
-//! ADR 0034), native-only (ADR 0030).
+//! ADR 0034).
 //!
 //! `cooling_period_baseline` and `cooling_period_delta_baseline` hold one
 //! row per Hardware Change whose period has established that baseline, keyed

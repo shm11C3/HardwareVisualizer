@@ -1,6 +1,6 @@
 //! The `cooling_thermal_delta_daily_summary` projection, the paired-minute
 //! read the rollup folds it from, and the pairable-ambient cursor both it and
-//! the co-variate projection share - against a finalized native database.
+//! the co-variate projection share - in the native database.
 //!
 //! The pairing rule is structural: the ambient
 //! side is collapsed to one value per `(minute, source)` and then INNER JOINed
@@ -150,16 +150,10 @@ pub async fn max_summarized_date(
 /// narrows the hardware side to classifiable minutes through it (#2068), so
 /// the two cursors share one pairing rule.
 ///
-/// The two-minute text bracket inside the `EXISTS` is kept rather than
-/// dropped. In SQLite it exists to let the timestamp index be range-scanned,
-/// which a native stored key does not need - but it is also the only place
-/// where the SQLite answer is *approximate*, because it compares raw text
-/// across writers that may differ in offset suffix. Reproducing it keeps the
-/// native answer identical to the SQLite one on every database, including one
-/// edited by hand into mixed spellings, rather than merely on the ones a
-/// HardwareVisualizer writer produced. `strftime` over the derived key
-/// normalizes the ambient side to the same `%Y-%m-%dT%H:%M:%S` prefix SQLite's
-/// `strftime` does.
+/// The two-minute text bracket inside the `EXISTS` is a rule of 1.x, which used
+/// it to scan an index. It compares the raw text of the hardware row, so it can
+/// only leave out a row that is spelled with another offset, and no writer makes
+/// one.
 pub(super) fn pairable_ambient_cursor_sql(
   before_ms: i64,
   hardware_predicate: &str,

@@ -1,17 +1,15 @@
-//! The bucketed archive series query against a finalized native database.
+//! The bucketed archive series query in the native database.
 //!
-//! Shared by the DATA_ARCHIVE and GPU_DATA_ARCHIVE families because the two
-//! SQLite queries they reproduce differ only in the table, the filtered column
-//! and how one measurement column is spelled - everything that decides what a
+//! Shared by the DATA_ARCHIVE and GPU_DATA_ARCHIVE families because their
+//! queries differ only in the table, the filtered column and how one
+//! measurement column is spelled - everything that decides what a
 //! point *means* (the bucket grid, the endpoints, the gap convention and the
 //! point limit) is the same rule, and a second copy of it would be a second
 //! place for it to drift.
 //!
 //! The bucket grid is not recomputed here either: the bounds, the gap filling
 //! and the `MAX_ARCHIVE_SERIES_POINTS` refusal come from
-//! [`crate::database::archive_queries`], so the native series
-//! can only differ from the SQLite one in the aggregate it reads out of the
-//! engine.
+//! [`crate::database::archive_queries`].
 
 use chrono::{DateTime, Utc};
 use duckdb::types::Value;
@@ -40,9 +38,7 @@ pub struct NativeSeriesWindow<'a> {
 
 impl NativeSeriesWindow<'_> {
   /// The grid, built by `archive_queries` so an invalid range, a non-positive
-  /// bucket width and an over-long series are refused before any engine work,
-  /// for exactly the SQLite path's reason - the native families return their
-  /// own error type, so that reason travels wrapped rather than restated.
+  /// bucket width and an over-long series are refused before any engine work.
   pub(super) fn bounds(&self) -> Result<ArchiveSeriesBounds, NativeDatabaseError> {
     ArchiveSeriesBounds::new(
       self.start,
@@ -54,12 +50,12 @@ impl NativeSeriesWindow<'_> {
   }
 }
 
-/// The derived query key finalization fills from the stored timestamp text.
+/// The instant of the stored timestamp text.
 pub(super) const EPOCH_COLUMN: &str = "__hv_timestamp_epoch_ms";
 
 pub(super) struct NativeSeriesQuery {
   pub(super) table: &'static str,
-  /// The native equivalent of the SQLite query's `CAST(<column> AS REAL)`.
+  /// The measurement column as a DOUBLE.
   pub(super) value_expression: String,
   pub(super) aggregation: ArchiveAggregation,
   /// The `WHERE` body, consuming `parameters` in order.
@@ -73,7 +69,7 @@ pub(super) struct NativeSeriesQuery {
 ///
 /// `bounds` is built by the caller before any engine work, so an invalid range,
 /// a non-positive bucket width and an over-long series are refused without
-/// opening a request, carrying the SQLite path's own `ArchiveSeriesError`
+/// opening a request, carrying the `ArchiveSeriesError`
 /// inside `NativeDatabaseError::ArchiveSeries`.
 pub(super) async fn select_series(
   database: &NativeDatabase,
@@ -131,22 +127,10 @@ impl NativeSeriesQuery {
     let mut buckets = Vec::with_capacity(rows.len());
     for (bucket, value, value_count) in rows {
       buckets.push(AggregatedArchiveBucket {
-        // A row whose stored text SQLite cannot read as an instant has no
-        // derived key, so it has no bucket - and that is what the SQLite query
-        // answers too, by a route worth naming: it groups the row under a NULL
-        // bucket and sqlx decodes that NULL as `0`. Reading it as `0` here too
-        // keeps the two engines identical by construction instead of by an
-        // argument about which ranges can reach 1970.
-        //
-        // That is also why the query above orders `NULLS FIRST`: a range wide
-        // enough to hold both an epoch-zero row and an unreadable one produces
-        // *two* groups that both arrive as timestamp 0, and `fill_archive_series`
-        // keeps the first. SQLite sorts NULL first and DuckDB sorts it last, so
-        // without the clause the two engines would keep different groups and
-        // answer different aggregates for that bucket.
-        //
-        // How often an unreadable stamp occurs is reported once, at conversion
-        // time, as `NativeTableReport::unconvertible_timestamps`.
+        // A converted row whose stored text is not an instant has no epoch key,
+        // so its group has no bucket. It reads as `0`, as in 1.x. The query
+        // above orders `NULLS FIRST`, so that this group also wins over a real
+        // one at the epoch, of which `fill_archive_series` keeps the first.
         timestamp: bucket.unwrap_or(0),
         value,
         value_count,
@@ -155,14 +139,11 @@ impl NativeSeriesQuery {
     Ok(buckets)
   }
 
-  /// The bucket grid, computed from the derived epoch key exactly as
-  /// `archive_queries::bucket_of_epoch_sql` computes it from the adapter
-  /// expression.
+  /// The bucket grid, computed from the epoch key.
   ///
-  /// SQLite's `/` between integers truncates toward zero, while DuckDB's `//`
-  /// is only specified to be integer division; pre-epoch rows are where the
-  /// two conventions would part. The operands are made non-negative first, so
-  /// the grid is the source's regardless of which convention `//` follows.
+  /// The grid truncates toward zero, while DuckDB's `//` is only specified to
+  /// be integer division; pre-epoch rows are where that matters. The operands
+  /// are made non-negative first.
   fn bucket_expression(&self) -> String {
     let epoch = quote_identifier(EPOCH_COLUMN);
     let width = self.bucket_width_ms;

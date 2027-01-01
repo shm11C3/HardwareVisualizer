@@ -2,8 +2,8 @@
 //!
 //! Such a reading is a gap: `AVG`, `MIN` and `MAX` must skip it, `COUNT(column)`
 //! must not count it, and a chart draws a break. DuckDB stores a bound NaN as an
-//! ordinary DOUBLE and every one of those would then answer NaN, so the writers
-//! bind NULL instead.
+//! ordinary DOUBLE: `AVG` would answer NaN and `COUNT(column)` would count it, so
+//! the writers bind NULL instead.
 //!
 //! Only NaN is special. `±Infinity` is stored as it is: it is an out-of-range
 //! reading, not an absent one.

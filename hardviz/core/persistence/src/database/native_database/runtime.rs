@@ -198,23 +198,19 @@ impl NativeTransactionContext<'_, '_> {
   /// identities: a Process row is identified by its recorded `(pid,
   /// process_name)` tuple, a Storage Health record by its producer-supplied
   /// `storage:hmac-sha256:v1:...` device key, and an archived GPU row by its
-  /// opaque `gpu_id`. Nothing joins on the values produced here, so the only
-  /// contract they owe is the one SQLite gave them, which finalization recorded
-  /// per table in `__hv_native_identities`:
+  /// opaque `gpu_id`. Nothing joins on the values produced here. Each table
+  /// keeps the rule it had in SQLite, recorded in `__hv_native_identities`:
   ///
   /// - `autoincrement` reproduces `INTEGER PRIMARY KEY AUTOINCREMENT`. The next
   ///   id is the stored high-water mark plus one, and the mark advances in the
   ///   same transaction as the insert. Deleting the highest row therefore does
-  ///   **not** release its id, and a rolled-back insert releases it exactly as
-  ///   SQLite's `sqlite_sequence` update would.
+  ///   **not** release its id, and a rolled-back insert does.
   /// - `rowid` reproduces plain `INTEGER PRIMARY KEY`. The next id is the
   ///   current maximum plus one, so deleting the highest row does release its
-  ///   id - SQLite's behavior, deliberately preserved rather than "fixed",
-  ///   because an archive migrated to a stricter rule would start handing out
-  ///   ids the source would not have.
+  ///   id.
   ///
-  /// A native-only table (ADR 0030) has no SQLite rule to reproduce and is
-  /// recorded as `autoincrement`, starting from its own largest id.
+  /// A table that an upgrade step added (ADR 0030) is recorded as
+  /// `autoincrement`, starting from its own largest id.
   ///
   /// Both modes read and write inside the caller's transaction, so two
   /// concurrent writers cannot be handed the same id: the write lane is the

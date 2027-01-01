@@ -8,8 +8,8 @@
 //!
 //! The read is a filesystem statistics call with no SMART access, so it also
 //! runs while the window is hidden: the history is its background value.
-//! While SQLite answers there is nowhere to store a sample, so nothing is
-//! read.
+//! Without an open history database there is nowhere to store a sample, so
+//! nothing is read.
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use tokio::time::{Duration, Instant};

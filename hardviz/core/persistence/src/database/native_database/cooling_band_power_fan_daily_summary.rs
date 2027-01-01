@@ -1,9 +1,9 @@
-//! The per-band power and fan projections (#2543 slice 3) against a finalized
+//! The per-band power and fan projections (#2543 slice 3) in the
 //! native database: `cooling_band_power_daily_summary`, keyed by
 //! `(date, band)`, and `cooling_band_fan_daily_summary`, keyed by
 //! `(date, band, fan_source)`.
 //!
-//! Native-only (ADR 0030), so there is no SQLite twin. Both tables are written
+//! Both tables are written
 //! inside the day's rollup transaction ([`super::cooling_rollup`]), or alone by
 //! the backfill of days the other projections already hold ([`persist_day`]),
 //! and expire with the other cooling rollups.

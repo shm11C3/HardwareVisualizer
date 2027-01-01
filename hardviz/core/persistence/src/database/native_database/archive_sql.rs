@@ -1,20 +1,12 @@
-//! SQL fragments that restate the SQLite archive rules against the finalized
-//! native schema.
+//! SQL fragments that the archive queries share.
 //!
-//! Three systematic differences, and nothing else:
-//!
-//! - **Epoch keys.** SQLite computes `strftime('%s', timestamp)` per row.
-//!   Finalization already ran that same adapter over every stored text and
-//!   stored the result in `__hv_timestamp_epoch_ms`, so the native queries read
-//!   the column instead of recomputing it. A text SQLite cannot read as an
-//!   instant left the column NULL, which drops the row from a range predicate
-//!   exactly as the NULL from `strftime` does.
-//! - **Integer division.** SQLite's `/` between integers truncates toward zero.
-//!   DuckDB's `/` returns a DOUBLE, and `//` is the truncating integer
+//! - **Epoch keys.** `__hv_timestamp_epoch_ms` holds the instant of the stored
+//!   text. It is NULL for a text of a converted database that SQLite could not
+//!   read as an instant, which drops the row from a range predicate.
+//! - **Integer division.** DuckDB's `/` returns a DOUBLE, and `//` is the integer
 //!   division, so every minute key and bucket floor uses `//`.
-//! - **Tagged numeric columns.** `CAST(cpu_avg AS REAL)` reads a column that is
-//!   `UNION(i BIGINT, r DOUBLE)` natively, so the union member is extracted and
-//!   the integer member converted, which is what SQLite's CAST does.
+//! - **Tagged numeric columns.** A column that is `UNION(i BIGINT, r DOUBLE)` is
+//!   read as a DOUBLE, whichever member holds the value.
 //!
 //! Bucket widths and epoch bounds are `i64` and are written into the statement
 //! text; only caller-supplied strings are bound as parameters.
@@ -37,7 +29,7 @@ pub(super) fn minute_key(epoch_milliseconds: &str) -> String {
   format!("(({epoch_milliseconds}) // 60000)")
 }
 
-/// `archive_queries::bucket_of_epoch_sql` over a native epoch expression.
+/// The bucket an epoch expression falls into.
 pub(super) fn bucket_of_epoch(
   bucket_timestamp: ArchiveBucketTimestamp,
   epoch_milliseconds: &str,
@@ -62,14 +54,8 @@ pub(super) fn union_real(column: &str) -> String {
   )
 }
 
-/// `strftime('%Y-%m-%dT%H:%M:%S', <text>, '<offset> minutes')` rebuilt from the
-/// derived epoch key.
-///
-/// The key already *is* what SQLite's date parser made of the stored text, so
-/// shifting it and formatting the result reproduces the modifier without
-/// parsing the text a second time. A NULL key formats to NULL, which is what
-/// `strftime` returns for a text it cannot read - so the bracket it guards
-/// excludes the row either way.
+/// The start of the stored text, to the second, of the instant `offset_ms` after
+/// an epoch key. A NULL key gives NULL.
 pub(super) fn shifted_seconds_text(epoch_milliseconds: &str, offset_ms: i64) -> String {
   format!(
     "strftime(make_timestamp(CAST(({epoch_milliseconds}) + {offset_ms} AS BIGINT) * 1000), \
@@ -94,8 +80,8 @@ pub(super) fn preserving_delete_sql(
 /// Delete the rows of a one-minute archive table stamped before `cutoff`, except
 /// those in `[start, end)` of a kept range, returning how many went.
 ///
-/// The cutoff is SQLite's byte-wise text comparison, reproduced for the reason
-/// spelled out in [`super::process_stats::delete_old_data`]. What is kept is found
+/// The cutoff is a byte-wise text comparison, as in
+/// [`super::process_stats::delete_old_data`]. What is kept is found
 /// by its instant, as the reads of those minutes do, however it is spelled.
 pub(super) fn delete_expired_minutes(
   transaction: &NativeTransactionContext<'_, '_>,

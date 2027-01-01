@@ -96,7 +96,7 @@ impl NativeSchemaDefinition {
   }
 
   /// Every step after the baseline DDL, for a path that builds the schema
-  /// from nothing (fresh creation and finalization).
+  /// from nothing (fresh creation).
   pub(super) fn steps_after_baseline(
     &self,
   ) -> Result<&'static [NativeSchemaUpgrade], NativeDatabaseError> {

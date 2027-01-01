@@ -613,8 +613,7 @@ pub(crate) async fn load_cooling_covariate_comparison_from(
   ))
 }
 
-/// [`load_cooling_covariate_comparison_from`], routed through the
-/// dispatch boundary (#2134) instead of Core's process-wide SQLite database, for
+/// [`load_cooling_covariate_comparison_from`] with the history database, for
 /// `band` - the App command names the band the observation strip compares
 /// under.
 ///

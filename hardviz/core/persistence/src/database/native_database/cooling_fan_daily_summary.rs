@@ -1,4 +1,4 @@
-//! The `cooling_fan_daily_summary` projection against a finalized native
+//! The `cooling_fan_daily_summary` projection in the native
 //! database.
 //!
 //! Keyed by `(date, source)` rather than by `date` alone: how many fans a
