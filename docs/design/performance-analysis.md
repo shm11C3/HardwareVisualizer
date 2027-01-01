@@ -527,9 +527,11 @@ latency, is shown and compared, but not split.
 
 ### From score to answer
 
-1. **Check that the runs can be compared.** The benchmark, its version, the test,
-   its settings, the selected device, the unit and whether higher is better must be the
-   same. If one differs or is unknown, say which, and do not compare the scores.
+1. **Check that the runs can be compared.** The application, the benchmark, its version,
+   the test, its settings, the selected device, the unit and whether higher is better must
+   be the same. If one differs or is unknown, say which, and do not compare the scores. A
+   condition that does not apply to either run counts as the same. This check does not
+   depend on the Analysis Goal.
 2. **Check the difference against the run variability.** This needs repeated runs of
    both sides. Compare a typical score of each side, such as the median:
    - There is a difference to explain only when it is larger than the usual difference

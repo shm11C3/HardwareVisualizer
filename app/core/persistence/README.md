@@ -52,7 +52,7 @@ app/core/persistence/src/
 ├── backup.rs              ← Backup and restore of the history and settings
 ├── cooling_*.rs           ← cooling rollup workers and Cooling Insight queries
 ├── process_usage.rs       ← use of each app and its processes over a period
-├── run_comparison.rs      ← whether the scores of Analysis Runs can be compared
+├── run_comparison.rs      ← whether the results of Analysis Runs can be compared
 ├── storage_health.rs      ← daily Storage Health Record worker
 └── database/              ← dispatch boundary and DuckDB access
     ├── dispatch.rs          opens the database once for every consumer

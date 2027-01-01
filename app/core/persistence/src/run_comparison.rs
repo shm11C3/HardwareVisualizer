@@ -1,26 +1,25 @@
-//! Whether the scores of saved Analysis Runs can be compared (#3221).
+//! Whether the results of saved Analysis Runs can be compared (#3221).
 //!
-//! Two scores say something about a change only when both come from the same
-//! test. This is the first step of the
-//! [benchmark logic](../../../../docs/design/performance-analysis.md#from-score-to-answer).
-//! How much the scores differ is not judged here.
+//! This is the first step of every Run Comparison, whatever the Analysis Goal is.
+//! Whether a difference is larger than the variability of the runs, and what
+//! explains it, is not judged here.
 
-use crate::analysis_run::BenchmarkResult;
+use crate::analysis_run::{AnalysisRun, ConditionValue, RunCondition, RunResult};
 
-/// What has to be the same in every run before their scores are compared.
+/// What has to be the same in every run before their results are compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScoreCondition {
-  Benchmark,
-  Version,
-  Test,
-  Settings,
-  Device,
+pub enum ComparedPart {
+  /// The executable. Two applications can have a workload of the same name.
+  Application,
+  Condition(RunCondition),
+  /// The result itself. It is unknown when a run has none of that name.
+  Result,
   Unit,
-  /// Whether a higher or a lower score is better.
+  /// Whether a higher or a lower value is better.
   Direction,
 }
 
-/// Why a condition does not hold.
+/// Why a part does not match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MismatchReason {
   /// At least two runs state different values.
@@ -30,43 +29,66 @@ pub enum MismatchReason {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConditionMismatch {
-  pub condition: ScoreCondition,
+pub struct Mismatch {
+  pub part: ComparedPart,
   pub reason: MismatchReason,
 }
 
-/// Every condition that keeps these scores from being compared. They can be
-/// compared when it is empty.
+/// Everything that keeps the result called `name` from being compared between these
+/// runs. It can be compared when this is empty.
 ///
 /// Takes the runs of both sides together, because repeated runs of one side have
 /// to match each other too. Text is compared as it was stated: a guess that two
-/// spellings mean the same could compare different tests, while the user can
-/// correct a result.
-pub fn mismatches(results: &[&BenchmarkResult]) -> Vec<ConditionMismatch> {
-  use ScoreCondition::*;
+/// spellings mean the same could compare different workloads, while the user can
+/// correct an outcome.
+pub fn mismatches(name: &str, runs: &[&AnalysisRun]) -> Vec<Mismatch> {
+  let application = mismatch(runs.iter().map(|run| Some(&run.recording.process_name)));
+  let conditions = RunCondition::ALL.map(|condition| {
+    let values = runs.iter().map(|run| stated(run, condition));
+    (ComparedPart::Condition(condition), mismatch(values))
+  });
+  let results: Vec<_> = runs.iter().map(|run| result(name, run)).collect();
+  // A run without the result says nothing about its unit and direction.
+  let found = || results.iter().flatten();
 
-  let text = |condition, value: fn(&BenchmarkResult) -> Option<&str>| {
-    let reason = mismatch(results.iter().map(|result| value(result)))?;
-    Some(ConditionMismatch { condition, reason })
-  };
-  let direction = mismatch(results.iter().map(|result| Some(result.higher_is_better)))
-    .map(|reason| ConditionMismatch {
-      condition: Direction,
-      reason,
-    });
+  [(ComparedPart::Application, application)]
+    .into_iter()
+    .chain(conditions)
+    .chain([
+      (
+        ComparedPart::Result,
+        mismatch(results.iter().map(|result| result.map(|_| ()))),
+      ),
+      (
+        ComparedPart::Unit,
+        mismatch(found().map(|result| Some(&result.unit))),
+      ),
+      (
+        ComparedPart::Direction,
+        mismatch(found().map(|result| Some(result.higher_is_better))),
+      ),
+    ])
+    .filter_map(|(part, reason)| {
+      Some(Mismatch {
+        part,
+        reason: reason?,
+      })
+    })
+    .collect()
+}
 
-  [
-    text(Benchmark, |result| Some(&result.benchmark)),
-    text(Version, |result| result.version.as_deref()),
-    text(Test, |result| result.test.as_deref()),
-    text(Settings, |result| result.settings.as_deref()),
-    text(Device, |result| result.device.as_deref()),
-    text(Unit, |result| result.unit.as_deref()),
-    direction,
-  ]
-  .into_iter()
-  .flatten()
-  .collect()
+/// Who stated a value does not matter, so the source is left out.
+fn stated(run: &AnalysisRun, condition: RunCondition) -> Option<&ConditionValue> {
+  let stated = run.outcome.conditions.get(&condition)?;
+  Some(&stated.value)
+}
+
+fn result<'a>(name: &str, run: &'a AnalysisRun) -> Option<&'a RunResult> {
+  run
+    .outcome
+    .results
+    .iter()
+    .find(|result| result.name == name)
 }
 
 fn mismatch<T: PartialEq>(
@@ -91,119 +113,156 @@ fn mismatch<T: PartialEq>(
 mod tests {
   use super::MismatchReason::{Different, Unknown};
   use super::*;
-  use crate::analysis_run::ScoreSource;
+  use crate::analysis_run::{
+    AnalysisGoal, AnalysisRunId, Recording, RunOutcome, StatedCondition, ValueSource,
+  };
+  use chrono::DateTime;
+  use std::time::Duration;
 
-  fn result() -> BenchmarkResult {
-    BenchmarkResult {
-      benchmark: "Cinebench".to_owned(),
-      version: Some("2026".to_owned()),
-      test: Some("CPU (Multiple Threads)".to_owned()),
-      settings: Some("10 minutes".to_owned()),
-      device: Some("Ryzen 7 9800X3D".to_owned()),
-      score: 1_000.0,
-      unit: Some("pts".to_owned()),
-      higher_is_better: true,
-      source: ScoreSource::Program,
+  const SCORE: &str = "CPU (Multiple Threads)";
+
+  fn text(text: &str) -> StatedCondition {
+    StatedCondition {
+      value: ConditionValue::Text(text.to_owned()),
+      source: ValueSource::User,
     }
   }
 
-  fn changed(change: impl FnOnce(&mut BenchmarkResult)) -> BenchmarkResult {
-    let mut result = result();
-    change(&mut result);
-    result
+  fn run() -> AnalysisRun {
+    AnalysisRun {
+      id: AnalysisRunId(1),
+      recording: Recording {
+        goal: AnalysisGoal::Benchmark,
+        process_name: "Cinebench.exe".to_owned(),
+        started_at: DateTime::UNIX_EPOCH,
+        duration: Duration::from_secs(600),
+      },
+      outcome: RunOutcome {
+        conditions: RunCondition::ALL
+          .map(|condition| (condition, text("stated")))
+          .into(),
+        results: vec![RunResult {
+          name: SCORE.to_owned(),
+          value: 1_000.0,
+          unit: Some("pts".to_owned()),
+          higher_is_better: true,
+          source: ValueSource::Program,
+        }],
+      },
+    }
   }
 
-  fn found(results: &[&BenchmarkResult]) -> Vec<(ScoreCondition, MismatchReason)> {
-    mismatches(results)
+  fn changed(change: impl FnOnce(&mut AnalysisRun)) -> AnalysisRun {
+    let mut run = run();
+    change(&mut run);
+    run
+  }
+
+  fn found(runs: &[&AnalysisRun]) -> Vec<(ComparedPart, MismatchReason)> {
+    mismatches(SCORE, runs)
       .into_iter()
-      .map(|mismatch| (mismatch.condition, mismatch.reason))
+      .map(|mismatch| (mismatch.part, mismatch.reason))
       .collect()
   }
 
   #[test]
-  fn scores_of_the_same_test_can_be_compared() {
-    let other = changed(|result| {
-      result.score = 800.0;
-      result.source = ScoreSource::User;
+  fn results_under_the_same_conditions_can_be_compared() {
+    let other = changed(|run| {
+      run.outcome.results[0].value = 800.0;
+      run.outcome.results[0].source = ValueSource::User;
+      for stated in run.outcome.conditions.values_mut() {
+        stated.source = ValueSource::Program;
+      }
+      run.outcome.results.push(RunResult {
+        name: "Another test".to_owned(),
+        value: 1.0,
+        unit: None,
+        higher_is_better: false,
+        source: ValueSource::User,
+      });
     });
 
-    assert_eq!(found(&[&result(), &other]), []);
+    assert_eq!(found(&[&run(), &other]), []);
   }
 
   #[test]
   fn each_condition_has_to_be_the_same() {
-    let other = || Some("other".to_owned());
-    for (condition, different) in [
-      (
-        ScoreCondition::Benchmark,
-        changed(|result| result.benchmark = "7-Zip".to_owned()),
-      ),
-      (
-        ScoreCondition::Version,
-        changed(|result| result.version = other()),
-      ),
-      (
-        ScoreCondition::Test,
-        changed(|result| result.test = other()),
-      ),
-      (
-        ScoreCondition::Settings,
-        changed(|result| result.settings = other()),
-      ),
-      (
-        ScoreCondition::Device,
-        changed(|result| result.device = other()),
-      ),
-      (
-        ScoreCondition::Unit,
-        changed(|result| result.unit = other()),
-      ),
-      (
-        ScoreCondition::Direction,
-        changed(|result| result.higher_is_better = false),
-      ),
-    ] {
-      assert_eq!(found(&[&result(), &different]), [(condition, Different)]);
+    for condition in RunCondition::ALL {
+      let part = ComparedPart::Condition(condition);
+      let different = changed(|run| {
+        run.outcome.conditions.insert(condition, text("other"));
+      });
+      let inapplicable = changed(|run| {
+        let stated = run.outcome.conditions.get_mut(&condition).unwrap();
+        stated.value = ConditionValue::NotApplicable;
+      });
+      let unknown = changed(|run| {
+        run.outcome.conditions.remove(&condition);
+      });
+
+      assert_eq!(found(&[&run(), &different]), [(part, Different)]);
+      assert_eq!(found(&[&run(), &inapplicable]), [(part, Different)]);
+      assert_eq!(found(&[&inapplicable, &inapplicable]), []);
+      assert_eq!(found(&[&run(), &unknown]), [(part, Unknown)]);
+      assert_eq!(found(&[&inapplicable, &unknown]), [(part, Unknown)]);
+      // What nobody stated is never the same.
+      assert_eq!(found(&[&unknown, &unknown]), [(part, Unknown)]);
     }
   }
 
   #[test]
-  fn a_value_that_nobody_stated_is_never_the_same() {
-    let unknown = changed(|result| {
-      result.version = None;
-      result.test = None;
-      result.settings = None;
-      result.device = None;
-      result.unit = None;
-    });
-    let expected = [
-      (ScoreCondition::Version, Unknown),
-      (ScoreCondition::Test, Unknown),
-      (ScoreCondition::Settings, Unknown),
-      (ScoreCondition::Device, Unknown),
-      (ScoreCondition::Unit, Unknown),
-    ];
+  fn the_application_and_the_form_of_the_result_have_to_be_the_same() {
+    for (part, different) in [
+      (
+        ComparedPart::Application,
+        changed(|run| run.recording.process_name = "7z.exe".to_owned()),
+      ),
+      (
+        ComparedPart::Unit,
+        changed(|run| run.outcome.results[0].unit = None),
+      ),
+      (
+        ComparedPart::Direction,
+        changed(|run| run.outcome.results[0].higher_is_better = false),
+      ),
+    ] {
+      assert_eq!(found(&[&run(), &different]), [(part, Different)]);
+    }
 
-    assert_eq!(found(&[&result(), &unknown]), expected);
-    assert_eq!(found(&[&unknown, &unknown]), expected);
+    let without_unit = changed(|run| run.outcome.results[0].unit = None);
+    assert_eq!(found(&[&without_unit, &without_unit]), []);
+  }
+
+  #[test]
+  fn every_run_needs_the_result() {
+    let without = changed(|run| run.outcome.results.clear());
+    let expected = [(ComparedPart::Result, Unknown)];
+
+    assert_eq!(found(&[&run(), &without]), expected);
+    assert_eq!(found(&[&without, &without]), expected);
   }
 
   #[test]
   fn every_repeated_run_has_to_match() {
-    let unknown = changed(|result| result.version = None);
-    let newer = changed(|result| result.version = Some("2027".to_owned()));
+    let version = ComparedPart::Condition(RunCondition::Version);
+    let unknown = changed(|run| {
+      run.outcome.conditions.remove(&RunCondition::Version);
+    });
+    let newer = changed(|run| {
+      run
+        .outcome
+        .conditions
+        .insert(RunCondition::Version, text("newer"));
+    });
 
-    assert_eq!(
-      found(&[&result(), &result(), &newer]),
-      [(ScoreCondition::Version, Different)]
-    );
+    assert_eq!(found(&[&run(), &run(), &newer]), [(version, Different)]);
     // A contradiction says more than a gap, wherever the gap is.
     for runs in [
-      [&unknown, &result(), &newer],
-      [&result(), &unknown, &newer],
-      [&result(), &newer, &unknown],
+      [&unknown, &run(), &newer],
+      [&run(), &unknown, &newer],
+      [&run(), &newer, &unknown],
     ] {
-      assert_eq!(found(&runs), [(ScoreCondition::Version, Different)]);
+      assert_eq!(found(&runs), [(version, Different)]);
     }
   }
 }
