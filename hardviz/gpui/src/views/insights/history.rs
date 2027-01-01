@@ -13,6 +13,7 @@ use gpui::{
 use gpui_component::{
   Disableable, IconName, Sizable,
   button::{Button, ButtonVariants as _},
+  popover::Popover,
 };
 
 use super::{
@@ -39,7 +40,7 @@ use crate::{
     chart::{Axis, ChartEvent, Wheel},
     icon::Icon,
     layout::content_width,
-    parts::{load_failure, note, numeric, placeholder, segmented, skeleton},
+    parts::{load_failure, note, numeric, opener, placeholder, segmented, skeleton},
   },
 };
 
@@ -529,15 +530,17 @@ impl HistoryView {
               .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
           )
           .when(!in_dialog, |row| {
-            row.child(
-              Button::new("export")
-                .outline()
-                .small()
-                .label(t(cx, Text::ExportCsv))
-                .on_click(cx.listener(|this, _, window, cx| {
-                  export::open(this.selection, window, cx);
-                })),
-            )
+            row
+              .child(
+                Button::new("export")
+                  .outline()
+                  .small()
+                  .label(t(cx, Text::ExportCsv))
+                  .on_click(cx.listener(|this, _, window, cx| {
+                    export::open(this.selection, window, cx);
+                  })),
+              )
+              .child(how_to(cx))
           }),
       )
       .child(if in_dialog {
@@ -588,8 +591,6 @@ impl HistoryView {
       }
     };
 
-    let hint = message::drag_to_zoom(cx, zoom_key(cx));
-    parts.push(note(hint, cx).flex_none().into_any_element());
     parts.extend(self.gpu_parts(cx));
     let columns = if width >= TWO_COLUMNS { 2 } else { 1 };
     let pointer = self.pointer(history.range, hover, Wheel::WithKeys);
@@ -943,6 +944,27 @@ fn period(range: Range, cx: &App) -> Div {
 }
 
 /// The key that makes the wheel zoom.
+/// Tells what the mouse does on the charts.
+fn how_to(cx: &App) -> Popover {
+  Popover::new("how-to")
+    .trigger(opener(
+      Button::new("how-to-open")
+        .ghost()
+        .small()
+        .label(t(cx, Text::ChartControls)),
+    ))
+    .content(|_, _, cx| {
+      let hint = message::drag_to_zoom(cx, zoom_key(cx));
+      let lines = hint.lines().map(|line| note(line.to_owned(), cx));
+      div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .max_w(px(360.))
+        .children(lines.collect::<Vec<_>>())
+    })
+}
+
 fn zoom_key(cx: &App) -> &'static str {
   if cx.platform_info().is_mac() {
     "⌘"
