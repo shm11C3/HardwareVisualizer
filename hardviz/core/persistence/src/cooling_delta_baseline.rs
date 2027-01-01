@@ -466,16 +466,15 @@ pub fn retention_exempt_source_windows(
 /// the pinned row and drifts as the rollup rows behind the original
 /// establishment age out.
 /// Test-only since #2134: [`resolve_delta_baseline_state`] is routed
-/// through the dispatch boundary instead of an explicit pool.
+/// through the dispatch boundary instead of an explicit database.
 #[cfg(test)]
-pub(crate) async fn resolve_delta_baseline_state_from_pool(
-  pool: &sqlx::SqlitePool,
+pub(crate) async fn resolve_delta_baseline_state_from(
+  database: &crate::database::native_database::NativeDatabase,
   days: &[ThermalDeltaDailySummary],
-) -> Result<DeltaBaselineState, sqlx::Error> {
-  use crate::database;
+) -> Result<DeltaBaselineState, crate::database::native_database::NativeDatabaseError> {
+  use crate::database::native_database::NativeCancellation;
 
-  match database::cooling_delta_baseline::select_established_delta_baseline_from_pool(
-    pool,
+  match crate::database::native_database::cooling_delta_baseline::select_established_delta_baseline(database, NativeCancellation::new(),
   )
   .await?
   {
@@ -488,8 +487,7 @@ pub(crate) async fn resolve_delta_baseline_state_from_pool(
         // Retried on the next resolution. Same rule as the absolute
         // baseline's pin.
         if let Err(e) =
-          database::cooling_delta_baseline::insert_established_delta_baseline_from_pool(
-            pool,
+          crate::database::native_database::cooling_delta_baseline::insert_established_delta_baseline(database, NativeCancellation::new(),
             &baseline,
             chrono::Utc::now(),
           )
@@ -497,7 +495,7 @@ pub(crate) async fn resolve_delta_baseline_state_from_pool(
         {
           hardviz_core::log_error!(
             "Failed to pin the established ΔT cooling baseline; retrying on the next resolution",
-            "persistence::cooling_delta_baseline::resolve_delta_baseline_state_from_pool",
+            "persistence::cooling_delta_baseline::resolve_delta_baseline_state_from",
             Some(e.to_string())
           );
         }
@@ -507,11 +505,11 @@ pub(crate) async fn resolve_delta_baseline_state_from_pool(
   }
 }
 
-/// [`resolve_delta_baseline_state_from_pool`], routed through the dispatch
-/// boundary (#2134) instead of an explicit pool, for the Baseline Period
+/// [`resolve_delta_baseline_state_from`], routed through the dispatch
+/// boundary (#2134) instead of an explicit database, for the Baseline Period
 /// `period` (#2544). Every production caller (this module's own pinning, the
 /// band comparison, the baseline delta and the co-variate comparison) uses
-/// this, not the `_from_pool` variant.
+/// this, not the `_from` variant.
 ///
 /// `days` must already be `current`'s days ([`BaselinePeriod::retain`]), as
 /// for [`crate::cooling_baseline::resolve_baseline_state`]: the period after a
@@ -528,7 +526,7 @@ pub(crate) async fn resolve_delta_baseline_state(
       if let Some(baseline) = EstablishedDeltaBaseline::from_state(&derived) {
         // Write-once bookkeeping, not part of the answer - a transient
         // failure must not turn a valid derivation into a read error.
-        // Retried on the next resolution, same rule as the `_from_pool`
+        // Retried on the next resolution, same rule as the `_from`
         // resolver above.
         if let Err(e) = pin_delta_baseline(current, &baseline).await {
           hardviz_core::log_error!(

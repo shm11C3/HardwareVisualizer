@@ -2826,7 +2826,7 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 mod legacy_gpu_name_tests {
   use super::*;
-  use crate::database::{archive_queries, db, gpu_archive};
+  use crate::database::{dispatch, test_database};
   use hardviz_core::models::{GpuClockLimits, GpuClocks, GpuMetric};
 
   // The v1.13.1 name and the v1.13.2 name of an AMD Renoir laptop's GPU,
@@ -2836,29 +2836,14 @@ mod legacy_gpu_name_tests {
   const GPU_ID: &str = "pci:0000:03:00.0";
 
   struct Fixture {
-    _database: tempfile::NamedTempFile,
+    _database: tempfile::TempDir,
     pci_devices: tempfile::TempDir,
   }
 
-  /// A SQLite archive holding one row under the legacy name, and a sysfs
-  /// tree with the GPU at 0000:03:00.0. Only `GPU_DATA_ARCHIVE` exists, so
-  /// the cycle's other inserts fail and are logged, as they would be on a
-  /// broken table.
+  /// An archive holding one row under the legacy name, and a sysfs tree with the
+  /// GPU at 0000:03:00.0.
   async fn fixture() -> Fixture {
-    let database = tempfile::NamedTempFile::new().unwrap();
-    assert!(db::init(database.path().to_path_buf()));
-    sqlx::query(
-      "CREATE TABLE GPU_DATA_ARCHIVE (id INTEGER PRIMARY KEY, gpu_name TEXT, \
-       usage_avg INTEGER, usage_max INTEGER, usage_min INTEGER, \
-       temperature_avg INTEGER, temperature_max INTEGER, temperature_min INTEGER, \
-       timestamp DATETIME, dedicated_memory_avg INTEGER, \
-       dedicated_memory_max INTEGER, dedicated_memory_min INTEGER, gpu_id TEXT, \
-       core_clock_avg INTEGER, core_clock_max INTEGER, core_clock_min INTEGER, \
-       memory_clock_avg INTEGER, memory_clock_max INTEGER, memory_clock_min INTEGER)",
-    )
-    .execute(&db::get_pool().await.unwrap())
-    .await
-    .unwrap();
+    let database = test_database::open_dispatched().await;
     insert_legacy_row().await;
 
     let pci_devices = tempfile::tempdir().unwrap();
@@ -2874,7 +2859,7 @@ mod legacy_gpu_name_tests {
   }
 
   async fn insert_legacy_row() {
-    gpu_archive::insert(
+    dispatch::gpu_archive::insert(
       GpuData {
         gpu_id: Some("drm:card1".to_owned()),
         gpu_name: LEGACY.to_owned(),
@@ -2932,7 +2917,7 @@ mod legacy_gpu_name_tests {
   }
 
   async fn archived_names() -> Vec<String> {
-    archive_queries::select_gpu_names().await.unwrap()
+    dispatch::gpu_archive::select_gpu_names().await.unwrap()
   }
 
   #[tokio::test]

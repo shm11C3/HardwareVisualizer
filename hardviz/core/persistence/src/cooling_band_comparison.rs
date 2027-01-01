@@ -687,39 +687,39 @@ fn to_idle_sample(day: &DailyCoolingSummary) -> crate::cooling_baseline::DailyId
 
 /// [`derive_band_comparison`] over the whole `cooling_daily_summary`
 /// table, resolving the baseline lifecycle state through
-/// [`crate::cooling_baseline::resolve_baseline_state_from_pool`]
+/// [`crate::cooling_baseline::resolve_baseline_state_from`]
 /// (their idle-band projection, so no second query) rather than
 /// re-deriving it - the pinned baseline row must win once one exists, or
 /// this comparison would silently drift once the rollup rows the
 /// original establishment came from age out.
 /// Test-only since #2134: [`load_cooling_band_comparison`] is routed
-/// through the dispatch boundary instead of an explicit pool.
+/// through the dispatch boundary instead of an explicit database.
 #[cfg(test)]
-pub(crate) async fn load_cooling_band_comparison_from_pool(
-  pool: &sqlx::SqlitePool,
+pub(crate) async fn load_cooling_band_comparison_from(
+  database: &crate::database::native_database::NativeDatabase,
   today: NaiveDate,
-) -> Result<CoolingBandComparison, sqlx::Error> {
-  use crate::cooling_baseline::resolve_baseline_state_from_pool;
-  use crate::database;
+) -> Result<CoolingBandComparison, crate::database::native_database::NativeDatabaseError>
+{
+  use crate::cooling_baseline::resolve_baseline_state_from;
+  use crate::database::native_database::NativeCancellation;
 
   let days =
-    database::cooling_daily_summary::select_all_daily_cooling_summaries_from_pool(pool)
+    crate::database::native_database::cooling_daily_summary::select_all_daily_cooling_summaries(database, NativeCancellation::new())
       .await?;
   let idle_samples: Vec<_> = days.iter().map(to_idle_sample).collect();
-  let baseline_state = resolve_baseline_state_from_pool(pool, &idle_samples).await?;
+  let baseline_state = resolve_baseline_state_from(database, &idle_samples).await?;
   // The Thermal Delta lives in its own row-per-source table (#2062), read
   // whole for the same reason the daily table is.
   let delta_days =
-    database::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries_from_pool(
-      pool,
+    crate::database::native_database::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries(database, NativeCancellation::new(),
     )
     .await?;
   // Resolved through its own resolver against its own pinned row, for
   // the same reason the absolute one is: re-deriving would drift once
   // the establishment window's rows age out.
   let delta_baseline_state =
-    crate::cooling_delta_baseline::resolve_delta_baseline_state_from_pool(
-      pool,
+    crate::cooling_delta_baseline::resolve_delta_baseline_state_from(
+      database,
       &delta_days,
     )
     .await?;
@@ -734,8 +734,8 @@ pub(crate) async fn load_cooling_band_comparison_from_pool(
   ))
 }
 
-/// [`load_cooling_band_comparison_from_pool`], routed through the dispatch
-/// boundary (#2134) instead of Core's process-wide SQLite pool, over the
+/// [`load_cooling_band_comparison_from`], routed through the dispatch
+/// boundary (#2134) instead of Core's process-wide SQLite database, over the
 /// current Baseline Period's days (#2544): both sides of the comparison
 /// stay after the latest Hardware Change.
 pub async fn load_cooling_band_comparison()
@@ -775,10 +775,6 @@ mod tests {
   use super::*;
   use crate::cooling_baseline::{
     COOLING_BASELINE_QUALIFYING_IDLE_MINUTES, COOLING_BASELINE_RECENT_WINDOW_DAYS,
-  };
-  use crate::database::test_schema::{
-    COOLING_BASELINE_DDL, COOLING_DAILY_SUMMARY_DDL, COOLING_DELTA_BASELINE_DDL,
-    COOLING_THERMAL_DELTA_DAILY_SUMMARY_DDL, create_tables,
   };
 
   // Fixtures place the baseline days in early August and end the recent
@@ -2011,59 +2007,7 @@ mod tests {
 
   mod pinned_baseline {
     use super::*;
-    use sqlx::SqlitePool;
-
-    async fn setup_tables(pool: &SqlitePool) {
-      create_tables(
-        pool,
-        &[
-          COOLING_DAILY_SUMMARY_DDL,
-          COOLING_BASELINE_DDL,
-          COOLING_DELTA_BASELINE_DDL,
-          COOLING_THERMAL_DELTA_DAILY_SUMMARY_DDL,
-        ],
-      )
-      .await;
-    }
-
-    async fn insert_idle_day(
-      pool: &SqlitePool,
-      date: NaiveDate,
-      temperature: f32,
-      minutes: u32,
-    ) {
-      sqlx::query(
-        "INSERT INTO cooling_daily_summary
-           (date, idle_cpu_temperature_avg, idle_sample_minutes, coverage_minutes)
-         VALUES ($1, $2, $3, 1440)",
-      )
-      .bind(date.format("%Y-%m-%d").to_string())
-      .bind(temperature)
-      .bind(minutes as i64)
-      .execute(pool)
-      .await
-      .unwrap();
-    }
-
-    async fn insert_establishing_days(
-      pool: &SqlitePool,
-      start: NaiveDate,
-      temperature: f32,
-    ) {
-      use crate::cooling_baseline::{
-        COOLING_BASELINE_QUALIFYING_IDLE_MINUTES,
-        COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS,
-      };
-      for offset in 0..COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS {
-        insert_idle_day(
-          pool,
-          start + Duration::days(offset as i64),
-          temperature,
-          COOLING_BASELINE_QUALIFYING_IDLE_MINUTES,
-        )
-        .await;
-      }
-    }
+    use crate::database::test_database::TestDatabase;
 
     #[tokio::test]
     async fn the_baseline_window_does_not_drift_when_its_source_rows_are_deleted() {
@@ -2071,12 +2015,11 @@ mod tests {
       // the band comparison's loader: it must resolve the pinned row
       // through the shared resolver instead of re-deriving from whatever
       // `cooling_daily_summary` rows currently exist.
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      setup_tables(&pool).await;
+      let database = TestDatabase::open().await;
       let start = date(2026, 8, 1);
-      insert_establishing_days(&pool, start, 42.0).await;
+      database.insert_establishing_days(start, 42.0).await;
 
-      let established = load_cooling_band_comparison_from_pool(&pool, date(2026, 8, 20))
+      let established = load_cooling_band_comparison_from(&database, date(2026, 8, 20))
         .await
         .unwrap();
       let CoolingBandComparison::Established {
@@ -2091,16 +2034,14 @@ mod tests {
       // Age out the rows the baseline was derived from, and record a
       // hotter stretch that would establish a different window if the
       // pinned row were ignored.
-      sqlx::query("DELETE FROM cooling_daily_summary")
-        .execute(&pool)
+      database.execute("DELETE FROM cooling_daily_summary").await;
+      database
+        .insert_establishing_days(date(2027, 6, 1), 70.0)
+        .await;
+
+      let after_cleanup = load_cooling_band_comparison_from(&database, date(2027, 6, 20))
         .await
         .unwrap();
-      insert_establishing_days(&pool, date(2027, 6, 1), 70.0).await;
-
-      let after_cleanup =
-        load_cooling_band_comparison_from_pool(&pool, date(2027, 6, 20))
-          .await
-          .unwrap();
       let CoolingBandComparison::Established {
         baseline_window_start_date,
         ..
