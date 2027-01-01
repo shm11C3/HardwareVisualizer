@@ -504,8 +504,9 @@ on one PC. Each was made slow for one known reason at a time.
   does not: it was the same for a timer and for a thread that waited for a read it had
   started in the background
 - Waits for the GPU and low memory, which have not been measured
-- How to reduce the events while recording. The test kept every event of the PC,
-  about seven million in a minute, and analyzed them afterwards
+- How a delay is explained when the user marks it after the
+  [thread history](#windows-capture-proposed) has moved on. The history covers about
+  the last 10 seconds
 
 ## Analysis logic for the benchmark goal (proposed)
 
@@ -666,6 +667,16 @@ These details implement
 the decisions. Nothing here is implemented. The measurements behind them are in
 [#3215](https://github.com/shm11C3/HardwareVisualizer/issues/3215).
 
+**One capture for frames and threads**
+
+- A request to start names the evidence to record: frames, threads or both. Explaining a
+  delay needs no frames, so PresentMon does not run for it.
+- Both kinds belong to one capture with one connection, one check of the target's
+  processes and one end. Another capture is refused meanwhile, whatever it would record.
+- A capture starts with all requested evidence or not at all. If one kind fails later, the
+  whole capture ends as failed, so half of the evidence is never mistaken for all of it.
+  What was recorded until then can still be read.
+
 **Running PresentMon**
 
 - The service checks the pinned executable's hash, then starts it from the
@@ -694,6 +705,39 @@ the decisions. Nothing here is implemented. The measurements behind them are in
   Its rows are discarded and counted, never attributed by name.
 - An executable name in a request must be a plain file name.
 
+**Recording threads**
+
+A [prototype](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272518411) of this part ran in a temporary
+service on one PC and explained 79 of 80 imposed delays as expected.
+
+- The service reads the scheduler, drive read and page read events itself, in its own
+  trace session. PresentMon is not involved.
+- These events cover every program, more than 100,000 per second in ordinary use. The service keeps only what each thread did in about the last 10 seconds.
+- The application asks questions instead of receiving events:
+  - What one thread did in an interval. The answer splits the interval into parts such as
+    running, ready and waiting, and names the thread behind each part. A wait that ended
+    together with a read of the same thread is marked as such, which does not prove that
+    the thread waited for the read. The answer
+    also says how often those threads paused themselves and, for ready parts, how much
+    processor time other programs used.
+  - Which threads of the target were active in an interval.
+  - Which threads of the target were running at given times. The application needs this to
+    [find the render thread](#evidence-that-a-run-must-keep), which can stay unknown.
+- **The answer contains facts only.** Several possible reasons, the certainty level and
+  the wording belong to the application.
+- A question contains times and, when it is about one thread, that thread. Nothing else
+  can be asked for. Time that the history does not
+  cover is answered as "not recorded", never as waiting.
+- Only threads of the target are explained. Another program appears in an answer only when
+  the target waited for it, or when it used the processors while the target was ready.
+- Another program is named if it has the same user and Windows session as the caller. All
+  others are one total without a name.
+- The prototype does not name other programs yet, and does not return the processor time
+  that they used.
+- Events arrive up to about a second late. Questions therefore follow the frames or the
+  delay by a second or two, while the recording runs. The application keeps the
+  answers, because the service cannot give them again later.
+
 **Reporting frame rates**
 
 - In the one game tested with DLSS frame generation at 2x, PresentMon wrote two
@@ -710,10 +754,12 @@ the decisions. Nothing here is implemented. The measurements behind them are in
 
 - ETW's lost events and buffers, and frames that overflowed PresentMon's own
   buffer, are separate counts. All of them count as loss.
-- PresentMon reports them only through `--track_etw_status`, which its help does
+- PresentMon reports its own loss only through `--track_etw_status`, which its help does
   not list. If an update removes it, loss is unknown, not zero.
 - The service sets PresentMon's buffer larger than the default. Every program
   that draws shares it, so a very fast one can cause loss for the target.
+- For thread events, the service also counts those that it could not process in time.
+  With any loss, a wait can get the wrong reason.
 - These counts can all be zero while rows are wrong.
   [In tests](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8249722599), two
   frames were missing just after a recording started under full CPU load, and rows
@@ -736,13 +782,50 @@ the decisions. Nothing here is implemented. The measurements behind them are in
 - The thread that receives events only copies them out. Reduction to intervals
   such as running, ready and waiting happens on another thread, so that slow
   analysis is less likely to cause loss.
+- **The thread history has a size limit that holds at any event rate.** It is checked
+  with the events, not at intervals. A prototype that checked once per second grew to
+  [1.2 GB](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272960114) under an extreme load. When the limit is
+  reached, the history gets shorter.
 - Capture never holds the sensor provider gate.
 - Event payloads are untrusted input. SCM restarts the service only after its
   first two failures, so repeated crashes would also stop sensor readings.
 - A frame of the service's pipe protocol is at most 64 KiB, and the server waits
   250 ms after each reply. It cannot carry an event stream, which is why
-  reduction happens in the service.
+  reduction happens in the service. One question covers many intervals for the same
+  reason. Asking about each delay separately fell behind the history in a test.
 - A capture uses its own connection. A missed read deadline ends it.
+
+**Cost of recording**
+
+All values are from the prototype on one PC with 16 logical processors
+([service](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272518411),
+[application](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272960114),
+[memory](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8273136069),
+[real game](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8275524303)).
+They are not limits that the product promises.
+
+| What was measured                                                                                      | Result                                                                                                       |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| Frame time of a game-like load at about 155 fps, threads and frames recorded                           | 0.8% longer on average, 1.4% longer at the 99th percentile                                                   |
+| Frame time of Cities: Skylines II, paused, at about 54 fps, threads and frames recorded                | 4.9% longer at the median. With threads only, 1.9%                                                           |
+| Processor time of the service while it recorded threads                                                | 1.2 to 1.9% of one processor with a small test program. About 8% at about 340,000 thread switches per second |
+| Memory of the service with frames and threads of the game-like load recorded                           | 106 MB after 8 seconds                                                                                       |
+| Memory of the service under an extreme load, about 90 times the thread switches of Cities: Skylines II | 494 MB at most in 6 seconds                                                                                  |
+| Memory of Windows for the trace buffers of the thread session                                          | Configured for 32 MB, up to 128 MB                                                                           |
+| Lost thread events                                                                                     | None up to about 1.2 million thread switches per second. Cities: Skylines II causes about 0.1 million        |
+
+**Open questions for capture**
+
+- How to lower the cost of recording. In Cities: Skylines II it was above the proposed limit of 2%,
+  and recording frames cost more than recording threads
+- What recording costs while a game's simulation runs. Its frame times varied too much to
+  measure it
+- How to start a recording when no processor is free. One of 25 recordings did not start within
+  10 seconds
+- What else uses memory in the service under an extreme load. The history alone explains
+  only a part of the 494 MB in the table
+- Whether smaller trace buffers are enough
+- How long the history must be for the latency goal
 
 ## Release and non-goals
 
