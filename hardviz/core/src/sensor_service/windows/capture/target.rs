@@ -116,15 +116,18 @@ fn inspect(process_id: u32) -> Option<Process> {
     let [exited, kernel, user] = &mut unused;
     GetProcessTimes(raw, &mut created, exited, kernel, user).ok()?;
 
-    // Comparing ages needs no fixed relation between the two clocks, which a
-    // change of the system time during a recording would break.
+    // Windows gives the start only in system time. If that was changed since the
+    // process started, the result is wrong by as much. The counter is read first,
+    // so a delay between the two makes the start too early. Too late would reject
+    // the first thread of a new process.
+    let now = qpc();
     let age = ticks(GetSystemTimePreciseAsFileTime()) - ticks(created);
     let age = i128::from(age) * i128::from(qpc_frequency()) / FILETIME_TICKS_PER_SECOND;
 
     Some(Process {
       identity: process_identity(raw).ok(),
       executable: path.rsplit('\\').next()?.to_string(),
-      created_qpc: qpc() - i64::try_from(age).ok()?,
+      created_qpc: now - i64::try_from(age).ok()?,
       _handle: Some(handle),
     })
   }

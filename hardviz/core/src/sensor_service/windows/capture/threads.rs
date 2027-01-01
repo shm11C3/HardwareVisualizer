@@ -32,6 +32,8 @@ pub(super) const SESSION_NAME: &str = "HardwareVisualizerThreadCapture";
 const BLOCK_EVENTS: usize = 4096;
 /// About a million events, or 25 MB.
 const MAX_QUEUED_BLOCKS: usize = 256;
+/// Stands for every process that could not be checked. Windows has no such ID.
+const UNCHECKED_PROCESS: u32 = u32::MAX;
 
 pub(super) struct Shared {
   qpc_frequency: i64,
@@ -159,18 +161,21 @@ impl Recording {
 }
 
 fn add(shared: &mut Shared, selector: &mut Selector, events: &[Event]) {
-  for event in events {
-    if let EventKind::Owner { process, .. } = event.kind {
-      match selector.check(process, event.time) {
-        Verdict::Target => shared.history.add_target(process),
-        Verdict::SameUser => shared.history.add_named(process),
+  for &(mut event) in events {
+    if let EventKind::Owner { process, .. } = &mut event.kind {
+      match selector.check(*process, event.time) {
+        Verdict::Target => shared.history.add_target(*process),
+        Verdict::SameUser => shared.history.add_named(*process),
         Verdict::Other => {}
         Verdict::Unidentified => {
-          shared.unidentified.insert(process);
+          shared.unidentified.insert(*process);
+          // Windows can give the ID to another process, unlike the ID of a
+          // checked one. The history must not take the two for the same.
+          *process = UNCHECKED_PROCESS;
         }
       }
     }
-    shared.history.add(*event);
+    shared.history.add(event);
   }
 }
 
@@ -455,6 +460,36 @@ mod tests {
   }
 
   #[test]
+  fn threads_of_an_earlier_process_do_not_pass_to_the_next_one_with_its_id() {
+    let own = std::env::current_exe().unwrap();
+    let own = own.file_name().unwrap().to_str().unwrap().to_string();
+    let now = target::qpc();
+    let owner = |time, thread| {
+      let process = std::process::id();
+      event(time, EventKind::Owner { thread, process })
+    };
+
+    for (executable, is_target) in [(own.as_str(), true), ("other.exe", false)] {
+      let caller = current_process_identity().unwrap();
+      let mut selector = Selector::new(caller, executable);
+      let mut shared = Shared::new(qpc_frequency());
+      // The first event is older than this process.
+      let events = [
+        owner(1, 1),
+        owner(now, 2),
+        event(now, run(0, 0, 1)),
+        event(now, run(1, 0, 2)),
+        event(now + 100, run(0, 1, 0)),
+      ];
+      add(&mut shared, &mut selector, &events);
+
+      let work = |thread| shared.history.explain(thread, now, now + 100).parts[0].work;
+      assert_eq!(work(1), ThreadWork::NotRecorded);
+      assert_eq!(work(2) == ThreadWork::Running, is_target);
+    }
+  }
+
+  #[test]
   fn a_program_of_the_caller_that_took_the_processor_is_identified() {
     let own = std::process::id();
     let caller = current_process_identity().unwrap();
@@ -468,6 +503,7 @@ mod tests {
       shared.history.add_target(TARGET);
       let now = target::qpc();
       let owner = |thread, process| event(now, EventKind::Owner { thread, process });
+      shared.history.add(owner(1, TARGET));
       let ready = EventKind::Switch {
         cpu: 0,
         old: 1,
@@ -476,7 +512,6 @@ mod tests {
         wait_reason: 0,
       };
       let events = [
-        owner(1, TARGET),
         owner(2, own),
         event(now, ready),
         event(now + 100, run(0, 2, 1)),
