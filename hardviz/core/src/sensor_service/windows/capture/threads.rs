@@ -124,7 +124,7 @@ impl Recording {
 
     let receiver = Receiver {
       block: Vec::with_capacity(BLOCK_EVENTS),
-      blocks,
+      blocks: Some(blocks),
       dropped: Arc::clone(&lock_unpoisoned(shared).dropped),
     };
     let (opened, is_open) = oneshot::channel();
@@ -181,7 +181,8 @@ fn add(shared: &mut Shared, selector: &mut Selector, events: &[Event]) {
 
 struct Receiver {
   block: Vec<Event>,
-  blocks: mpsc::SyncSender<Vec<Event>>,
+  /// `None` after the queue was full once.
+  blocks: Option<mpsc::SyncSender<Vec<Event>>>,
   dropped: Arc<AtomicU64>,
 }
 
@@ -200,7 +201,12 @@ impl Receiver {
     }
     let block = mem::replace(&mut self.block, Vec::with_capacity(BLOCK_EVENTS));
     let events = block.len() as u64;
-    if self.blocks.try_send(block).is_err() {
+    let blocks = self.blocks.take();
+    if blocks.as_ref().is_some_and(|b| b.try_send(block).is_ok()) {
+      self.blocks = blocks;
+    } else {
+      // A lost event may have given a thread ID to another program, so nothing
+      // after it is recorded. Without this sender, the recording ends.
       self.dropped.fetch_add(events, Ordering::Relaxed);
     }
   }
@@ -402,7 +408,7 @@ mod tests {
   }
 
   #[test]
-  fn events_that_find_the_queue_full_are_counted_as_loss() {
+  fn nothing_is_recorded_after_events_that_found_the_queue_full() {
     let (blocks, received) = mpsc::sync_channel(1);
     let shared = Shared {
       etw: Some(EtwLoss::default()),
@@ -410,17 +416,25 @@ mod tests {
     };
     let mut receiver = Receiver {
       block: Vec::new(),
-      blocks,
+      blocks: Some(blocks),
       dropped: Arc::clone(&shared.dropped),
     };
-    for time in 0..BLOCK_EVENTS as i64 * 2 + 3 {
-      receiver.push(event(time, run(0, 1, 2)));
-    }
-    receiver.flush();
-    receiver.flush();
-
+    let mut push = |events| {
+      for time in 0..events {
+        receiver.push(event(time, run(0, 1, 2)));
+      }
+      receiver.flush();
+    };
+    push(BLOCK_EVENTS as i64 * 2);
     assert_eq!(received.try_recv().unwrap().len(), BLOCK_EVENTS);
-    assert!(received.try_recv().is_err());
+    // There is room again, but a lost event may have been a new owner.
+    push(3);
+
+    // This also ends the thread that reduces the events, and so the recording.
+    assert_eq!(
+      received.try_recv().unwrap_err(),
+      mpsc::TryRecvError::Disconnected
+    );
     let loss = shared.report(CaptureState::Recording).loss.unwrap();
     assert_eq!(loss.dropped_events, BLOCK_EVENTS as u64 + 3);
   }

@@ -117,11 +117,9 @@ fn inspect(process_id: u32) -> Option<Process> {
     GetProcessTimes(raw, &mut created, exited, kernel, user).ok()?;
 
     // Windows gives the start only in system time. If that was changed since the
-    // process started, the result is wrong by as much. The counter is read first,
-    // so a delay between the two makes the start too early. Too late would reject
-    // the first thread of a new process.
-    let now = qpc();
-    let age = ticks(GetSystemTimePreciseAsFileTime()) - ticks(created);
+    // process started, the result is wrong by as much.
+    let (now, system_time) = clocks();
+    let age = system_time - ticks(created);
     let age = i128::from(age) * i128::from(qpc_frequency()) / FILETIME_TICKS_PER_SECOND;
 
     Some(Process {
@@ -131,6 +129,18 @@ fn inspect(process_id: u32) -> Option<Process> {
       _handle: Some(handle),
     })
   }
+}
+
+/// The counter and the system time of the same moment. An interruption between the
+/// two would move the start of a process, so the closest of a few pairs counts.
+fn clocks() -> (i64, i64) {
+  let pairs = [(); 5].map(|()| {
+    let counter = qpc();
+    let system_time = ticks(unsafe { GetSystemTimePreciseAsFileTime() });
+    (qpc() - counter, counter, system_time)
+  });
+  let (_, counter, system_time) = pairs.into_iter().min().unwrap_or_default();
+  (counter, system_time)
 }
 
 fn ticks(time: FILETIME) -> i64 {
@@ -231,5 +241,26 @@ mod tests {
     assert!(own.identity == current_process_identity().ok());
     assert!(own.created_qpc < before);
     assert!(before - own.created_qpc < 600 * qpc_frequency());
+  }
+
+  #[test]
+  fn the_start_of_a_process_is_known_in_the_time_of_the_events() {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::CREATE_SUSPENDED;
+
+    for _ in 0..20 {
+      let before = qpc();
+      let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .creation_flags(CREATE_SUSPENDED.0)
+        .spawn()
+        .unwrap();
+      let after = qpc();
+      let created = inspect(child.id()).map(|process| process.created_qpc);
+      child.kill().unwrap();
+      child.wait().unwrap();
+
+      let created = created.unwrap();
+      assert!(before <= created && created <= after);
+    }
   }
 }

@@ -214,7 +214,8 @@ pub struct ActiveThread {
 pub struct ThreadLoss {
   pub etw_events: u64,
   pub etw_buffers: u64,
-  /// Events the service could not process in time.
+  /// Events the service could not process in time. The capture ends with the first
+  /// of them, and no answer contains anything after it.
   pub dropped_events: u64,
 }
 
