@@ -211,15 +211,13 @@ mod tests {
     // day of collection: the rollup has nothing (it only summarizes
     // completed days) while the archive already does. Reporting this as a
     // plain empty trend is what made the view claim "not supported".
-    use crate::database::cooling_fan_daily_summary::tests::setup_cooling_fan_daily_summary;
-    use crate::database::fan_archive::tests::setup_fan_archive;
-    use sqlx::SqlitePool;
+    use crate::database::native_database::NativeCancellation;
+    use crate::database::test_database::TestDatabase;
 
-    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    setup_fan_archive(&pool).await;
-    setup_cooling_fan_daily_summary(&pool).await;
-    crate::database::fan_archive::insert_from_pool(
-      &pool,
+    let database = TestDatabase::open().await;
+    crate::database::native_database::fan_archive::insert(
+      &database,
+      NativeCancellation::new(),
       vec![crate::archive_data::FanArchiveRow {
         source: "Fan 1".to_string(),
         rpm: 900,
@@ -230,15 +228,17 @@ mod tests {
     .unwrap();
 
     let summarized =
-            crate::database::cooling_fan_daily_summary::select_all_fan_daily_summaries_from_pool(
-                &pool,
+            crate::database::native_database::cooling_fan_daily_summary::select_all_fan_daily_summaries(&database, NativeCancellation::new(),
             )
             .await
             .unwrap();
     let archive_has_readings =
-      crate::database::fan_archive::has_any_reading_from_pool(&pool)
-        .await
-        .unwrap();
+      crate::database::native_database::fan_archive::has_any_reading(
+        &database,
+        NativeCancellation::new(),
+      )
+      .await
+      .unwrap();
 
     assert_eq!(
       group_fan_days_by_source(&summarized),
@@ -253,16 +253,18 @@ mod tests {
 
   #[tokio::test]
   async fn a_machine_without_a_readable_fan_reports_neither_side() {
-    use crate::database::fan_archive::tests::setup_fan_archive;
-    use sqlx::SqlitePool;
+    use crate::database::native_database::NativeCancellation;
+    use crate::database::test_database::TestDatabase;
 
-    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    setup_fan_archive(&pool).await;
+    let database = TestDatabase::open().await;
 
     assert!(
-      !crate::database::fan_archive::has_any_reading_from_pool(&pool)
-        .await
-        .unwrap(),
+      !crate::database::native_database::fan_archive::has_any_reading(
+        &database,
+        NativeCancellation::new()
+      )
+      .await
+      .unwrap(),
       "with neither side holding anything, absent is the honest answer"
     );
   }
