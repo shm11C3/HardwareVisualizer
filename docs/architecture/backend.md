@@ -176,8 +176,8 @@ on the session bus (`hardviz/gpui/src/startup/instance/`). See
 
 Screens read and change what the user sees. They ask `Backend` for data and
 never call a provider, a database or an OS API for hardware themselves. A read
-runs on the Tokio runtime and returns a `Fetch`, which ends the read when the
-screen no longer waits for it.
+runs on the Tokio runtime and returns a `Fetch`. Reads that ask for it also end
+when the screen drops the `Fetch`; the others run to their end.
 
 ### `Backend` (`hardviz/gpui/src/backend/`)
 

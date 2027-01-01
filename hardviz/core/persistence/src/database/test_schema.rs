@@ -9,8 +9,8 @@
 //!
 //! The DDL still lives here rather than being read from the migration set
 //! itself, which belongs to the App of 1.x. The tests in
-//! `tests/sqlite_migrations/` pin these definitions to the real ones - they
-//! apply the actual migration set and insert against the result.
+//! `tests/sqlite_migrations/` apply that set and insert against the result; they
+//! do not compare it with these definitions.
 
 /// `DATA_ARCHIVE` as the cooling queries read it: the columns migrations
 /// 1, 9 and 10 leave behind. Deliberately not the full archive table -
