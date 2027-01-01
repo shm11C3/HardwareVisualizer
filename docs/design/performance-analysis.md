@@ -98,8 +98,9 @@ These are distinctions in product language, not a universal provider-status
 model or uncalibrated confidence percentage. A detected thermal or power
 limit may be normal; a busy worker may not be on the critical path; low total
 CPU usage is not proof of spare capacity. Recommendations are hypotheses to
-test, not prescriptions to replace hardware. Show the outcome and remaining
-goal gap, not an invented percentage of bottleneck responsibility.
+test. A faster part can be one of them, but only under the rules in
+[Suggesting a faster part](#suggesting-a-faster-part). Show the outcome and
+remaining goal gap, not an invented percentage of bottleneck responsibility.
 
 ## Data and responsibility boundaries
 
@@ -326,6 +327,37 @@ resolve it.
   CPU work from a cap.
 - **Use plain words.** The screen says "try this", not "experiment".
 
+### Suggesting a faster part
+
+Whether to replace a part or to change a setting is one of the decisions that the
+answer has to support. Replacing a part costs money and is hard to undo, so a
+faster part is suggested only when all of these hold:
+
+- The run misses its target.
+- A hypothesis in the table below is at least **likely**. At "possible", another
+  cause remains, and the part could be replaced for nothing.
+- The answer also names a setting to try, and it comes first. The user does not have
+  to try it before the part is shown.
+
+| Hypothesis                       | Part that can be suggested                |
+| -------------------------------- | ----------------------------------------- |
+| **GPU work of this application** | A faster GPU                              |
+| **CPU work of one thread**       | A CPU that is faster with one thread      |
+| **CPU work of several threads**  | A CPU that is faster with several threads |
+
+No other hypothesis leads to a part. A frame cap, another program and a wait for a
+processor have a remedy that costs nothing. A storage request does not show that the
+drive is slow. Too little memory or video memory has no hypothesis yet, because it has
+not been measured.
+
+The latency and benchmark goals give at most "possible" from one recording or comparison
+for now, so they suggest no part yet.
+
+The suggestion carries the certainty level of the hypothesis and says what the level
+covers: that the part is the limit in the recorded scene. It does not cover the gain.
+Another part can become the next limit, so the answer names no product and predicts no
+frame rate. Only a Run Comparison after the replacement can show that it helped.
+
 ### What the user sees
 
 The answer keeps the steps apart, so that the user can check it. Example values:
@@ -343,8 +375,19 @@ The answer keeps the steps apart, so that the user can check it. Example values:
 > and record again. If the frame rate rises, the cap was the limit. If it stays
 > the same, CPU work is the likely limit.
 
-It shows the certainty level in words. It contains no confidence percentage, no share of blame between devices, and no
-advice to buy hardware.
+It shows the certainty level in words. It contains no confidence percentage and no
+share of blame between devices. This answer suggests no faster CPU, because a frame cap
+is still a possible cause.
+
+When the evidence rules out the other causes, the answer can go further:
+
+> **Likely cause:** GPU work of this game.
+>
+> **You can try:** Lower the rendering resolution and record again. If the frame rate
+> rises, the GPU was the limit.
+>
+> **If you want to keep the settings:** A faster GPU is an option. It is likely that the GPU
+> is the limit in this scene. How much faster the game would run is not known.
 
 ### Evidence that a run must keep
 
