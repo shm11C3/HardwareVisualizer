@@ -14,7 +14,7 @@ use super::NativeDatabaseError;
 use chrono::NaiveDate;
 
 use super::archive_sql::{date_key, local_retention_cutoff};
-use super::binding::sqlite_real_binding;
+use super::binding::real_binding;
 use super::runtime::{NativeCancellation, NativeDatabase, NativeTransactionContext};
 use hardviz_core::models::hardware::{
   StorageDeviceRecord, StorageHealthDeviceHistory, StorageHealthRecord,
@@ -490,7 +490,7 @@ fn insert_in(
       serde_json::to_string(&record.warning_reasons).unwrap_or_else(|_| "[]".into());
     // A NaN is no reading, so it is stored as the gap an absent one leaves.
     let reading =
-      |value: Option<f32>| value.and_then(|value| sqlite_real_binding(f64::from(value)));
+      |value: Option<f32>| value.and_then(|value| real_binding(f64::from(value)));
     record_statement
       .execute(params![
         id,

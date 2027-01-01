@@ -3,7 +3,7 @@
 //!
 //! Each row is a companion of the `PROCESS_STATS` row written for the same
 //! process in the same write cycle. Both are stamped with the cycle's
-//! [`sqlite_timestamp_text`], so ADR 0019's Process identity, the stamp with
+//! [`timestamp_text`], so ADR 0019's Process identity, the stamp with
 //! `(pid, process_name)`, pairs them, and both families expire under the same
 //! byte-wise text rule.
 
@@ -12,7 +12,7 @@ use duckdb::params;
 
 use super::NativeDatabaseError;
 use super::binding::required_real;
-use super::process_stats::sqlite_timestamp_text;
+use super::process_stats::timestamp_text;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use crate::archive_data::ProcessGpuStatData;
 use crate::database::archive_queries::{ProcessGpuStatRecord, ProcessGpuStats};
@@ -39,7 +39,7 @@ pub async fn insert(
   if rows.is_empty() && !collected {
     return Ok(());
   }
-  let stamp = sqlite_timestamp_text(&timestamp);
+  let stamp = timestamp_text(&timestamp);
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
@@ -107,8 +107,7 @@ pub async fn delete_old_data(
   cancellation: NativeCancellation,
   retention_days: u32,
 ) -> Result<u64, NativeDatabaseError> {
-  let bound =
-    sqlite_timestamp_text(&(Utc::now() - Duration::days(i64::from(retention_days))));
+  let bound = timestamp_text(&(Utc::now() - Duration::days(i64::from(retention_days))));
   delete_before(database, cancellation, bound).await
 }
 
@@ -501,7 +500,7 @@ mod tests {
     let deleted = delete_before(
       &database,
       NativeCancellation::new(),
-      sqlite_timestamp_text(&at("2026-09-01T00:01:00Z")),
+      timestamp_text(&at("2026-09-01T00:01:00Z")),
     )
     .await
     .unwrap();

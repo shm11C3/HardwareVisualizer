@@ -19,7 +19,6 @@ pub mod cooling_rollup;
 pub mod cooling_thermal_delta_daily_summary;
 pub mod data_archive;
 pub mod detected_hardware;
-mod epoch;
 mod error;
 pub mod fan_archive;
 pub mod gpu_archive;

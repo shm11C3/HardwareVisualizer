@@ -13,7 +13,7 @@ use duckdb::params;
 
 use super::NativeDatabaseError;
 use super::archive_sql::{date_key, local_retention_cutoff, preserving_delete_sql};
-use super::binding::{required_real, sqlite_real_binding};
+use super::binding::{real_binding, required_real};
 use super::cooling_thermal_delta_daily_summary::pairable_ambient_cursor;
 use super::runtime::{NativeCancellation, NativeDatabase, NativeTransactionContext};
 use super::stored_text;
@@ -314,11 +314,11 @@ pub(super) fn upsert_all_in(
         i64::from(summary.delta_minutes),
         summary
           .delta_temperature_median
-          .and_then(|reading| sqlite_real_binding(f64::from(reading))),
+          .and_then(|reading| real_binding(f64::from(reading))),
         i64::from(summary.power_minutes),
         summary
           .cpu_power_median
-          .and_then(|reading| sqlite_real_binding(f64::from(reading))),
+          .and_then(|reading| real_binding(f64::from(reading))),
         i64::from(fit.n),
         required_real(TABLE, "power_fit_sum_x", fit.sum_x)?,
         required_real(TABLE, "power_fit_sum_y", fit.sum_y)?,

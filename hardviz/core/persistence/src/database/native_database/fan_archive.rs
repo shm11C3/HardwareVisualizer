@@ -34,7 +34,7 @@ pub async fn insert(
   if rows.is_empty() {
     return Ok(());
   }
-  let (timestamp_text, timestamp_epoch_ms) = write_stamp(timestamp).await?;
+  let (timestamp_text, timestamp_epoch_ms) = write_stamp(&timestamp);
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {

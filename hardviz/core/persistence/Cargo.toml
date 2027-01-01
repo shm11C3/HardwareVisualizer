@@ -3,7 +3,7 @@ name = "hardviz-persistence"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "SQLite and DuckDB persistence for HardwareVisualizer (Hardware Archive, Storage Health Record, cooling rollups)"
+description = "DuckDB persistence for HardwareVisualizer (Hardware Archive, Storage Health Record, cooling rollups)"
 authors = ["@shm11C3"]
 
 # No interface toolkit here, as in hardviz-core (ADR 0033).
@@ -32,13 +32,6 @@ thiserror = "2.0.18"
 tracing = "0.1.44"
 chrono = "0.4.44"
 tempfile = "3.27.0"
-sqlx = { version = "0.9.1", features = [
-    "sqlite",
-    "runtime-tokio",
-    "macros",
-    "chrono",
-    "migrate",
-] }
 duckdb = { version = "=1.20001.0", default-features = false, features = [
     "bundled",
 ] }

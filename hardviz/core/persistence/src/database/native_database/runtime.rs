@@ -235,12 +235,12 @@ impl NativeTransactionContext<'_, '_> {
     if count == 0 {
       return Ok(0);
     }
-    let count_i64 = i64::try_from(count).map_err(|_| {
-      NativeDatabaseError::finalization(
-        "allocate a native id range",
-        format!("native identity request for {table} exceeded signed 64-bit range"),
-      )
-    })?;
+    let count_i64 =
+      i64::try_from(count).map_err(|_| NativeDatabaseError::IdAllocation {
+        message: format!(
+          "native identity request for {table} exceeded signed 64-bit range"
+        ),
+      })?;
     let metadata: Option<(String, String, i64)> = self
       .transaction
       .query_row(
@@ -255,10 +255,9 @@ impl NativeTransactionContext<'_, '_> {
         NativeDatabaseError::duckdb("read native identity metadata", error)
       })?;
     let Some((column, mode, high_water)) = metadata else {
-      return Err(NativeDatabaseError::finalization(
-        "allocate a native id",
-        format!("table {table} has no native identity definition"),
-      ));
+      return Err(NativeDatabaseError::IdAllocation {
+        message: format!("table {table} has no native identity definition"),
+      });
     };
     let base = match mode.as_str() {
       "rowid" => {
@@ -276,24 +275,22 @@ impl NativeTransactionContext<'_, '_> {
       }
       "autoincrement" => high_water,
       other => {
-        return Err(NativeDatabaseError::finalization(
-          "allocate a native id",
-          format!("table {table} has unsupported identity mode {other}"),
-        ));
+        return Err(NativeDatabaseError::IdAllocation {
+          message: format!("table {table} has unsupported identity mode {other}"),
+        });
       }
     };
-    let first = base.checked_add(1).ok_or_else(|| {
-      NativeDatabaseError::finalization(
-        "allocate a native id",
-        format!("native identity for {table} exhausted signed 64-bit ids"),
-      )
-    })?;
-    let last = base.checked_add(count_i64).ok_or_else(|| {
-      NativeDatabaseError::finalization(
-        "allocate a native id",
-        format!("native identity for {table} exhausted signed 64-bit ids"),
-      )
-    })?;
+    let first = base
+      .checked_add(1)
+      .ok_or_else(|| NativeDatabaseError::IdAllocation {
+        message: format!("native identity for {table} exhausted signed 64-bit ids"),
+      })?;
+    let last =
+      base
+        .checked_add(count_i64)
+        .ok_or_else(|| NativeDatabaseError::IdAllocation {
+          message: format!("native identity for {table} exhausted signed 64-bit ids"),
+        })?;
     if mode == "autoincrement" {
       self
         .transaction

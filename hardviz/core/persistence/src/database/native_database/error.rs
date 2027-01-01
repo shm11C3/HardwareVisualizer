@@ -42,26 +42,22 @@ pub enum NativeDatabaseError {
   },
   #[error("candidate table {table} does not match the supplied native schema: {detail}")]
   SchemaMismatch { table: String, detail: String },
-  #[error(
-    "{table}.{column} is NOT NULL and the reading is NaN, which SQLite refuses to store"
-  )]
+  #[error("{table}.{column} is NOT NULL and the reading is NaN")]
   NotANumberInRequiredColumn {
     table: &'static str,
     column: &'static str,
   },
-  #[error("finalized native database failed verification: {message}")]
+  #[error("native database failed verification: {message}")]
   Verification { message: String },
   #[error(
-    "the exact sum of {column} for Process ({pid}, {process_name:?}) exceeds a signed 64-bit integer, where SQLite's average is no longer exact"
+    "the exact sum of {column} for Process ({pid}, {process_name:?}) exceeds a signed 64-bit integer, where the average is no longer exact"
   )]
   IntegerSumOverflow {
     column: &'static str,
     pid: i64,
     process_name: String,
   },
-  #[error(
-    "stored {kind} in {table}.{column} is not a value the SQLite reader decodes: {value:?}"
-  )]
+  #[error("stored {kind} in {table}.{column} cannot be read: {value:?}")]
   UndecodableStoredValue {
     table: &'static str,
     column: &'static str,
@@ -73,12 +69,8 @@ pub enum NativeDatabaseError {
     #[source]
     source: crate::database::archive_queries::ArchiveSeriesError,
   },
-  #[error(
-    "SQLite cannot read the rendered timestamp {timestamp:?} as an instant, so a row stamped with it would be unreachable by range query"
-  )]
-  UnstampableWrite { timestamp: String },
-  #[error("native database finalization failed during {context}: {message}")]
-  Finalization { context: String, message: String },
+  #[error("failed to allocate a native id: {message}")]
+  IdAllocation { message: String },
   #[error(
     "a native database in state {state} cannot be {operation}; it must be {expected}"
   )]
@@ -109,16 +101,6 @@ impl NativeDatabaseError {
 
   pub(crate) fn duckdb(context: &'static str, source: duckdb::Error) -> Self {
     Self::DuckDb { context, source }
-  }
-
-  pub(crate) fn finalization(
-    context: impl Into<String>,
-    message: impl std::fmt::Display,
-  ) -> Self {
-    Self::Finalization {
-      context: context.into(),
-      message: message.to_string(),
-    }
   }
 
   pub(crate) fn selection(
