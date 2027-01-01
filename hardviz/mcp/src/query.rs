@@ -65,7 +65,7 @@ impl QueryError {
   /// A sentence the user can act on.
   pub fn message(&self) -> Cow<'static, str> {
     match self {
-      Self::AppUnavailable => "HardwareVisualizer is not running, or External Access is turned off in its settings. Start HardwareVisualizer and turn on External Access. Close to Tray keeps it running after its window is closed.".into(),
+      Self::AppUnavailable => "HardwareVisualizer is not running, or MCP is turned off in its settings. Start HardwareVisualizer and turn on MCP. Close to Tray keeps it running after its window is closed.".into(),
       Self::IncompatibleVersion => "HardwareVisualizer was updated while this AI client was running. Restart the AI client.".into(),
       Self::NotReady => "HardwareVisualizer is still starting and has no readings yet. Try again in a few seconds.".into(),
       Self::InvalidQuery { detail } => format!("The query is not valid: {detail}").into(),

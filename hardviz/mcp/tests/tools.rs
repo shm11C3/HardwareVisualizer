@@ -253,12 +253,7 @@ async fn the_tools_are_listed_and_explain_themselves_while_the_app_is_closed() {
 
   let closed = error_of(&client.call("get_capabilities", json!({})).await);
   assert_eq!(closed["code"], "app_unavailable");
-  assert!(
-    closed["message"]
-      .as_str()
-      .unwrap()
-      .contains("External Access")
-  );
+  assert!(closed["message"].as_str().unwrap().contains("turn on MCP"));
 
   let starting = error_of(&client.call("get_hardware_info", json!({})).await);
   assert_eq!(starting["code"], "not_ready");

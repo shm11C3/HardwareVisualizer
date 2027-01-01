@@ -18,7 +18,7 @@ fn is_on(app: &mut Interface) -> bool {
     (saved, Backend::get(cx).external_access().is_on())
   });
   assert_eq!(saved, running);
-  assert_eq!(app.get("Switch", "External Access").is("toggled"), saved);
+  assert_eq!(app.get("Switch", "MCP").is("toggled"), saved);
   saved
 }
 
@@ -27,20 +27,20 @@ fn nothing_is_on_until_the_user_has_agreed_once(cx: &mut TestAppContext) {
   let mut app = opened(cx);
   assert!(!is_on(&mut app));
   for key in ["enter", "escape"] {
-    app.activate("Switch", "External Access");
+    app.activate("Switch", "MCP");
     assert!(app.find("Button", "Turn on").is_some());
     app.press(key);
     assert_eq!(app.find("Button", "Turn on"), None);
     assert!(!is_on(&mut app));
   }
 
-  app.activate("Switch", "External Access");
+  app.activate("Switch", "MCP");
   app.activate("Button", "Turn on");
   assert!(is_on(&mut app));
-  app.activate("Switch", "External Access");
+  app.activate("Switch", "MCP");
   assert!(!is_on(&mut app));
   // The text is the same as before.
-  app.activate("Switch", "External Access");
+  app.activate("Switch", "MCP");
   assert_eq!(app.find("Button", "Turn on"), None);
   assert!(is_on(&mut app));
 }
@@ -49,7 +49,7 @@ fn nothing_is_on_until_the_user_has_agreed_once(cx: &mut TestAppContext) {
 fn a_window_that_closes_to_the_tray_takes_the_question_with_it(cx: &mut TestAppContext) {
   let mut app = opened(cx);
   app.window.update(|_, cx| cx.set_global(tray::OnDesktop));
-  app.activate("Switch", "External Access");
+  app.activate("Switch", "MCP");
   app.window.update(main_window::keep_running);
   app.settle();
   TestAppContext::update(&app.window, main_window::show);
@@ -88,15 +88,12 @@ fn settings_tells_who_asked_last_and_what_failed(cx: &mut TestAppContext) {
   stage(&mut app, asked(None));
   has(&mut app, "from a program that gave no name");
 
-  app.activate("Switch", "External Access");
+  app.activate("Switch", "MCP");
   app.activate("Button", "Turn on");
   let failed = AccessStatus {
     has_failed: true,
     last_query: None,
   };
   stage(&mut app, failed);
-  app.get(
-    "Status",
-    "External Access could not start. Turn it off and on again.",
-  );
+  app.get("Status", "MCP could not start. Turn it off and on again.");
 }
