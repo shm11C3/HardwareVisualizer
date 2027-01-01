@@ -18,7 +18,7 @@ const TABLE: &str = "PROCESS_STATS";
 ///
 /// Every timestamp comparison in this table is a byte-wise string comparison, so
 /// a writer has to produce these bytes rather than an equivalent instant.
-pub fn sqlite_timestamp_text(timestamp: &DateTime<Utc>) -> String {
+pub fn timestamp_text(timestamp: &DateTime<Utc>) -> String {
   timestamp.to_rfc3339_opts(SecondsFormat::AutoSi, false)
 }
 
@@ -33,7 +33,7 @@ pub async fn insert(
   if processes.is_empty() {
     return Ok(());
   }
-  let stamp = sqlite_timestamp_text(&timestamp);
+  let stamp = timestamp_text(&timestamp);
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
@@ -79,8 +79,7 @@ pub async fn delete_old_data(
   cancellation: NativeCancellation,
   retention_days: u32,
 ) -> Result<u64, NativeDatabaseError> {
-  let bound =
-    sqlite_timestamp_text(&(Utc::now() - Duration::days(i64::from(retention_days))));
+  let bound = timestamp_text(&(Utc::now() - Duration::days(i64::from(retention_days))));
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
@@ -213,19 +212,13 @@ mod tests {
   #[test]
   fn an_instant_is_spelled_with_its_offset_and_only_the_digits_it_has() {
     let whole = "2026-09-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
-    assert_eq!(sqlite_timestamp_text(&whole), "2026-09-01T00:00:00+00:00");
+    assert_eq!(timestamp_text(&whole), "2026-09-01T00:00:00+00:00");
     let millis = "2026-09-01T00:00:00.125Z".parse::<DateTime<Utc>>().unwrap();
-    assert_eq!(
-      sqlite_timestamp_text(&millis),
-      "2026-09-01T00:00:00.125+00:00"
-    );
+    assert_eq!(timestamp_text(&millis), "2026-09-01T00:00:00.125+00:00");
     let micros = "2026-09-01T00:00:00.000125Z"
       .parse::<DateTime<Utc>>()
       .unwrap();
-    assert_eq!(
-      sqlite_timestamp_text(&micros),
-      "2026-09-01T00:00:00.000125+00:00"
-    );
+    assert_eq!(timestamp_text(&micros), "2026-09-01T00:00:00.000125+00:00");
   }
 
   fn process(pid: i32, process_name: &str, cpu_usage: f32) -> ProcessStatData {

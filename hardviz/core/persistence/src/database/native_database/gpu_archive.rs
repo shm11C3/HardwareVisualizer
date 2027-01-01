@@ -12,7 +12,7 @@ use duckdb::types::Value;
 use super::NativeDatabaseError;
 use super::data_archive::{tagged_reading_placeholder, union_member_expression};
 use super::metadata::quote_identifier;
-use super::process_stats::sqlite_timestamp_text;
+use super::process_stats::timestamp_text;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::series::{EPOCH_COLUMN, NativeSeriesQuery, NativeSeriesWindow, select_series};
 use super::write_stamp::write_stamp;
@@ -97,7 +97,7 @@ pub async fn insert(
     columns.join(", "),
     placeholders.join(", ")
   );
-  let (stamp, epoch_milliseconds) = write_stamp(timestamp).await?;
+  let (stamp, epoch_milliseconds) = write_stamp(&timestamp);
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
@@ -125,8 +125,7 @@ pub async fn delete_old_data(
   cancellation: NativeCancellation,
   retention_days: u32,
 ) -> Result<u64, NativeDatabaseError> {
-  let bound =
-    sqlite_timestamp_text(&(Utc::now() - Duration::days(i64::from(retention_days))));
+  let bound = timestamp_text(&(Utc::now() - Duration::days(i64::from(retention_days))));
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {

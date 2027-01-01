@@ -7,7 +7,7 @@ use super::NativeDatabaseError;
 use super::archive_sql::{
   AMBIENT_EPOCH_MS, DATA_EPOCH_MS, bucket_of_epoch, delete_expired_minutes, minute_key,
 };
-use super::binding::{required_real, sqlite_real_binding};
+use super::binding::{real_binding, required_real};
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::write_stamp::write_stamp;
 use crate::archive_data::AmbientData;
@@ -32,7 +32,7 @@ pub async fn insert(
   if rows.is_empty() {
     return Ok(());
   }
-  let (timestamp_text, timestamp_epoch_ms) = write_stamp(timestamp).await?;
+  let (timestamp_text, timestamp_epoch_ms) = write_stamp(&timestamp);
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
@@ -57,7 +57,7 @@ pub async fn insert(
               required_real(TABLE, "temperature", f64::from(row.temperature))?,
               row
                 .humidity
-                .and_then(|humidity| { sqlite_real_binding(f64::from(humidity)) }),
+                .and_then(|humidity| { real_binding(f64::from(humidity)) }),
               timestamp_text.as_str(),
               timestamp_epoch_ms
             ])

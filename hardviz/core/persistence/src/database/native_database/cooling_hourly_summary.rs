@@ -12,7 +12,7 @@ use duckdb::params;
 
 use super::NativeDatabaseError;
 use super::archive_sql::{date_key, local_retention_cutoff, preserving_delete_sql};
-use super::binding::sqlite_real_binding;
+use super::binding::real_binding;
 use super::runtime::{NativeCancellation, NativeDatabase, NativeTransactionContext};
 use super::stored_text;
 use crate::cooling_hourly_rollup::{
@@ -150,10 +150,10 @@ pub(super) fn upsert_all_in(
         format_hour_start(summary.hour_start),
         summary
           .cpu_usage_avg
-          .and_then(|reading| sqlite_real_binding(f64::from(reading))),
+          .and_then(|reading| real_binding(f64::from(reading))),
         summary
           .cpu_temperature_avg
-          .and_then(|reading| sqlite_real_binding(f64::from(reading))),
+          .and_then(|reading| real_binding(f64::from(reading))),
         i64::from(summary.sample_minutes),
       ])
       .map_err(|error| {

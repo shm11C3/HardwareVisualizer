@@ -18,7 +18,7 @@ use super::archive_sql::{
   AMBIENT_EPOCH_MS, DATA_EPOCH_MS, date_key, local_retention_cutoff, minute_key,
   preserving_delete_sql, shifted_seconds_text, union_real,
 };
-use super::binding::sqlite_real_binding;
+use super::binding::real_binding;
 use super::runtime::{NativeCancellation, NativeDatabase, NativeTransactionContext};
 use super::stored_text;
 use crate::cooling_rollup::BandSummary;
@@ -343,9 +343,8 @@ pub(super) fn upsert_all_in(
     return Ok(());
   }
   let minutes = |band: &BandSummary| i64::from(band.sample_minutes);
-  let value = |reading: Option<f32>| {
-    reading.and_then(|reading| sqlite_real_binding(f64::from(reading)))
-  };
+  let value =
+    |reading: Option<f32>| reading.and_then(|reading| real_binding(f64::from(reading)));
   let mut statement = transaction
     .connection()
     .prepare(UPSERT_SQL)

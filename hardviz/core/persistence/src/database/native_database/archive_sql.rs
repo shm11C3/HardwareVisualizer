@@ -23,7 +23,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use duckdb::{params_from_iter, types::Value};
 
 use super::NativeDatabaseError;
-use super::process_stats::sqlite_timestamp_text;
+use super::process_stats::timestamp_text;
 use super::runtime::NativeTransactionContext;
 
 use crate::database::archive_queries::ArchiveBucketTimestamp;
@@ -104,7 +104,7 @@ pub(super) fn delete_expired_minutes(
   kept: &[(DateTime<Utc>, DateTime<Utc>)],
 ) -> Result<u64, NativeDatabaseError> {
   let mut sql = format!("DELETE FROM {table} WHERE \"timestamp\" < ?");
-  let mut bounds = vec![Value::Text(sqlite_timestamp_text(cutoff))];
+  let mut bounds = vec![Value::Text(timestamp_text(cutoff))];
   for (start, end) in kept {
     // Without an instant, no read finds it.
     sql.push_str(

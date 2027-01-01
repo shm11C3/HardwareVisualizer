@@ -11,7 +11,7 @@ use duckdb::{OptionalExt, params};
 use super::NativeDatabaseError;
 use super::archive_sql::date_key;
 use super::binding::required_real;
-use super::process_stats::sqlite_timestamp_text;
+use super::process_stats::timestamp_text;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::stored_text;
 use crate::cooling_delta_baseline::EstablishedDeltaBaseline;
@@ -70,7 +70,7 @@ pub async fn insert_established_delta_baseline(
     f64::from(baseline.delta_temperature_avg),
   )?;
   let sample_minutes = i64::from(baseline.sample_minutes);
-  let established_at = sqlite_timestamp_text(&established_at);
+  let established_at = timestamp_text(&established_at);
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {

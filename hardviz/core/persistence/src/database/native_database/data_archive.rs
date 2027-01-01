@@ -6,7 +6,7 @@ use duckdb::types::Value;
 
 use super::NativeDatabaseError;
 use super::archive_sql::delete_expired_minutes;
-use super::binding::sqlite_real_binding;
+use super::binding::real_binding;
 use super::metadata::quote_identifier;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::series::{EPOCH_COLUMN, NativeSeriesQuery, NativeSeriesWindow, select_series};
@@ -64,7 +64,7 @@ pub(super) fn tagged_reading_placeholder(
   reading: f32,
   parameters: &mut Vec<Value>,
 ) -> String {
-  let Some(value) = sqlite_real_binding(f64::from(reading)) else {
+  let Some(value) = real_binding(f64::from(reading)) else {
     return "NULL".to_owned();
   };
   match exact_integer(value) {
@@ -130,7 +130,7 @@ pub async fn insert(
     columns.join(", "),
     placeholders.join(", ")
   );
-  let (stamp, epoch_milliseconds) = write_stamp(timestamp).await?;
+  let (stamp, epoch_milliseconds) = write_stamp(&timestamp);
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
@@ -168,7 +168,7 @@ fn reading_placeholder(
   if TAGGED_COLUMNS.contains(&column) {
     return tagged_reading_placeholder(reading, parameters);
   }
-  let Some(value) = sqlite_real_binding(f64::from(reading)) else {
+  let Some(value) = real_binding(f64::from(reading)) else {
     return "NULL".to_owned();
   };
   // A negative zero is stored as a plain one, as in the converted rows.
