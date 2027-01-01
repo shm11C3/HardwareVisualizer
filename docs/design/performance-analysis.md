@@ -667,6 +667,16 @@ These details implement
 the decisions. Nothing here is implemented. The measurements behind them are in
 [#3215](https://github.com/shm11C3/HardwareVisualizer/issues/3215).
 
+**One capture for frames and threads**
+
+- A request to start names the evidence to record: frames, threads or both. Explaining a
+  delay needs no frames, so PresentMon does not run for it.
+- Both kinds belong to one capture with one connection, one check of the target's
+  processes and one end. Another capture is refused meanwhile, whatever it would record.
+- A capture starts with all requested evidence or not at all. If one kind fails later, the
+  whole capture ends as failed, so half of the evidence is never mistaken for all of it.
+  What was recorded until then can still be read.
+
 **Running PresentMon**
 
 - The service checks the pinned executable's hash, then starts it from the
@@ -761,8 +771,8 @@ service on one PC and explained 79 of 80 imposed delays as expected.
 - The thread that receives events only copies them out. Reduction to intervals
   such as running, ready and waiting happens on another thread, so that slow
   analysis is less likely to cause loss.
-- **The memory limit holds at any event rate.** It is checked with the events, not at
-  intervals. A prototype that checked once per second grew to
+- **The thread history has a size limit that holds at any event rate.** It is checked
+  with the events, not at intervals. A prototype that checked once per second grew to
   [1.2 GB](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272960114) under an extreme load. When the limit is
   reached, the history gets shorter.
 - Capture never holds the sensor provider gate.
@@ -778,22 +788,24 @@ service on one PC and explained 79 of 80 imposed delays as expected.
 
 All values are from the prototype on one PC with 16 logical processors
 ([service](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272518411),
-[application and memory](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272960114)).
+[application](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272960114),
+[memory](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8273136069)).
 They are not limits that the product promises.
 
-| What was measured                                                            | Result                                                                                                     |
-| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Frame time of a game-like load at about 155 fps, threads and frames recorded | 0.8% longer on average, 1.4% longer at the 99th percentile                                                 |
-| Processor time of the service while it recorded threads                      | 1.2 to 1.9% of one processor                                                                               |
-| Memory of the service for the thread history                                 | 70 to 90 MB, and about 150 MB under an extreme load, both in replays                                       |
-| Memory of Windows for the trace buffers of the thread session                | Configured for 32 MB, up to 128 MB                                                                         |
-| Lost thread events                                                           | None up to about 1.2 million thread switches per second. The game measured so far causes about 0.1 million |
+| What was measured                                                                                           | Result                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Frame time of a game-like load at about 155 fps, threads and frames recorded                                | 0.8% longer on average, 1.4% longer at the 99th percentile                                                 |
+| Processor time of the service while it recorded threads                                                     | 1.2 to 1.9% of one processor                                                                               |
+| Memory of the service with frames and threads of the same load recorded                                     | 106 MB after 8 seconds                                                                                     |
+| Memory of the service under an extreme load, about 90 times the thread switches of the game measured so far | 494 MB at most in 6 seconds                                                                                |
+| Memory of Windows for the trace buffers of the thread session                                               | Configured for 32 MB, up to 128 MB                                                                         |
+| Lost thread events                                                                                          | None up to about 1.2 million thread switches per second. The game measured so far causes about 0.1 million |
 
 **Open questions for capture**
 
 - What recording costs a real game, and a game that leaves no processor free
-- How frames and threads form one recording. ADR 0036 allows one capture at a time on
-  the machine. In the prototype they are separate, so two clients could hold one each
+- What else uses memory in the service under an extreme load. The history alone explains
+  only a part of the 494 MB in the table
 - Whether smaller trace buffers are enough
 - How long the history must be for the latency goal
 
