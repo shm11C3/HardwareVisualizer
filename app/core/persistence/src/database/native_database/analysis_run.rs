@@ -92,37 +92,42 @@ pub async fn list(
 ) -> Result<Vec<AnalysisRun>, NativeDatabaseError> {
   database
     .request_read(cancellation, |context| {
-      let connection = context.connection();
-      let mut runs = query(
-        connection,
-        "SELECT id, goal, process_name, started_at, duration_ms FROM analysis_runs \
+      // One transaction, so a run and its outcome come from the same committed
+      // state. Otherwise a write in between could pair new results with the
+      // conditions of the old ones.
+      context.with_transaction(|transaction| {
+        let connection = transaction.connection();
+        let mut runs = query(
+          connection,
+          "SELECT id, goal, process_name, started_at, duration_ms FROM analysis_runs \
          ORDER BY started_at DESC, id DESC",
-        decode,
-      )?;
-      let conditions = query(
-        connection,
-        "SELECT run_id, condition, applies, value, source FROM analysis_run_conditions",
-        decode_condition,
-      )?;
-      let results = query(
-        connection,
-        "SELECT run_id, name, value, unit, higher_is_better, source \
+          decode,
+        )?;
+        let conditions = query(
+          connection,
+          "SELECT run_id, condition, applies, value, source FROM analysis_run_conditions",
+          decode_condition,
+        )?;
+        let results = query(
+          connection,
+          "SELECT run_id, name, value, unit, higher_is_better, source \
          FROM analysis_run_results ORDER BY name",
-        decode_result,
-      )?;
+          decode_result,
+        )?;
 
-      let mut outcomes: HashMap<i64, RunOutcome> = HashMap::new();
-      for (run, (condition, stated)) in conditions {
-        let outcome = outcomes.entry(run).or_default();
-        outcome.conditions.insert(condition, stated);
-      }
-      for (run, result) in results {
-        outcomes.entry(run).or_default().results.push(result);
-      }
-      for run in &mut runs {
-        run.outcome = outcomes.remove(&run.id.0).unwrap_or_default();
-      }
-      Ok(runs)
+        let mut outcomes: HashMap<i64, RunOutcome> = HashMap::new();
+        for (run, (condition, stated)) in conditions {
+          let outcome = outcomes.entry(run).or_default();
+          outcome.conditions.insert(condition, stated);
+        }
+        for (run, result) in results {
+          outcomes.entry(run).or_default().results.push(result);
+        }
+        for run in &mut runs {
+          run.outcome = outcomes.remove(&run.id.0).unwrap_or_default();
+        }
+        Ok(runs)
+      })
     })
     .await
 }
