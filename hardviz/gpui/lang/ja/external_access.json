@@ -1,0 +1,22 @@
+{
+  "externalAccess": "外部アクセス",
+  "externalAccessPreview": "プレビュー",
+  "externalAccessHint": "この PC の AI クライアントが、ローカルの MCP サーバーを通じてハードウェア情報と測定値を読み取れるようにします。名前や項目は今後のバージョンで変わることがあります。",
+  "externalAccessTitle": "外部アクセスをオンにしますか？",
+  "accessContentTitle": "読み取れる内容",
+  "accessHardware": "ハードウェア: CPU、メモリ、GPU、マザーボード、ドライブ（シリアル番号は含みません）",
+  "accessReadings": "現在の測定値: 使用率、温度、電力、クロック、ファン",
+  "accessHistory": "記録した履歴（このバージョンではまだ返しません）",
+  "accessPrograms": "どのプログラムをいつ使ったか（このバージョンではまだ返しません）",
+  "accessReadersTitle": "読み取れるプログラム",
+  "accessReaders": "設定した AI クライアントだけでなく、この PC であなたのアカウントで動くすべてのプログラムです。",
+  "accessDestinationTitle": "データの行き先",
+  "accessDestination": "外部アクセス自体は、この PC の外へ何も送信しません。ただし、AI クライアントは読み取った内容を提供元へ送信することがあり、送信後は取り消せません。",
+  "accessTurnOn": "オンにする",
+  "accessKeepOff": "オフのままにする",
+  "accessExplain": "外部アクセスで許可する内容",
+  "accessNotAsked": "アプリの起動後、問い合わせはありません",
+  "accessLastQuery": "最後の問い合わせ: {{time}}（{{client}}）",
+  "accessLastQueryUnnamed": "最後の問い合わせ: {{time}}（名前を伝えなかったプログラム）",
+  "accessFailed": "外部アクセスを開始できませんでした。一度オフにしてから、もう一度オンにしてください。"
+}

@@ -272,6 +272,35 @@ pub struct Guidance {
   pub acknowledged_keys: Vec<String>,
 }
 
+/// Whether other programs of this user may read the data of the app, and which text
+/// the user agreed to for that.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ExternalAccessSettings {
+  pub enabled: bool,
+  confirmed_version: u32,
+}
+
+impl ExternalAccessSettings {
+  /// Raise it when the text names something new, so that the user is asked again.
+  const CURRENT_VERSION: u32 = 1;
+
+  pub fn confirmed() -> Self {
+    Self {
+      enabled: true,
+      confirmed_version: Self::CURRENT_VERSION,
+    }
+  }
+
+  pub fn is_confirmed(self) -> bool {
+    self.confirmed_version >= Self::CURRENT_VERSION
+  }
+
+  pub fn is_on(self) -> bool {
+    self.enabled && self.is_confirmed()
+  }
+}
+
 /// A saved value this app does not know, such as a theme of a later version, reads
 /// as the default and stays in the file until the user picks another one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -332,6 +361,8 @@ pub struct Values {
   pub power_display_targets: Lines<PowerPart>,
   #[serde(deserialize_with = "or_default")]
   pub tray_widget: WidgetSettings,
+  #[serde(deserialize_with = "or_default")]
+  pub external_access: ExternalAccessSettings,
   /// Core reads and writes its own sections.
   #[serde(skip)]
   pub core: CoreSettings,
@@ -399,6 +430,7 @@ impl Default for Values {
       display_targets: Lines::default(),
       power_display_targets: Lines::default(),
       tray_widget: WidgetSettings::default(),
+      external_access: ExternalAccessSettings::default(),
       core,
     }
   }

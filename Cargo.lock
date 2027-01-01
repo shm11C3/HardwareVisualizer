@@ -3833,6 +3833,7 @@ dependencies = [
  "gpui_platform",
  "hardviz-component-setup",
  "hardviz-core",
+ "hardviz-mcp",
  "hardviz-persistence",
  "hardviz-product-analytics",
  "image",

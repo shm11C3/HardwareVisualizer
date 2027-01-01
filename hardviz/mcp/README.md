@@ -45,3 +45,7 @@ arguments. All values are generated and named "Sample".
 To include the connection to the application, start `hardviz-mcp-trial serve`,
 which stands for the application, and register the server with the argument
 `connect`.
+
+For the readings of this PC, start a development build of the application, turn on
+External Access in its settings, and register the server with the arguments
+`connect HardwareVisualizerDev`.

@@ -13,6 +13,10 @@ use serde::{Deserialize, Serialize};
 /// Answers the queries. The application implements it over Core's data; the
 /// MCP server only calls it.
 pub trait QueryService: Send + Sync + 'static {
+  /// Comes before each query, with the name the AI client gives itself. Any
+  /// program can claim any name, so it is only for showing.
+  fn asked_by(&self, _client: Option<&Name>) {}
+
   fn capabilities(&self)
   -> impl Future<Output = Result<Capabilities, QueryError>> + Send;
 
@@ -273,9 +277,11 @@ pub enum Support {
 pub struct Inventory {
   pub cpu: Option<Cpu>,
   pub memory: Option<Memory>,
-  pub gpus: Vec<Gpu>,
+  /// Null when they could not be read, empty when there are none.
+  pub gpus: Option<Vec<Gpu>>,
   pub motherboard: Option<Motherboard>,
-  pub drives: Vec<Drive>,
+  /// One entry for each mounted volume. Null when they could not be read.
+  pub drives: Option<Vec<Drive>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -319,6 +325,7 @@ pub struct Motherboard {
 #[schemars(inline)]
 pub struct Drive {
   pub kind: DriveKind,
+  /// Rounded to about 10 MB, as the free space.
   pub size_bytes: Option<u64>,
   pub free_bytes: Option<u64>,
 }

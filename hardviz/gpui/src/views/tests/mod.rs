@@ -8,6 +8,7 @@ mod app_menu;
 mod assistive;
 mod consent;
 mod drawn;
+mod external_access;
 mod failures;
 mod insights;
 mod notices;

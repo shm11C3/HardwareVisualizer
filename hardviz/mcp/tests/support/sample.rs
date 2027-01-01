@@ -91,21 +91,21 @@ impl QueryService for Sample {
         module_count: Some(2),
         slot_count: Some(4),
       }),
-      gpus: vec![Gpu {
+      gpus: Some(vec![Gpu {
         name: Name::new(GPU_NAME),
         vendor: Some(Name::new("Sample")),
         dedicated_memory_bytes: Some(12_884_901_888),
-      }],
+      }]),
       motherboard: Some(Motherboard {
         manufacturer: Some(Name::new("Sample")),
         product: Some(Name::new("Board X")),
         bios_version: None,
       }),
-      drives: vec![Drive {
+      drives: Some(vec![Drive {
         kind: DriveKind::Ssd,
         size_bytes: Some(1_000_204_886_016),
         free_bytes: Some(412_316_860_416),
-      }],
+      }]),
     })
   }
 

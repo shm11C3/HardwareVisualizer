@@ -78,13 +78,16 @@ async fn answer_query<S: QueryService>(
       Err(_) => Err(QueryError::Timeout),
     };
   let answer = match query {
-    Ok(query) => tokio::select! {
-      answer = timeout(ANSWER_TIME, answer(service, query)) => {
-        answer.unwrap_or_else(|_| encode::<()>(Err(QueryError::Timeout)))
+    Ok((query, client)) => {
+      service.asked_by(client.as_ref());
+      tokio::select! {
+        answer = timeout(ANSWER_TIME, answer(service, query)) => {
+          answer.unwrap_or_else(|_| encode::<()>(Err(QueryError::Timeout)))
+        }
+        // The client sends nothing after its query, so this is it leaving.
+        _ = stream.read_u8() => return,
       }
-      // The client sends nothing after its query, so this is it leaving.
-      _ = stream.read_u8() => return,
-    },
+    }
     Err(error) => encode::<()>(Err(error)),
   };
   hand_over(stream, answer).await;
@@ -163,7 +166,7 @@ mod tests {
   }
 
   async fn send(stream: &mut DuplexStream, query: Query) {
-    let bytes = wire::encode_query(&query).unwrap();
+    let bytes = wire::encode_query(&query, None).unwrap();
     wire::write_frame(stream, &bytes).await.unwrap();
   }
 

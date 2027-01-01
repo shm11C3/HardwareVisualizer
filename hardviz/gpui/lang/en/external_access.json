@@ -1,0 +1,22 @@
+{
+  "externalAccess": "External Access",
+  "externalAccessPreview": "Preview",
+  "externalAccessHint": "Lets AI clients on this PC read its hardware and readings through a local MCP server. Names and fields can still change between versions.",
+  "externalAccessTitle": "Turn on External Access?",
+  "accessContentTitle": "What can be read",
+  "accessHardware": "Hardware: CPU, memory, GPUs, motherboard and drives, without serial numbers",
+  "accessReadings": "Current readings: usage, temperature, power, clocks and fans",
+  "accessHistory": "Recorded history (this version does not return it yet)",
+  "accessPrograms": "Which programs were used, and when (this version does not return it yet)",
+  "accessReadersTitle": "Who can read it",
+  "accessReaders": "Every program that runs under your account on this PC, not only the AI client you set up.",
+  "accessDestinationTitle": "Where it can go",
+  "accessDestination": "External Access itself sends nothing off this PC. An AI client can send what it reads to its provider, and that cannot be undone.",
+  "accessTurnOn": "Turn on",
+  "accessKeepOff": "Keep off",
+  "accessExplain": "What External Access allows",
+  "accessNotAsked": "No query since the app started",
+  "accessLastQuery": "Last query: {{time}}, from {{client}}",
+  "accessLastQueryUnnamed": "Last query: {{time}}, from a program that gave no name",
+  "accessFailed": "External Access could not start. Turn it off and on again."
+}

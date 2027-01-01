@@ -18,7 +18,8 @@ crates:
   `hardviz-core`, and only the App depends on it.
 - `hardviz/mcp/` (`hardviz-mcp`): the local MCP server and the HardvizAPI query
   types ([ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md)). It depends
-  on no other workspace crate. Nothing depends on it yet.
+  on no other workspace crate. Only `hardviz-gpui` depends on it, and maps Core's
+  data to its query types.
 - `hardviz/app/` (`hardware_visualizer`): Tauri app boundary, commands, App-side
   services, event adapters, UI-only settings, lifecycle, plugins, and Tauri
   runtime wiring.

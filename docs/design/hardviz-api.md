@@ -3,9 +3,12 @@
 Status: decided under
 [ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md). The Phase 1 tools
 and the [transport](#transport) exist in
-[`hardviz/mcp/`](../../hardviz/mcp/README.md) and answer from generated data.
-Nothing reaches the application or a package yet. Tracks [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246),
-Phases 0 to 2.
+[`hardviz/mcp/`](../../hardviz/mcp/README.md). The application answers them with
+its own readings once External Access is turned on. No MCP server is in a package
+yet, so only development builds offer the switch.
+
+Tracks [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246), Phases 0
+to 2.
 
 ## Product claim
 
@@ -240,7 +243,8 @@ One section, External Access, with:
 
 - one switch, marked as a preview;
 - the last query time and the name the client gave itself, kept in memory only. No
-  history of queries is stored;
+  history of queries is stored. The name travels with each query, and any program
+  can claim any name, so it is only shown;
 - setup text for supported clients with the correct path filled in, and a copy
   button. The application does not edit other programs' configuration.
 
@@ -257,6 +261,11 @@ off. The dialog says:
    client may send what it reads to its provider, and that cannot be undone. The
    text does not say that the application sends nothing at all, because a user may
    have consented to Product Analytics.
+
+Turning the switch off takes effect even when the settings file cannot be written.
+The application then says that the change was not saved. A restored backup never
+changes this setting. An application started with `--data-dir` has no External
+Access, because programs that ask reach the usual instance.
 
 The same text stays readable in the section afterwards. The application remembers
 that the user confirmed, and which version of the text. If a later release returns
@@ -345,7 +354,8 @@ pinned and kept behind `hardviz/mcp/`.
 Off means no endpoint, no event subscription and no stored snapshot. On and idle
 means one listener and one reference to the latest snapshot. `current` reads
 memory. `inventory` runs the existing inventory read once and keeps the result;
-a second caller waits for the first.
+a second caller waits for the first. Only the drives are read each time, because
+their free space changes.
 
 History is the risk. The native database has one read lane, so a long external
 query delays the Insights screens. The dispatch functions create their own

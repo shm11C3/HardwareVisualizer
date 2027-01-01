@@ -156,6 +156,7 @@ jobs:
               - '!.github/**/*.md'
             gpui:
               - 'hardviz/gpui/**'
+              - 'hardviz/mcp/**'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'

@@ -199,8 +199,13 @@ fn start(
   let view_state_file = folders.view_state.join("store.json");
   let panels = ViewState::read(&view_state_file).panels();
   let label = backup::label(settings.file(), &panels);
-  let (backend, receiver) =
-    Backend::machine(runtime.clone(), &folders.data, &mut settings, label);
+  let (backend, receiver) = Backend::machine(
+    runtime.clone(),
+    &folders.data,
+    &mut settings,
+    label,
+    options.data_directory.is_none(),
+  );
   Ok(Start::Ready(Started {
     backend: Arc::new(backend),
     settings,

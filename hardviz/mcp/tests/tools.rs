@@ -4,10 +4,11 @@
 mod sample;
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use hardviz_mcp::McpServer;
 use hardviz_mcp::query::{
-  Capabilities, Current, CurrentQuery, Inventory, QueryError, QueryService,
+  Capabilities, Current, CurrentQuery, Inventory, Name, QueryError, QueryService,
 };
 use sample::Sample;
 use serde_json::{Value, json};
@@ -263,4 +264,40 @@ async fn the_tools_are_listed_and_explain_themselves_while_the_app_is_closed() {
   assert_eq!(starting["code"], "not_ready");
   let failed = error_of(&client.call("get_current_metrics", json!({})).await);
   assert_eq!(failed["code"], "internal");
+}
+
+#[derive(Default)]
+struct Askers(Arc<Mutex<Vec<Option<Name>>>>);
+
+impl QueryService for Askers {
+  fn asked_by(&self, client: Option<&Name>) {
+    self.0.lock().unwrap().push(client.cloned());
+  }
+
+  async fn capabilities(&self) -> Result<Capabilities, QueryError> {
+    Err(QueryError::NotReady)
+  }
+
+  async fn inventory(&self) -> Result<Inventory, QueryError> {
+    Ok(Inventory::default())
+  }
+
+  async fn current(&self, _: CurrentQuery) -> Result<Current, QueryError> {
+    Err(QueryError::NotReady)
+  }
+}
+
+#[tokio::test]
+async fn the_service_learns_which_client_asks_in_both_generations() {
+  for handshake in [true, false] {
+    let service = Askers::default();
+    let askers = Arc::clone(&service.0);
+    let mut client = if handshake {
+      Client::with_handshake(service).await
+    } else {
+      Client::without_handshake(service)
+    };
+    client.call("get_hardware_info", json!({})).await;
+    assert_eq!(*askers.lock().unwrap(), [Some(Name::new("test"))]);
+  }
 }

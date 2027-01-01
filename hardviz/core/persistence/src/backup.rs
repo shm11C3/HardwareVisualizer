@@ -253,6 +253,7 @@ const SETTINGS_OF_THIS_PC: &[&str] = &[
   // Consent, and a random identity that two PCs must not share.
   "productAnalytics",
   "externalComponentGuidance",
+  "externalAccess",
   "nsisMigrationNoticeDismissed",
 ];
 
@@ -302,6 +303,7 @@ mod tests {
       "hardwareArchive": { "retentionDays": 365 },
       "elevatedStartupMode": true,
       "productAnalytics": { "consent": "granted", "seed": "other-pc" },
+      "externalAccess": { "enabled": true, "confirmedVersion": 1 },
       "environmentalSensors": { "switchbotMeterEnabled": true },
       "storageHealthIdentity": { "hashKey": "backup" },
     }));

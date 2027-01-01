@@ -275,6 +275,14 @@ fn settings_can_be_used(cx: &mut TestAppContext) {
   app.settle();
   check(&mut app, "the question before a restore");
   app.press("escape");
+  app.activate("Switch", "External Access");
+  app.get("Heading", "Who can read it");
+  check_texts(&mut app, "the question about External Access");
+  app.press("escape");
+  app.activate("Button", "What External Access allows");
+  app.get("Heading", "Who can read it");
+  check_texts(&mut app, "what External Access allows");
+  app.press("escape");
   app.activate("Button", "Color Mode: System Default");
   check(&mut app, "the menu of the color modes");
   app.press("escape");

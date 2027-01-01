@@ -12,6 +12,7 @@ workspace = true
 hardviz-core = { path = "../core" }
 hardviz-persistence = { path = "../core/persistence" }
 hardviz-product-analytics = { path = "../core/product-analytics" }
+hardviz-mcp = { path = "../mcp" }
 # GPUI and its component library move only as planned work.
 gpui = "=0.3.0"
 # Without these macOS draws no text and Linux has no window backend.

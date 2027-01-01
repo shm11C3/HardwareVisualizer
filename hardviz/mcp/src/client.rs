@@ -1,11 +1,12 @@
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
+use tokio::sync::watch;
 use tokio::time::timeout;
 
 use crate::ipc::{Address, ConnectError, connect};
 use crate::query::{
-  Capabilities, Current, CurrentQuery, Inventory, QueryError, QueryService,
+  Capabilities, Current, CurrentQuery, Inventory, Name, QueryError, QueryService,
 };
 use crate::wire::{self, MAX_ANSWER_BYTES, Query};
 
@@ -17,15 +18,20 @@ const TOTAL_TIME: Duration = Duration::from_secs(16);
 /// application may start, stop or restart in between.
 pub struct Client {
   address: Address,
+  /// Who asks, for the application to show.
+  name: watch::Sender<Option<Name>>,
 }
 
 impl Client {
   pub fn new(address: Address) -> Self {
-    Self { address }
+    Self {
+      address,
+      name: watch::Sender::default(),
+    }
   }
 
   async fn ask<T: DeserializeOwned>(&self, query: Query) -> Result<T, QueryError> {
-    let query = wire::encode_query(&query)?;
+    let query = wire::encode_query(&query, self.name.borrow().as_ref())?;
     timeout(TOTAL_TIME, async {
       let mut stream = connect(&self.address).await.map_err(|error| match error {
         ConnectError::Busy => QueryError::Busy,
@@ -48,6 +54,10 @@ impl Client {
 }
 
 impl QueryService for Client {
+  fn asked_by(&self, client: Option<&Name>) {
+    self.name.send_replace(client.cloned());
+  }
+
   async fn capabilities(&self) -> Result<Capabilities, QueryError> {
     self.ask(Query::Capabilities).await
   }

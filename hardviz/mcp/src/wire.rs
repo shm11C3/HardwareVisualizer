@@ -5,11 +5,11 @@
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::query::{CurrentQuery, QueryError};
+use crate::query::{CurrentQuery, Name, QueryError};
 
 /// Raise it with every change to a query, a result or this module. Both ends
 /// come from the same build, so nothing older has to be understood.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 pub const MAX_QUERY_BYTES: usize = 16 * 1024;
 pub const MAX_ANSWER_BYTES: usize = 1024 * 1024;
@@ -32,18 +32,22 @@ pub enum Query {
 #[derive(Serialize, Deserialize)]
 struct Envelope<Q> {
   version: u32,
+  /// Absent from programs that do not say who they are.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  client: Option<Name>,
   query: Q,
 }
 
-pub fn encode_query(query: &Query) -> Result<Vec<u8>, QueryError> {
+pub fn encode_query(query: &Query, client: Option<&Name>) -> Result<Vec<u8>, QueryError> {
   serde_json::to_vec(&Envelope {
     version: VERSION,
+    client: client.cloned(),
     query,
   })
   .map_err(|_| QueryError::Internal)
 }
 
-pub fn decode_query(bytes: &[u8]) -> Result<Query, QueryError> {
+pub fn decode_query(bytes: &[u8]) -> Result<(Query, Option<Name>), QueryError> {
   let invalid = |error: serde_json::Error| QueryError::InvalidQuery {
     detail: error.to_string(),
   };
@@ -52,7 +56,8 @@ pub fn decode_query(bytes: &[u8]) -> Result<Query, QueryError> {
   if envelope.version != VERSION {
     return Err(QueryError::IncompatibleVersion);
   }
-  serde_json::from_value(envelope.query).map_err(invalid)
+  let query = serde_json::from_value(envelope.query).map_err(invalid)?;
+  Ok((query, envelope.client))
 }
 
 #[derive(Debug)]
@@ -108,22 +113,28 @@ mod tests {
 
   #[test]
   fn a_query_survives_the_trip() {
-    for query in queries() {
-      assert_eq!(decode_query(&encode_query(&query).unwrap()).unwrap(), query);
+    for client in [None, Some(Name::new("Some client"))] {
+      for query in queries() {
+        let bytes = encode_query(&query, client.as_ref()).unwrap();
+        assert_eq!(decode_query(&bytes).unwrap(), (query, client.clone()));
+      }
     }
   }
 
   #[test]
   fn another_version_is_recognized_even_when_its_query_is_unknown() {
-    let later = br#"{"version":2,"query":{"kind":"new"},"more":true}"#;
+    let later = br#"{"version":4294967295,"query":{"kind":"new"},"more":true}"#;
     assert_eq!(decode_query(later), Err(QueryError::IncompatibleVersion));
   }
 
   #[test]
   fn a_field_nobody_knows_is_refused() {
-    let query = br#"{"version":1,"query":{"name":"current","arguments":{"limit":3}}}"#;
+    let query = serde_json::json!({
+      "version": VERSION,
+      "query": { "name": "current", "arguments": { "limit": 3 } },
+    });
     assert!(matches!(
-      decode_query(query),
+      decode_query(query.to_string().as_bytes()),
       Err(QueryError::InvalidQuery { .. })
     ));
   }
@@ -142,7 +153,7 @@ mod tests {
     };
     let queries = queries();
     for _ in 0..20_000 {
-      let query = encode_query(&queries[random(queries.len())]).unwrap();
+      let query = encode_query(&queries[random(queries.len())], None).unwrap();
       let mut frame = Vec::new();
       write_frame(&mut frame, &query).await.unwrap();
       for _ in 0..=random(4) {
