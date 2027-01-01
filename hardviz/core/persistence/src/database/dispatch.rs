@@ -31,9 +31,7 @@
 //! projections (daily, hourly, fan, thermal delta, and both co-variate
 //! shapes), both cooling baselines and the cooling rollup persistence are
 //! all routed. The rollup write stays one native transaction on the
-//! selected path, matching the single SQLite transaction
-//! `persistence::cooling_rollup::persist_day_rollup_from_pool` uses - see
-//! [`cooling_rollup::persist_day_rollup`].
+//! selected path - see [`cooling_rollup::persist_day_rollup`].
 //!
 //! A family added after ADR 0030 is native-only and answers [`NativeOnly`]
 //! instead: the native database's answer, or "needs the native database"
@@ -120,6 +118,9 @@ pub enum DispatchError {
   ArchiveSeries(#[from] ArchiveSeriesError),
   #[error(transparent)]
   Native(#[from] super::native_database::NativeDatabaseError),
+  /// No native database has been opened to answer from.
+  #[error("the history database is not open")]
+  NotOpened,
   /// The durable authority state says a native database is (or may be)
   /// selected, but this boundary cannot currently serve it - a failed
   /// `NativeDatabase::open`, or any `AuthorityState::Inconsistent` finding.
@@ -517,6 +518,14 @@ mod boundary {
   fn mark_unavailable_after_close_failure(guard: &mut Active, reason: String) {
     if !matches!(&*guard, Active::Shutdown) {
       *guard = Active::Unavailable(reason);
+    }
+  }
+
+  /// The native database, or a refusal while there is none to answer from.
+  pub(super) async fn native() -> Result<NativeDatabase, DispatchError> {
+    match resolve_backend().await? {
+      Backend::Native(database) => Ok(database),
+      Backend::Sqlite => Err(DispatchError::NotOpened),
     }
   }
 
@@ -1051,6 +1060,9 @@ mod native_only_tests {
 /// SQLite answers, writes are no-ops
 /// and reads answer [`NativeOnly::NeedsNativeDatabase`]; SQLite is never
 /// touched.
+///
+/// Its writer is the archive producer, which conversion pauses and drains
+/// like the Process Stats writer, so no write permit is taken here.
 pub mod process_gpu_stats {
   use super::*;
   use crate::archive_data::ProcessGpuStatData;
@@ -1127,45 +1139,15 @@ pub mod process_gpu_stats {
       }
     }
   }
-
-  #[cfg(test)]
-  mod tests {
-    use super::*;
-
-    /// Nothing in this crate's unit tests selects a native database through
-    /// the process-wide boundary, so SQLite answers - in both builds - and
-    /// the family stays out of it: writes succeed without storing anything
-    /// and the read reports that it needs the native database.
-    #[tokio::test]
-    async fn while_sqlite_answers_the_family_needs_the_native_database() {
-      let row = ProcessGpuStatData {
-        pid: 1,
-        process_name: "renderer".to_owned(),
-        gpu_usage: 12.5,
-        covered_seconds: 60.0,
-      };
-      let stamp = "2026-09-01T00:00:00Z".parse().unwrap();
-
-      assert!(!available().await.unwrap());
-      insert(vec![row], 60.0, stamp).await.unwrap();
-      delete_old_data(30).await.unwrap();
-      assert_eq!(
-        select_process_gpu_stats(
-          "2026-09-01T00:00:00+00:00".to_owned(),
-          "2026-09-02T00:00:00+00:00".to_owned(),
-        )
-        .await
-        .unwrap(),
-        NativeOnly::NeedsNativeDatabase
-      );
-    }
-  }
 }
 
 /// Executable paths by process name, native-only (ADR 0030):
 /// `super::native_database::process_executables` is its only engine. While
 /// SQLite answers, writes and cleanup
 /// are no-ops and the read answers [`NativeOnly::NeedsNativeDatabase`].
+///
+/// Its writer is the archive producer, as for [`process_gpu_stats`], so no
+/// write permit is taken here.
 pub mod process_executables {
   use super::*;
   use crate::archive_data::ProcessExecutable;
@@ -1409,27 +1391,6 @@ pub mod workload_period {
       }
     }
   }
-
-  #[cfg(test)]
-  mod tests {
-    use super::*;
-
-    /// Nothing in this crate's unit tests selects a native database, so
-    /// SQLite answers in both builds and the read needs the native database.
-    #[tokio::test]
-    async fn while_sqlite_answers_workload_periods_need_the_native_database() {
-      assert_eq!(
-        select_workload_periods(
-          "2026-09-01T00:00:00+00:00".to_owned(),
-          "2026-09-02T00:00:00+00:00".to_owned(),
-          16,
-        )
-        .await
-        .unwrap(),
-        NativeOnly::NeedsNativeDatabase
-      );
-    }
-  }
 }
 
 /// Volume capacity history (#2948), native-only (ADR 0030):
@@ -1539,46 +1500,6 @@ pub mod volume_capacity {
           .map(NativeOnly::Available)
           .map_err(DispatchError::from)
       }
-    }
-  }
-
-  #[cfg(test)]
-  mod tests {
-    use super::*;
-
-    /// Nothing in this crate's unit tests selects a native database through
-    /// the process-wide boundary, so SQLite answers - in both builds - and
-    /// the family stays out of it: the write and the cleanup succeed without
-    /// touching anything.
-    #[tokio::test]
-    async fn while_sqlite_answers_the_family_writes_nothing() {
-      assert!(!available().await.unwrap());
-      let row = VolumeCapacitySampleRow {
-        volume_id: "volume:hmac-sha256:v1:00".to_owned(),
-        mount_point: "C:\\".to_owned(),
-        total_bytes: 1_000,
-        used_bytes: 400,
-      };
-
-      record_samples(
-        vec![row],
-        "2026-12-05T00:00:00Z".parse().unwrap(),
-        "2026-12-05".parse().unwrap(),
-      )
-      .await
-      .unwrap();
-      delete_old_data(1_095).await.unwrap();
-      assert_eq!(
-        history(
-          crate::volume_capacity::VolumeCapacityHistoryRange::RecordsSince(
-            "2026-12-01".parse().unwrap(),
-          ),
-          "2026-12-01".parse().unwrap(),
-        )
-        .await
-        .unwrap(),
-        NativeOnly::NeedsNativeDatabase
-      );
     }
   }
 }
@@ -1824,8 +1745,7 @@ pub mod hardware_change {
   }
 }
 
-/// The Process Stats family: [`super::process_stats`] (SQLite) and
-/// [`super::native_database::process_stats`] (native).
+/// The Process Stats family.
 pub mod process_stats {
   use super::*;
 
@@ -1833,43 +1753,27 @@ pub mod process_stats {
     processes: Vec<ProcessStatData>,
     timestamp: DateTime<Utc>,
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::process_stats::insert(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          processes,
-          timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::process_stats::insert(processes, timestamp)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::process_stats::insert(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      processes,
+      timestamp,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::process_stats::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-        )
-        .await
-        .map(|_deleted| ())
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::process_stats::delete_old_data(retention_days)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::process_stats::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+    )
+    .await
+    .map(|_deleted| ())
+    .map_err(DispatchError::from)
   }
 
   pub async fn select_process_stats(
@@ -1877,30 +1781,20 @@ pub mod process_stats {
     end: &str,
     order_by_cpu_desc: bool,
   ) -> Result<Vec<ProcessStatRecord>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::process_stats::select_process_stats(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          start.to_owned(),
-          end.to_owned(),
-          order_by_cpu_desc,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::archive_queries::select_process_stats(start, end, order_by_cpu_desc)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::process_stats::select_process_stats(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      start.to_owned(),
+      end.to_owned(),
+      order_by_cpu_desc,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The `DATA_ARCHIVE` family: [`super::hardware_archive`] (SQLite writes),
-/// [`super::archive_queries::select_data_archive_series`] (SQLite reads) and
-/// [`super::native_database::data_archive`] (native).
+/// The `DATA_ARCHIVE` family.
 pub mod data_archive {
   use super::*;
 
@@ -1908,49 +1802,32 @@ pub mod data_archive {
     row: HardwareArchiveRow,
     timestamp: DateTime<Utc>,
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::data_archive::insert(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          row,
-          timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::hardware_archive::insert(row, timestamp)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::data_archive::insert(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      row,
+      timestamp,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
-  /// `kept` outlives the Retention Period. While SQLite is authoritative there
-  /// is no Hardware Change, so nothing is kept there.
+  /// `kept` outlives the Retention Period.
   pub async fn delete_old_data(
     retention_days: u32,
     kept: &[(DateTime<Utc>, DateTime<Utc>)],
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::data_archive::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-          kept,
-        )
-        .await
-        .map(|_deleted| ())
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::hardware_archive::delete_old_data(retention_days)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::data_archive::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+      kept,
+    )
+    .await
+    .map(|_deleted| ())
+    .map_err(DispatchError::from)
   }
 
   pub async fn select_data_archive_series(
@@ -1960,41 +1837,25 @@ pub mod data_archive {
     bucket_width_ms: i64,
     bucket_timestamp: ArchiveBucketTimestamp,
   ) -> Result<Vec<ArchiveSeriesPoint>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        let window = super::super::native_database::NativeSeriesWindow {
-          start,
-          end,
-          bucket_width_ms,
-          bucket_timestamp,
-        };
-        super::super::native_database::data_archive::select_data_archive_series(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          column,
-          window,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::archive_queries::select_data_archive_series(
-          column,
-          start,
-          end,
-          bucket_width_ms,
-          bucket_timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    let window = super::super::native_database::NativeSeriesWindow {
+      start,
+      end,
+      bucket_width_ms,
+      bucket_timestamp,
+    };
+    super::super::native_database::data_archive::select_data_archive_series(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      column,
+      window,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The `GPU_DATA_ARCHIVE` family: [`super::gpu_archive`] (SQLite writes),
-/// the GPU reads in [`super::archive_queries`], and
-/// [`super::native_database::gpu_archive`] (native).
+/// The `GPU_DATA_ARCHIVE` family.
 pub mod gpu_archive {
   use super::*;
 
@@ -2002,63 +1863,39 @@ pub mod gpu_archive {
     data: GpuData,
     timestamp: DateTime<Utc>,
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::gpu_archive::insert(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          data,
-          timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::gpu_archive::insert(data, timestamp)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::gpu_archive::insert(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      data,
+      timestamp,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::gpu_archive::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-        )
-        .await
-        .map(|_deleted| ())
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::gpu_archive::delete_old_data(retention_days)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::gpu_archive::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+    )
+    .await
+    .map(|_deleted| ())
+    .map_err(DispatchError::from)
   }
 
   pub async fn rename_gpu_name(from: &str, to: &str) -> Result<u64, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::gpu_archive::rename_gpu_name(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          from,
-          to,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::gpu_archive::rename_gpu_name(from, to)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::gpu_archive::rename_gpu_name(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      from,
+      to,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn select_gpu_archive_series(
@@ -2069,61 +1906,36 @@ pub mod gpu_archive {
     bucket_width_ms: i64,
     bucket_timestamp: ArchiveBucketTimestamp,
   ) -> Result<Vec<ArchiveSeriesPoint>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        let window = super::super::native_database::NativeSeriesWindow {
-          start,
-          end,
-          bucket_width_ms,
-          bucket_timestamp,
-        };
-        super::super::native_database::gpu_archive::select_gpu_archive_series(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          column,
-          gpu_name,
-          window,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::archive_queries::select_gpu_archive_series(
-          column,
-          gpu_name,
-          start,
-          end,
-          bucket_width_ms,
-          bucket_timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    let window = super::super::native_database::NativeSeriesWindow {
+      start,
+      end,
+      bucket_width_ms,
+      bucket_timestamp,
+    };
+    super::super::native_database::gpu_archive::select_gpu_archive_series(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      column,
+      gpu_name,
+      window,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn select_gpu_names() -> Result<Vec<String>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::gpu_archive::select_gpu_names(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::archive_queries::select_gpu_names()
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::gpu_archive::select_gpu_names(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The `AMBIENT_ARCHIVE` family: [`super::ambient_archive`] (SQLite writes),
-/// the ambient read in [`super::archive_queries`], and
-/// [`super::native_database::ambient_archive`] (native).
+/// The `AMBIENT_ARCHIVE` family.
 pub mod ambient_archive {
   use super::*;
 
@@ -2131,49 +1943,32 @@ pub mod ambient_archive {
     rows: Vec<AmbientData>,
     timestamp: DateTime<Utc>,
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::ambient_archive::insert(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          rows,
-          timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::ambient_archive::insert(rows, timestamp)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::ambient_archive::insert(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      rows,
+      timestamp,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
-  /// `kept` outlives the Retention Period. While SQLite is authoritative there
-  /// is no Hardware Change, so nothing is kept there.
+  /// `kept` outlives the Retention Period.
   pub async fn delete_old_data(
     retention_days: u32,
     kept: &[(DateTime<Utc>, DateTime<Utc>)],
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::ambient_archive::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-          kept,
-        )
-        .await
-        .map(|_deleted| ())
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::ambient_archive::delete_old_data(retention_days)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::ambient_archive::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+      kept,
+    )
+    .await
+    .map(|_deleted| ())
+    .map_err(DispatchError::from)
   }
 
   pub async fn select_ambient_archive_series(
@@ -2182,36 +1977,21 @@ pub mod ambient_archive {
     bucket_width_ms: i64,
     bucket_timestamp: ArchiveBucketTimestamp,
   ) -> Result<AmbientArchiveSeries, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::ambient_archive::select_ambient_archive_series(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          start,
-          end,
-          bucket_width_ms,
-          bucket_timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::archive_queries::select_ambient_archive_series(
-          start,
-          end,
-          bucket_width_ms,
-          bucket_timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::ambient_archive::select_ambient_archive_series(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      start,
+      end,
+      bucket_width_ms,
+      bucket_timestamp,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The `FAN_ARCHIVE` family: [`super::fan_archive`] (SQLite writes and
-/// retention), the fan read in [`super::archive_queries`], and
-/// [`super::native_database::fan_archive`] (native).
+/// The `FAN_ARCHIVE` family.
 pub mod fan_archive {
   use super::*;
 
@@ -2219,49 +1999,32 @@ pub mod fan_archive {
     rows: Vec<FanArchiveRow>,
     timestamp: DateTime<Utc>,
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::fan_archive::insert(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          rows,
-          timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::fan_archive::insert(rows, timestamp)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::fan_archive::insert(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      rows,
+      timestamp,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
-  /// `kept` outlives the Retention Period. While SQLite is authoritative there
-  /// is no Hardware Change, so nothing is kept there.
+  /// `kept` outlives the Retention Period.
   pub async fn delete_old_data(
     retention_days: u32,
     kept: &[(DateTime<Utc>, DateTime<Utc>)],
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::fan_archive::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-          kept,
-        )
-        .await
-        .map(|_deleted| ())
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::fan_archive::delete_old_data(retention_days)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::fan_archive::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+      kept,
+    )
+    .await
+    .map(|_deleted| ())
+    .map_err(DispatchError::from)
   }
 
   pub async fn select_fan_archive_series(
@@ -2270,30 +2033,17 @@ pub mod fan_archive {
     bucket_width_ms: i64,
     bucket_timestamp: ArchiveBucketTimestamp,
   ) -> Result<Vec<FanArchiveSeries>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::fan_archive::select_fan_archive_series(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          start,
-          end,
-          bucket_width_ms,
-          bucket_timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::archive_queries::select_fan_archive_series(
-          start,
-          end,
-          bucket_width_ms,
-          bucket_timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::fan_archive::select_fan_archive_series(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      start,
+      end,
+      bucket_width_ms,
+      bucket_timestamp,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   /// The daily rollup's own per-day range read (#2022).
@@ -2301,65 +2051,42 @@ pub mod fan_archive {
     start: &DateTime<Utc>,
     end: &DateTime<Utc>,
   ) -> Result<Vec<FanArchiveMinuteSample>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::fan_archive::select_fan_minutes_for_range(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          start,
-          end,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::fan_archive::select_fan_minutes_for_range(start, end)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::fan_archive::select_fan_minutes_for_range(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      start,
+      end,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn has_any_reading() -> Result<bool, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::fan_archive::has_any_reading(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::fan_archive::has_any_reading()
-        .await
-        .map_err(DispatchError::from),
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::fan_archive::has_any_reading(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn max_fan_archive_timestamp_before(
     before: &DateTime<Utc>,
   ) -> Result<Option<DateTime<Utc>>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::fan_archive::max_fan_archive_timestamp_before(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          before,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::fan_archive::max_fan_archive_timestamp_before(before)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::fan_archive::max_fan_archive_timestamp_before(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      before,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The `cooling_daily_summary` family: [`super::cooling_daily_summary`]
-/// (SQLite) and [`super::native_database::cooling_daily_summary`] (native).
+/// The `cooling_daily_summary` family.
 pub mod cooling_daily_summary {
   use super::*;
 
@@ -2367,9 +2094,8 @@ pub mod cooling_daily_summary {
     start: &DateTime<Utc>,
     end: &DateTime<Utc>,
   ) -> Result<Vec<ArchiveMinuteSample>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_daily_summary::select_archive_minutes_for_range(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_daily_summary::select_archive_minutes_for_range(
           &database,
           super::super::native_database::NativeCancellation::new(),
           start,
@@ -2377,173 +2103,102 @@ pub mod cooling_daily_summary {
         )
         .await
         .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_daily_summary::select_archive_minutes_for_range(
-        start, end,
-      )
-      .await
-      .map_err(DispatchError::from),
-    }
   }
 
   pub async fn max_summarized_date() -> Result<Option<NaiveDate>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_daily_summary::max_summarized_date(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_daily_summary::max_summarized_date()
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_daily_summary::max_summarized_date(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn max_pairable_summarized_date() -> Result<Option<NaiveDate>, DispatchError>
   {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_daily_summary::max_pairable_summarized_date(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_daily_summary::max_pairable_summarized_date()
-        .await
-        .map_err(DispatchError::from),
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_daily_summary::max_pairable_summarized_date(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn max_powered_summarized_date() -> Result<Option<NaiveDate>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_daily_summary::max_powered_summarized_date(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_daily_summary::max_powered_summarized_date()
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_daily_summary::max_powered_summarized_date(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn earliest_archived_timestamp()
   -> Result<Option<DateTime<Utc>>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_daily_summary::earliest_archived_timestamp(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_daily_summary::earliest_archived_timestamp()
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_daily_summary::earliest_archived_timestamp(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn max_powered_archive_timestamp_before(
     before: &DateTime<Utc>,
   ) -> Result<Option<DateTime<Utc>>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_daily_summary::max_powered_archive_timestamp_before(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_daily_summary::max_powered_archive_timestamp_before(
           &database,
           super::super::native_database::NativeCancellation::new(),
           before,
         )
         .await
         .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_daily_summary::max_powered_archive_timestamp_before(
-        before,
-      )
-      .await
-      .map_err(DispatchError::from),
-    }
   }
 
   pub async fn select_daily_idle_samples() -> Result<Vec<DailyIdleSample>, DispatchError>
   {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_daily_summary::select_daily_idle_samples(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_daily_summary::select_daily_idle_samples()
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_daily_summary::select_daily_idle_samples(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn select_all_daily_cooling_summaries()
   -> Result<Vec<DailyCoolingSummary>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_daily_summary::select_all_daily_cooling_summaries(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_daily_summary::select_all_daily_cooling_summaries(
           &database,
           super::super::native_database::NativeCancellation::new(),
         )
         .await
         .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_daily_summary::select_all_daily_cooling_summaries()
-        .await
-        .map_err(DispatchError::from),
-    }
   }
 
   pub async fn delete_old_data(
     retention_days: u32,
     preserved_windows: &[(NaiveDate, NaiveDate)],
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_daily_summary::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-          preserved_windows,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_daily_summary::delete_old_data(
-          retention_days,
-          preserved_windows,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_daily_summary::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+      preserved_windows,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The `cooling_hourly_summary` family: [`super::cooling_hourly_summary`]
-/// (SQLite) and [`super::native_database::cooling_hourly_summary`] (native).
+/// The `cooling_hourly_summary` family.
 pub mod cooling_hourly_summary {
   use super::*;
 
@@ -2551,135 +2206,81 @@ pub mod cooling_hourly_summary {
     start_date: NaiveDate,
     end_date: NaiveDate,
   ) -> Result<Vec<HourlyCoolingSummary>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_hourly_summary::select_hours_in_date_range(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          start_date,
-          end_date,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_hourly_summary::select_hours_in_date_range(
-          start_date, end_date,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_hourly_summary::select_hours_in_date_range(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      start_date,
+      end_date,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn max_summarized_date() -> Result<Option<NaiveDate>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_hourly_summary::max_summarized_date(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_hourly_summary::max_summarized_date()
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_hourly_summary::max_summarized_date(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn delete_old_data(
     retention_days: u32,
     preserved_windows: &[(NaiveDate, NaiveDate)],
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_hourly_summary::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-          preserved_windows,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_hourly_summary::delete_old_data(
-          retention_days,
-          preserved_windows,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_hourly_summary::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+      preserved_windows,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The `cooling_fan_daily_summary` family: [`super::cooling_fan_daily_summary`]
-/// (SQLite) and [`super::native_database::cooling_fan_daily_summary`] (native).
+/// The `cooling_fan_daily_summary` family.
 pub mod cooling_fan_daily_summary {
   use super::*;
 
   pub async fn max_summarized_date() -> Result<Option<NaiveDate>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_fan_daily_summary::max_summarized_date(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_fan_daily_summary::max_summarized_date()
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_fan_daily_summary::max_summarized_date(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn select_all_fan_daily_summaries()
   -> Result<Vec<FanDailySummary>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_fan_daily_summary::select_all_fan_daily_summaries(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_fan_daily_summary::select_all_fan_daily_summaries(
           &database,
           super::super::native_database::NativeCancellation::new(),
         )
         .await
         .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_fan_daily_summary::select_all_fan_daily_summaries()
-        .await
-        .map_err(DispatchError::from),
-    }
   }
 
   pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_fan_daily_summary::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_fan_daily_summary::delete_old_data(retention_days)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_fan_daily_summary::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The `cooling_thermal_delta_daily_summary` family:
-/// [`super::cooling_thermal_delta_daily_summary`] (SQLite) and
-/// [`super::native_database::cooling_thermal_delta_daily_summary`] (native).
+/// The `cooling_thermal_delta_daily_summary` family.
 pub mod cooling_thermal_delta_daily_summary {
   use super::*;
 
@@ -2687,9 +2288,8 @@ pub mod cooling_thermal_delta_daily_summary {
     start: &DateTime<Utc>,
     end: &DateTime<Utc>,
   ) -> Result<Vec<ThermalDeltaMinuteSample>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_thermal_delta_daily_summary::select_thermal_delta_minutes_for_range(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_thermal_delta_daily_summary::select_thermal_delta_minutes_for_range(
           &database,
           super::super::native_database::NativeCancellation::new(),
           start,
@@ -2697,287 +2297,180 @@ pub mod cooling_thermal_delta_daily_summary {
         )
         .await
         .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_thermal_delta_daily_summary::select_thermal_delta_minutes_for_range(
-        start, end,
-      )
-      .await
-      .map_err(DispatchError::from),
-    }
   }
 
   pub async fn max_summarized_date() -> Result<Option<NaiveDate>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_thermal_delta_daily_summary::max_summarized_date(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_thermal_delta_daily_summary::max_summarized_date(
           &database,
           super::super::native_database::NativeCancellation::new(),
         )
         .await
         .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_thermal_delta_daily_summary::max_summarized_date()
-        .await
-        .map_err(DispatchError::from),
-    }
   }
 
   pub async fn max_pairable_ambient_archive_timestamp_before(
     before: &DateTime<Utc>,
   ) -> Result<Option<DateTime<Utc>>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_thermal_delta_daily_summary::max_pairable_ambient_archive_timestamp_before(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_thermal_delta_daily_summary::max_pairable_ambient_archive_timestamp_before(
           &database,
           super::super::native_database::NativeCancellation::new(),
           before,
         )
         .await
         .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_thermal_delta_daily_summary::max_pairable_ambient_archive_timestamp_before(
-        before,
-      )
-      .await
-      .map_err(DispatchError::from),
-    }
   }
 
   pub async fn select_all_thermal_delta_daily_summaries()
   -> Result<Vec<ThermalDeltaDailySummary>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries(
           &database,
           super::super::native_database::NativeCancellation::new(),
         )
         .await
         .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
-        .await
-        .map_err(DispatchError::from),
-    }
   }
 
   pub async fn delete_old_data(
     retention_days: u32,
     preserved_windows: &[(NaiveDate, NaiveDate)],
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => super::super::native_database::cooling_thermal_delta_daily_summary::delete_old_data(
-        &database,
-        super::super::native_database::NativeCancellation::new(),
-        retention_days,
-        preserved_windows,
-      )
-      .await
-      .map_err(DispatchError::from),
-      super::boundary::Backend::Sqlite => super::super::cooling_thermal_delta_daily_summary::delete_old_data(
-        retention_days,
-        preserved_windows,
-      )
-      .await
-      .map_err(DispatchError::from),
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_thermal_delta_daily_summary::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+      preserved_windows,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The `cooling_covariate_daily_summary` family:
-/// [`super::cooling_covariate_daily_summary`] (SQLite) and
-/// [`super::native_database::cooling_covariate_daily_summary`] (native).
+/// The `cooling_covariate_daily_summary` family.
 pub mod cooling_covariate_daily_summary {
   use super::*;
 
   pub async fn max_summarized_date() -> Result<Option<NaiveDate>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_covariate_daily_summary::max_summarized_date(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_covariate_daily_summary::max_summarized_date()
-        .await
-        .map_err(DispatchError::from),
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_covariate_daily_summary::max_summarized_date(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn max_classifiable_pairable_ambient_archive_timestamp_before(
     before: &DateTime<Utc>,
   ) -> Result<Option<DateTime<Utc>>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_covariate_daily_summary::max_classifiable_pairable_ambient_archive_timestamp_before(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_covariate_daily_summary::max_classifiable_pairable_ambient_archive_timestamp_before(
           &database,
           super::super::native_database::NativeCancellation::new(),
           before,
         )
         .await
         .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_covariate_daily_summary::max_classifiable_pairable_ambient_archive_timestamp_before(
-        before,
-      )
-      .await
-      .map_err(DispatchError::from),
-    }
   }
 
   pub async fn select_all_covariate_daily_summaries()
   -> Result<Vec<CovariateDailySummary>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_covariate_daily_summary::select_all_covariate_daily_summaries(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_covariate_daily_summary::select_all_covariate_daily_summaries(
           &database,
           super::super::native_database::NativeCancellation::new(),
         )
         .await
         .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_covariate_daily_summary::select_all_covariate_daily_summaries()
-        .await
-        .map_err(DispatchError::from),
-    }
   }
 
   pub async fn select_all_fan_covariate_daily_summaries()
   -> Result<Vec<FanCovariateDailySummary>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_covariate_daily_summary::select_all_fan_covariate_daily_summaries(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_covariate_daily_summary::select_all_fan_covariate_daily_summaries(
           &database,
           super::super::native_database::NativeCancellation::new(),
         )
         .await
         .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::cooling_covariate_daily_summary::select_all_fan_covariate_daily_summaries()
-        .await
-        .map_err(DispatchError::from),
-    }
   }
 
   pub async fn delete_old_data(
     retention_days: u32,
     preserved_windows: &[(NaiveDate, NaiveDate)],
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_covariate_daily_summary::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-          preserved_windows,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_covariate_daily_summary::delete_old_data(
-          retention_days,
-          preserved_windows,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_covariate_daily_summary::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+      preserved_windows,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The `cooling_baseline` single pinned row: [`super::cooling_baseline`]
-/// (SQLite) and [`super::native_database::cooling_baseline`] (native).
+/// The single pinned row of `cooling_baseline`.
 pub mod cooling_baseline {
   use super::*;
 
   pub async fn select_established_baseline()
   -> Result<Option<EstablishedBaseline>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_baseline::select_established_baseline(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_baseline::select_established_baseline()
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_baseline::select_established_baseline(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn insert_established_baseline(
     baseline: &EstablishedBaseline,
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::cooling_baseline::insert_established_baseline(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          baseline,
-          Utc::now(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::cooling_baseline::insert_established_baseline(baseline)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_baseline::insert_established_baseline(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      baseline,
+      Utc::now(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The `cooling_delta_baseline` single pinned row:
-/// [`super::cooling_delta_baseline`] (SQLite) and
-/// [`super::native_database::cooling_delta_baseline`] (native).
+/// The single pinned row of `cooling_delta_baseline`.
 pub mod cooling_delta_baseline {
   use super::*;
 
   pub async fn select_established_delta_baseline()
   -> Result<Option<EstablishedDeltaBaseline>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => super::super::native_database::cooling_delta_baseline::select_established_delta_baseline(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_delta_baseline::select_established_delta_baseline(
         &database,
         super::super::native_database::NativeCancellation::new(),
       )
       .await
-      .map_err(DispatchError::from),
-      super::boundary::Backend::Sqlite => super::super::cooling_delta_baseline::select_established_delta_baseline()
-        .await
-        .map_err(DispatchError::from),
-    }
+      .map_err(DispatchError::from)
   }
 
   pub async fn insert_established_delta_baseline(
     baseline: &EstablishedDeltaBaseline,
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => super::super::native_database::cooling_delta_baseline::insert_established_delta_baseline(
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_delta_baseline::insert_established_delta_baseline(
         &database,
         super::super::native_database::NativeCancellation::new(),
         baseline,
         Utc::now(),
       )
       .await
-      .map_err(DispatchError::from),
-      super::boundary::Backend::Sqlite => {
-        let pool = super::super::db::get_pool().await?;
-        super::super::cooling_delta_baseline::insert_established_delta_baseline_from_pool(
-          &pool,
-          baseline,
-          Utc::now(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+      .map_err(DispatchError::from)
   }
 }
 
@@ -3089,16 +2582,8 @@ pub mod cooling_period_baseline {
   }
 }
 
-/// One rolled-up day's six cooling projections, in front of
-/// [`crate::cooling_rollup::persist_day_rollup_from_pool`]
-/// (SQLite) and [`super::native_database::cooling_rollup::persist_day_rollup`]
-/// (native).
-///
-/// Keeps the same transaction boundary on both paths: the native branch
-/// builds one [`super::native_database::DayRollup`] and writes it through
-/// one native transaction, exactly as the SQLite branch writes all six
-/// tables inside one `sqlx::Transaction`. Neither path is ever asked to
-/// write the six projections one at a time.
+/// The six cooling projections of one rolled-up day, written in one transaction:
+/// [`super::native_database::cooling_rollup::persist_day_rollup`].
 pub mod cooling_rollup {
   use super::*;
 
@@ -3110,43 +2595,26 @@ pub mod cooling_rollup {
     covariates: &CovariateDaySummary,
     band_power_fans: &crate::cooling_band_power_fan_rollup::BandPowerFanDaySummary,
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        let rollup = super::super::native_database::DayRollup {
-          summary: summary.cloned(),
-          hours: hours.to_vec(),
-          fans: fans.to_vec(),
-          thermal_deltas: thermal_deltas.to_vec(),
-          covariates: covariates.clone(),
-          band_power_fans: band_power_fans.clone(),
-        };
-        super::super::native_database::cooling_rollup::persist_day_rollup(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          rollup,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        let pool = super::super::db::get_pool().await?;
-        crate::cooling_rollup::persist_day_rollup_from_pool(
-          &pool,
-          summary,
-          hours,
-          fans,
-          thermal_deltas,
-          covariates,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    let rollup = super::super::native_database::DayRollup {
+      summary: summary.cloned(),
+      hours: hours.to_vec(),
+      fans: fans.to_vec(),
+      thermal_deltas: thermal_deltas.to_vec(),
+      covariates: covariates.clone(),
+      band_power_fans: band_power_fans.clone(),
+    };
+    super::super::native_database::cooling_rollup::persist_day_rollup(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      rollup,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The Storage Health family: [`super::storage_health`] (SQLite) and
-/// [`super::native_database::storage_health`] (native).
+/// The Storage Health family.
 pub mod storage_health {
   use super::*;
 
@@ -3154,23 +2622,15 @@ pub mod storage_health {
     devices: Vec<StorageDeviceRecord>,
     records: Vec<StorageHealthRecordDraft>,
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::storage_health::insert_daily_records(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          devices,
-          records,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::storage_health::insert_daily_records(devices, records)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::storage_health::insert_daily_records(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      devices,
+      records,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn refresh_daily_records(
@@ -3178,84 +2638,50 @@ pub mod storage_health {
     devices: Vec<StorageDeviceRecord>,
     records: Vec<StorageHealthRecordDraft>,
   ) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::storage_health::refresh_daily_records(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          active_device_ids.to_vec(),
-          devices,
-          records,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::storage_health::refresh_daily_records(
-          active_device_ids,
-          devices,
-          records,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::storage_health::refresh_daily_records(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      active_device_ids.to_vec(),
+      devices,
+      records,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::storage_health::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-        )
-        .await
-        .map(|_deleted| ())
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::storage_health::delete_old_data(retention_days)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::storage_health::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+    )
+    .await
+    .map(|_deleted| ())
+    .map_err(DispatchError::from)
   }
 
   pub async fn latest_records() -> Result<Vec<StorageHealthRecord>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::storage_health::latest_records(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => super::super::storage_health::latest_records()
-        .await
-        .map_err(DispatchError::from),
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::storage_health::latest_records(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn records_since(
     since: chrono::NaiveDate,
   ) -> Result<Vec<StorageHealthDeviceHistory>, DispatchError> {
-    match super::boundary::resolve_backend().await? {
-      super::boundary::Backend::Native(database) => {
-        super::super::native_database::storage_health::records_since(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          since,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-      super::boundary::Backend::Sqlite => {
-        super::super::storage_health::records_since(since)
-          .await
-          .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::storage_health::records_since(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      since,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }

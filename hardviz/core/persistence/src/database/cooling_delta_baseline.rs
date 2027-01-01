@@ -11,7 +11,9 @@
 
 use super::db;
 use crate::cooling_delta_baseline::EstablishedDeltaBaseline;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::NaiveDate;
+#[cfg(test)]
+use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
 
 pub async fn select_established_delta_baseline()
@@ -57,6 +59,7 @@ pub(crate) async fn select_established_delta_baseline_from_pool(
   Ok(row.map(EstablishedDeltaBaseline::from))
 }
 
+#[cfg(test)]
 pub(crate) async fn insert_established_delta_baseline_from_pool(
   pool: &SqlitePool,
   baseline: &EstablishedDeltaBaseline,

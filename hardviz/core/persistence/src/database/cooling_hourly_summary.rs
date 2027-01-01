@@ -125,8 +125,7 @@ pub(crate) async fn upsert_from_pool(
 }
 
 /// [`upsert`] against any executor, so one rolled-up day's daily and
-/// hourly writes can share a transaction (see
-/// `cooling_rollup::persist_day_rollup_from_pool`).
+/// hourly writes can share a transaction.
 pub(crate) async fn upsert_with<'e, E>(
   executor: E,
   summary: &HourlyCoolingSummary,

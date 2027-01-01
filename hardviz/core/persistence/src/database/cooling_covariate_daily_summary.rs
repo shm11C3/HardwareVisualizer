@@ -244,8 +244,8 @@ pub(crate) async fn select_all_fan_covariate_daily_summaries_from_pool(
 }
 
 /// Upsert one source-band-day against any executor, so a day's
-/// projections share one transaction (see
-/// `cooling_rollup::persist_day_rollup_from_pool`).
+/// projections share one transaction.
+#[cfg(test)]
 pub(crate) async fn upsert_with<'e, E>(
   executor: E,
   summary: &CovariateDailySummary,
@@ -299,6 +299,7 @@ where
 }
 
 /// Upsert one fan row against any executor.
+#[cfg(test)]
 pub(crate) async fn upsert_fan_with<'e, E>(
   executor: E,
   summary: &FanCovariateDailySummary,

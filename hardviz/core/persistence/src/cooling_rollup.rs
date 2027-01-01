@@ -1122,50 +1122,6 @@ pub(crate) async fn fold_day(
   })
 }
 
-/// Write one day's rollup projections in a single transaction.
-///
-/// Atomic on purpose: a committed daily row with its hourly rows missing
-/// is exactly the half-written state
-/// [`rollup_catch_up_cursor`] would have to repair, and the cursor cannot
-/// tell that case apart from a day that legitimately had no pairs once the
-/// archive rows behind it age out. Failing the day as a whole leaves the
-/// cursor unmoved, so the next pass simply retries it.
-pub(crate) async fn persist_day_rollup_from_pool(
-  pool: &sqlx::SqlitePool,
-  summary: Option<&DailyCoolingSummary>,
-  hours: &[crate::cooling_hourly_rollup::HourlyCoolingSummary],
-  fans: &[crate::cooling_fan_rollup::FanDailySummary],
-  thermal_deltas: &[crate::cooling_thermal_delta_rollup::ThermalDeltaDailySummary],
-  covariates: &crate::cooling_covariate_rollup::CovariateDaySummary,
-) -> Result<(), sqlx::Error> {
-  use crate::database;
-
-  let mut tx = pool.begin().await?;
-
-  if let Some(summary) = summary {
-    database::cooling_daily_summary::upsert_with(&mut *tx, summary).await?;
-  }
-  for hour in hours {
-    database::cooling_hourly_summary::upsert_with(&mut *tx, hour).await?;
-  }
-  for fan in fans {
-    database::cooling_fan_daily_summary::upsert_with(&mut *tx, fan).await?;
-  }
-  for thermal_delta in thermal_deltas {
-    database::cooling_thermal_delta_daily_summary::upsert_with(&mut *tx, thermal_delta)
-      .await?;
-  }
-  for covariate in &covariates.bands {
-    database::cooling_covariate_daily_summary::upsert_with(&mut *tx, covariate).await?;
-  }
-  for covariate in &covariates.fans {
-    database::cooling_covariate_daily_summary::upsert_fan_with(&mut *tx, covariate)
-      .await?;
-  }
-
-  tx.commit().await
-}
-
 /// The calendar range a pinned baseline window `(start, end)` protects
 /// from retention: `[start, baseline_extension_cap_end(start, end)]`.
 ///
