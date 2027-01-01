@@ -14,6 +14,7 @@ use tokio::time::{Instant, timeout_at};
 
 use super::drm_sys;
 use crate::models::{GpuClockLimits, GpuClocks, GpuPower};
+use crate::providers::nvml_fan::{self, FanReadError};
 use crate::providers::{nvml_clock_limits, nvml_power};
 use crate::utils::sync::lock_unpoisoned;
 
@@ -359,39 +360,31 @@ fn power_from_nvml(milliwatts: Result<u32, NvmlError>) -> GpuPower {
 }
 
 fn read_cooler_level(device: &Device<'_>) -> Option<u32> {
-  highest_fan_speed(
-    device.num_fans(),
-    |fan| device.fan_speed(fan),
+  nvml_fan::highest_speed(
+    device.num_fans().map_err(fan_read_error),
+    |fan| device.fan_speed(fan).map_err(fan_read_error),
     || {
-      let read = device.nvml().lib().nvmlDeviceGetFanSpeed.as_ref().ok()?;
+      let read = device
+        .nvml()
+        .lib()
+        .nvmlDeviceGetFanSpeed
+        .as_ref()
+        .map_err(|_| FanReadError::Unsupported)?;
       let mut speed = 0;
       // SAFETY: The handle belongs to this NVML instance and the query writes
       // one unsigned integer.
-      unsafe { nvml_try(read(device.handle(), &mut speed)).ok()? };
-      Some(speed)
+      unsafe { nvml_try(read(device.handle(), &mut speed)) }.map_err(fan_read_error)?;
+      Ok(speed)
     },
   )
 }
 
-/// The highest speed of a card's fans in percent. It is absent when one fan
-/// does not answer, because that fan could be the fastest.
-fn highest_fan_speed(
-  count: Result<u32, NvmlError>,
-  indexed: impl FnMut(u32) -> Result<u32, NvmlError>,
-  unindexed: impl FnOnce() -> Option<u32>,
-) -> Option<u32> {
-  // NVML gives a percentage of the fan's rated maximum, which a card can exceed.
-  const MAX_PLAUSIBLE_PERCENT: u32 = 200;
-  let speeds = count.and_then(|count| (0..count).map(indexed).collect::<Result<_, _>>());
-  let speeds: Vec<u32> = match speeds {
-    Ok(speeds) => speeds,
-    Err(error) if is_unsupported(&error) => vec![unindexed()?],
-    Err(_) => return None,
-  };
-  speeds
-    .into_iter()
-    .max()
-    .filter(|&percent| percent <= MAX_PLAUSIBLE_PERCENT)
+fn fan_read_error(error: NvmlError) -> FanReadError {
+  if is_unsupported(&error) {
+    FanReadError::Unsupported
+  } else {
+    FanReadError::Failed
+  }
 }
 
 fn read_memory(device: &Device<'_>) -> Option<(u64, u64)> {
@@ -673,48 +666,14 @@ mod tests {
   }
 
   #[test]
-  fn a_card_shows_its_fastest_fan_and_a_stopped_fan_reads_zero() {
-    let unindexed = || panic!("the indexed query was available");
-    let speeds = [30, 130];
+  fn only_a_missing_fan_query_allows_the_older_one() {
     assert_eq!(
-      highest_fan_speed(Ok(2), |fan| Ok(speeds[fan as usize]), unindexed),
-      Some(130)
+      fan_read_error(NvmlError::FailedToLoadSymbol(
+        "synthetic missing symbol".into()
+      )),
+      FanReadError::Unsupported
     );
-    assert_eq!(highest_fan_speed(Ok(2), |_| Ok(0), unindexed), Some(0));
-    assert_eq!(highest_fan_speed(Ok(1), |_| Ok(200), unindexed), Some(200));
-    assert_eq!(highest_fan_speed(Ok(1), |_| Ok(201), unindexed), None);
-    assert_eq!(highest_fan_speed(Ok(0), |_| Ok(50), unindexed), None);
-  }
-
-  #[test]
-  fn a_failed_fan_read_is_unavailable_and_not_retried_without_an_index() {
-    let unindexed = || panic!("the indexed query was available");
-    let one_fails = |fan| {
-      if fan == 0 {
-        Ok(40)
-      } else {
-        Err(NvmlError::Unknown)
-      }
-    };
-    assert_eq!(highest_fan_speed(Ok(2), one_fails, unindexed), None);
-    assert_eq!(
-      highest_fan_speed(Err(NvmlError::GpuLost), |_| Ok(40), unindexed),
-      None
-    );
-  }
-
-  #[test]
-  fn a_driver_without_the_indexed_fan_query_reads_one_fan() {
-    let missing = || NvmlError::FailedToLoadSymbol("synthetic missing symbol".into());
-    assert_eq!(
-      highest_fan_speed(Err(missing()), |_| Ok(1), || Some(55)),
-      Some(55)
-    );
-    assert_eq!(
-      highest_fan_speed(Ok(2), |_| Err(NvmlError::NotSupported), || Some(0)),
-      Some(0)
-    );
-    assert_eq!(highest_fan_speed(Err(missing()), |_| Ok(1), || None), None);
+    assert_eq!(fan_read_error(NvmlError::GpuLost), FanReadError::Failed);
   }
 
   #[test]

@@ -644,6 +644,16 @@ that the user recorded by hand is settled at the next start. The GPU is not
 compared: it is no part of a Hardware Change, and an adapter can be missing for
 reasons other than a replacement. Serial numbers are not stored.
 
+Saved Analysis Runs (#3216) are native-only too, added by native schema version
+13. `analysis_runs` holds one row per recording that the user made for
+Performance Analysis: its goal, the name of the executable, the start and the
+duration. `analysis_benchmark_results` holds the score of a benchmark run with
+what has to match before it is compared. A run may have no score, and a value
+that nobody stated is `NULL`. The Performance Evidence of a run is not stored
+yet; each family gets a table of its own. Only the user deletes a run, so
+neither the Retention Period nor any cleanup removes one. Nothing in the App
+saves runs yet.
+
 The per-band power and fan rollups (#2543 slice 3) are native-only too, added
 by native schema version 6. `cooling_band_power_daily_summary` holds the mean
 CPU package power per CPU-load band per day, and

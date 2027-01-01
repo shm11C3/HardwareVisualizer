@@ -11,6 +11,7 @@
 
 pub mod database;
 
+pub mod analysis_run;
 pub mod archive;
 pub mod archive_data;
 pub mod archive_export;
