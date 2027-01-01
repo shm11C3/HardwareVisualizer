@@ -798,12 +798,14 @@ service on one PC and explained 79 of 80 imposed delays as expected.
 All values are from the prototype on one PC with 16 logical processors
 ([service](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272518411),
 [application](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272960114),
-[memory](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8273136069)).
+[memory](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8273136069),
+[real game](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8275524303)).
 They are not limits that the product promises.
 
 | What was measured                                                                                           | Result                                                                                                     |
 | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | Frame time of a game-like load at about 155 fps, threads and frames recorded                                | 0.8% longer on average, 1.4% longer at the 99th percentile                                                 |
+| Frame time of Cities: Skylines II, paused, at about 54 fps, threads and frames recorded                     | 4.9% longer at the median. With threads only, 1.9%                                                         |
 | Processor time of the service while it recorded threads                                                     | 1.2 to 1.9% of one processor                                                                               |
 | Memory of the service with frames and threads of the same load recorded                                     | 106 MB after 8 seconds                                                                                     |
 | Memory of the service under an extreme load, about 90 times the thread switches of the game measured so far | 494 MB at most in 6 seconds                                                                                |
@@ -812,7 +814,12 @@ They are not limits that the product promises.
 
 **Open questions for capture**
 
-- What recording costs a real game, and a game that leaves no processor free
+- How to lower the cost of recording. In Cities: Skylines II it was above the proposed limit of 2%,
+  and recording frames cost more than recording threads
+- What recording costs while a game's simulation runs. Its frame times varied too much to
+  measure it
+- How to start a recording when no processor is free. One of 25 recordings did not start within
+  10 seconds
 - What else uses memory in the service under an extreme load. The history alone explains
   only a part of the 494 MB in the table
 - Whether smaller trace buffers are enough
