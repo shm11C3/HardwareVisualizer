@@ -140,19 +140,23 @@ an ignored filter would return a wrong answer that looks right.
 The unit is part of the metric and never follows a display setting. Temperatures
 are always Celsius.
 
-| Metric                                                 | Unit        | Subject | History |
-| ------------------------------------------------------ | ----------- | ------- | ------- |
-| `cpu.usage`, `memory.usage`                            | percent     | Machine | Yes     |
-| `cpu.temperature`                                      | celsius     | Machine | Yes     |
-| `cpu.power`, `gpu.power`, `ane.power`, `package.power` | watt        | Machine | Yes     |
-| `gpu.usage`                                            | percent     | GPU     | Yes     |
-| `gpu.temperature`                                      | celsius     | GPU     | Yes     |
-| `gpu.memory.dedicated`                                 | byte        | GPU     | Yes     |
-| `gpu.clock.core`, `gpu.clock.memory`                   | megahertz   | GPU     | Yes     |
-| `gpu.fan.level`                                        | percent     | GPU     | No      |
-| `gpu.clock.limits`                                     | reason list | GPU     | No      |
-| `motherboard.temperature`                              | celsius     | Sensor  | No      |
-| `motherboard.fan`                                      | rpm         | Sensor  | Yes     |
+| Metric                                    | Unit        | Subject | History |
+| ----------------------------------------- | ----------- | ------- | ------- |
+| `cpu.usage`, `memory.usage`               | percent     | Machine | Yes     |
+| `cpu.temperature`                         | celsius     | Machine | Yes     |
+| `cpu.power`, `ane.power`, `package.power` | watt        | Machine | Yes     |
+| `gpu.power`                               | watt        | GPU     | No      |
+| `gpu.usage`                               | percent     | GPU     | Yes     |
+| `gpu.temperature`                         | celsius     | GPU     | Yes     |
+| `gpu.memory.dedicated`                    | byte        | GPU     | Yes     |
+| `gpu.clock.core`, `gpu.clock.memory`      | megahertz   | GPU     | Yes     |
+| `gpu.fan.level`                           | percent     | GPU     | No      |
+| `gpu.clock.limits`                        | reason list | GPU     | No      |
+| `motherboard.temperature`                 | celsius     | Sensor  | No      |
+| `motherboard.fan`                         | rpm         | Sensor  | Yes     |
+
+On macOS, `gpu.power` has the machine as its subject and a history, because Core
+reads the GPU power there for the whole PC.
 
 `package.power` is Core's sum of CPU, GPU and ANE power, not the CPU package
 sensor. Its description says so, because the name invites the wrong reading.
@@ -168,9 +172,9 @@ Each reading has a state. Only `available` carries a value, and zero is a value.
 | `unsupported` | Core knows that this hardware or platform cannot provide it   |
 | `unknown`     | There is no value, and Core cannot tell why                   |
 
-Core has a support state for CPU power, motherboard fans and GPU clocks only. A
-missing CPU temperature is therefore `unknown` at first. It is not reported as
-unsupported until Core can say so.
+Core has a support state for CPU power, GPU power, motherboard fans and GPU clocks
+only. A missing CPU temperature is therefore `unknown` at first. It is not reported
+as unsupported until Core can say so.
 
 ### Time
 

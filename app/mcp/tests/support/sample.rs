@@ -32,7 +32,7 @@ fn reading(metric: Metric) -> Reading {
     // Zero is a value.
     Metric::GpuUsage => Reading::number(0.0),
     Metric::GpuTemperature => Reading::number(38.0),
-    Metric::GpuPower => Reading::Unavailable,
+    Metric::GpuPower => Reading::number(21.5),
     Metric::GpuMemoryDedicated => Reading::number(1_610_612_736.0),
     Metric::GpuClockCore => Reading::number(210.0),
     Metric::GpuClockMemory => Reading::number(405.0),
@@ -51,6 +51,7 @@ fn subject(metric: Metric) -> Subject {
   match metric {
     Metric::GpuUsage
     | Metric::GpuTemperature
+    | Metric::GpuPower
     | Metric::GpuMemoryDedicated
     | Metric::GpuClockCore
     | Metric::GpuClockMemory

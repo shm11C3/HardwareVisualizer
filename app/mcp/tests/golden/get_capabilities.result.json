@@ -51,7 +51,7 @@
       "unit": "celsius"
     },
     {
-      "description": "GPU power of the whole PC, not of one GPU.",
+      "description": "Power of one GPU and its board. On macOS it is the GPU power of the whole PC, and only there it is recorded.",
       "has_history": true,
       "metric": "gpu.power",
       "support": "supported",
@@ -86,7 +86,7 @@
       "unit": "reason_list"
     },
     {
-      "description": "Fan level of one GPU as a share of its maximum, not a speed.",
+      "description": "Level of the fastest fan of one GPU, not a speed. 0 means that it stands still. It can go above 100.",
       "has_history": false,
       "metric": "gpu.fan.level",
       "support": "supported",

@@ -7,8 +7,8 @@ use chrono::{DateTime, Utc};
 use hardviz_core::{
   enums::hardware::DiskKind,
   models::{
-    FanSpeedStatus, GpuClockLimitReason, GpuClockLimits, GpuMetric, MetricsSnapshot,
-    MotherboardFanSpeed, SensorSupport,
+    FanSpeedStatus, GpuClockLimitReason, GpuClockLimits, GpuMetric, GpuPower,
+    MetricsSnapshot, MotherboardFanSpeed, SensorSupport,
     hardware::{GraphicInfo, MemoryInfo, MotherboardInfo, StorageInfo},
   },
 };
@@ -197,7 +197,7 @@ fn readings(
   gpu_ids: &mut Vec<String>,
 ) -> Vec<MetricReading> {
   let power = &snapshot.power_draw;
-  // Apart from the CPU's, Core reads these only on macOS (#2978).
+  // Core reads the power of the other parts of an Apple chip only on macOS.
   let missing_power = if cfg!(target_os = "macos") {
     Reading::Unknown
   } else {
@@ -227,7 +227,14 @@ fn readings(
       let missing = missing(snapshot.cpu_power_support);
       machine(number(power.cpu_watts, missing))
     }
-    Metric::GpuPower => machine(number(power.gpu_watts, missing_power)),
+    Metric::GpuPower if cfg!(target_os = "macos") => {
+      machine(number(power.gpu_watts, missing_power))
+    }
+    Metric::GpuPower => gpus(|gpu| match gpu.gpu_power {
+      GpuPower::Watts(watts) => number(Some(watts), Reading::Unavailable),
+      GpuPower::Unsupported => Reading::Unsupported,
+      GpuPower::Unknown => Reading::Unknown,
+    }),
     Metric::AnePower => machine(number(power.ane_watts, missing_power)),
     Metric::PackagePower => machine(number(power.package_watts, missing_power)),
     Metric::GpuUsage => gpus(|gpu| number(gpu.gpu_usage, Reading::Unknown)),
@@ -344,8 +351,7 @@ pub mod tests {
   use chrono::TimeDelta;
   use hardviz_core::{
     models::{
-      GpuClocks, GpuPower, MotherboardTemperature, PowerDraw, ProcessSample,
-      hardware::CpuInfo,
+      GpuClocks, MotherboardTemperature, PowerDraw, ProcessSample, hardware::CpuInfo,
     },
     utils::formatter::SizeUnit,
   };
@@ -490,6 +496,19 @@ pub mod tests {
   }
 
   #[test]
+  fn the_gpu_power_is_the_one_of_each_gpu_except_on_macos() {
+    let mut snapshot = snapshot();
+    snapshot.gpus[0].gpu_power = GpuPower::Watts(21.5);
+    snapshot.gpus[1].gpu_power = GpuPower::Unsupported;
+    let expected = if cfg!(target_os = "macos") {
+      vec![Reading::number(48.)]
+    } else {
+      vec![Reading::number(21.5), Reading::Unsupported]
+    };
+    assert_eq!(read(&snapshot, Metric::GpuPower), expected);
+  }
+
+  #[test]
   fn every_metric_has_a_support_state() {
     let mut snapshot = snapshot();
     snapshot.power_draw = PowerDraw::default();
@@ -504,7 +523,7 @@ pub mod tests {
     assert_eq!(of(Metric::CpuPower), Support::Supported);
     assert_eq!(of(Metric::CpuTemperature), Support::Unknown);
     if !cfg!(target_os = "macos") {
-      for metric in [Metric::GpuPower, Metric::AnePower, Metric::PackagePower] {
+      for metric in [Metric::AnePower, Metric::PackagePower] {
         assert_eq!(of(metric), Support::Unsupported, "{metric:?}");
       }
     }

@@ -73,10 +73,13 @@
     {
       "metric": "gpu.power",
       "reading": {
-        "state": "unavailable"
+        "state": "available",
+        "value": 21.5
       },
       "subject": {
-        "kind": "machine"
+        "id": "gpu-1",
+        "kind": "gpu",
+        "name": "Sample Graphics 9000"
       },
       "unit": "watt"
     },
