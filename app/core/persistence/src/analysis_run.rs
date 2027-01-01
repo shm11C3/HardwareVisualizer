@@ -2,20 +2,24 @@
 //!
 //! An Analysis Run is a recording that the user started on purpose. This module
 //! keeps what describes a run: its Analysis Goal, its application and its
-//! interval, and for the benchmark goal the score. The Performance Evidence of a
-//! run gets tables of its own once its form is settled.
+//! interval, and its outcome. The Performance Evidence of a run gets tables of its
+//! own once its form is settled.
 //!
-//! - **A run without a score stays.** The user may enter it later, and a score
+//! - **One form of outcome serves every goal.** A frame rate, a response time and a
+//!   benchmark score are all named values with a unit and a direction, so that a
+//!   Run Comparison needs to know only one form.
+//! - **A run without an outcome stays.** The user may enter it later, and a score
 //!   that could not be read from the program must not cost the recording (#3218).
-//! - **What the user does not know stays unknown.** Scores are only comparable
-//!   when everything beside them is the same, so an unknown version is `None` and
-//!   never a guess.
+//! - **What nobody stated stays unknown.** Outcomes are only comparable when their
+//!   conditions are the same, so an unknown version is missing and never a guess.
+//!   It is not the same as a condition that does not apply.
 //! - **Only the user deletes a run.** Comparisons need old runs, and a run cannot
 //!   be recorded again. The Retention Period of the Hardware Archive does not
 //!   apply.
 //! - **The application is known by its executable's name.** A path can contain the
 //!   user name (DP-01), so a name that is a path is refused.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -50,16 +54,16 @@ impl AnalysisGoal {
   }
 }
 
-/// Where a score comes from.
+/// Where a stored value comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScoreSource {
-  /// Read from the output of the benchmark.
+pub enum ValueSource {
+  /// Measured by this app, or read from the program that ran.
   Program,
   /// Entered by the user.
   User,
 }
 
-impl ScoreSource {
+impl ValueSource {
   const ALL: [Self; 2] = [Self::Program, Self::User];
 
   /// The stored spelling. Stable: it is written into the native database.
@@ -75,49 +79,123 @@ impl ScoreSource {
   }
 }
 
-/// The score of a run and what has to be the same before it is compared with
-/// another one. `None` is a value that nobody stated.
+/// What has to be the same before the results of two runs are compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RunCondition {
+  /// What ran: the benchmark, the scene of a game, or the operation that was slow.
+  Workload,
+  /// The version of the benchmark or the application.
+  Version,
+  /// The preset of the benchmark, or the settings of the application.
+  Settings,
+  /// The device that did the work, when there was a choice.
+  Device,
+}
+
+impl RunCondition {
+  pub const ALL: [Self; 4] =
+    [Self::Workload, Self::Version, Self::Settings, Self::Device];
+
+  /// The stored spelling. Stable: it is written into the native database.
+  pub(crate) const fn key(self) -> &'static str {
+    match self {
+      Self::Workload => "workload",
+      Self::Version => "version",
+      Self::Settings => "settings",
+      Self::Device => "device",
+    }
+  }
+
+  pub(crate) fn from_key(key: &str) -> Option<Self> {
+    Self::ALL
+      .into_iter()
+      .find(|condition| condition.key() == key)
+  }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConditionValue {
+  Text(String),
+  /// The run has no such condition, for example a benchmark without settings. This
+  /// is known, unlike a condition that nobody stated.
+  NotApplicable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatedCondition {
+  pub value: ConditionValue,
+  pub source: ValueSource,
+}
+
+/// One measured value of a run, such as an average frame rate or a score.
 #[derive(Debug, Clone, PartialEq)]
-pub struct BenchmarkResult {
-  pub benchmark: String,
-  pub version: Option<String>,
-  /// The part of the benchmark that gave the score, such as its CPU test.
-  pub test: Option<String>,
-  /// The preset or the options of the test.
-  pub settings: Option<String>,
-  /// The device that the test used.
-  pub device: Option<String>,
-  pub score: f64,
+pub struct RunResult {
+  /// What was measured. A run has each name once.
+  pub name: String,
+  pub value: f64,
+  /// `None` when the value has no unit. An unknown unit cannot be saved, because a
+  /// time in minutes would look comparable with one in seconds.
   pub unit: Option<String>,
   /// `false` for a result such as a completion time.
   pub higher_is_better: bool,
-  pub source: ScoreSource,
+  pub source: ValueSource,
 }
 
-impl BenchmarkResult {
-  /// The result without surrounding spaces, and with blank text as unknown.
+/// What a run achieved, and under which conditions.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunOutcome {
+  /// A condition that is missing here is one that nobody stated.
+  pub conditions: BTreeMap<RunCondition, StatedCondition>,
+  /// Ordered by name when read.
+  pub results: Vec<RunResult>,
+}
+
+impl RunOutcome {
+  /// The outcome without surrounding spaces, and with a blank condition as one that
+  /// nobody stated.
   fn checked(self) -> Result<Self, AnalysisRunRejection> {
-    let benchmark =
-      stated(Some(self.benchmark)).ok_or(AnalysisRunRejection::NoBenchmarkName)?;
-    if !self.score.is_finite() {
-      return Err(AnalysisRunRejection::ScoreNotANumber);
+    let conditions = self
+      .conditions
+      .into_iter()
+      .filter_map(|(condition, stated)| {
+        let value = match stated.value {
+          ConditionValue::Text(text) => ConditionValue::Text(filled(&text)?),
+          ConditionValue::NotApplicable => ConditionValue::NotApplicable,
+        };
+        Some((condition, StatedCondition { value, ..stated }))
+      })
+      .collect();
+
+    let mut names = BTreeSet::new();
+    let mut results = Vec::with_capacity(self.results.len());
+    for result in self.results {
+      let name = filled(&result.name).ok_or(AnalysisRunRejection::NoResultName)?;
+      let unit = result
+        .unit
+        .map(|unit| filled(&unit).ok_or(AnalysisRunRejection::UnknownUnit))
+        .transpose()?;
+      if !result.value.is_finite() {
+        return Err(AnalysisRunRejection::ResultNotANumber);
+      }
+      if !names.insert(name.clone()) {
+        return Err(AnalysisRunRejection::RepeatedResultName);
+      }
+      results.push(RunResult {
+        name,
+        unit,
+        ..result
+      });
     }
     Ok(Self {
-      benchmark,
-      version: stated(self.version),
-      test: stated(self.test),
-      settings: stated(self.settings),
-      device: stated(self.device),
-      unit: stated(self.unit),
-      ..self
+      conditions,
+      results,
     })
   }
 }
 
-fn stated(text: Option<String>) -> Option<String> {
-  text
-    .map(|text| text.trim().to_owned())
-    .filter(|text| !text.is_empty())
+fn filled(text: &str) -> Option<String> {
+  let text = text.trim();
+  (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// A recording that has ended.
@@ -152,8 +230,8 @@ pub struct AnalysisRunId(pub(crate) i64);
 pub struct AnalysisRun {
   pub id: AnalysisRunId,
   pub recording: Recording,
-  /// `None` until a score is saved, and always for the other goals.
-  pub benchmark_result: Option<BenchmarkResult>,
+  /// Empty until one is saved.
+  pub outcome: RunOutcome,
 }
 
 /// Why a write was refused.
@@ -161,12 +239,14 @@ pub struct AnalysisRun {
 pub enum AnalysisRunRejection {
   #[error("the application of a run is the name of an executable, not a path")]
   NotAnExecutableName,
-  #[error("a score needs the name of its benchmark")]
-  NoBenchmarkName,
-  #[error("the score is not a finite number")]
-  ScoreNotANumber,
-  #[error("the run does not have the benchmark goal")]
-  OtherGoal,
+  #[error("a result needs a name")]
+  NoResultName,
+  #[error("two results of the run have the same name")]
+  RepeatedResultName,
+  #[error("the unit of a result is blank")]
+  UnknownUnit,
+  #[error("the value of a result is not a finite number")]
+  ResultNotANumber,
   /// The run does not exist (any more).
   #[error("the run is not saved")]
   NotFound,
@@ -191,14 +271,14 @@ pub async fn save(recording: Recording) -> Result<AnalysisRunId, AnalysisRunWrit
   Ok(dispatch::analysis_run::save(recording).await?)
 }
 
-/// Save the score of a run. It replaces a score that the run already has, so that
-/// a mistyped one can be corrected.
-pub async fn save_benchmark_result(
+/// Save the outcome of a run. It replaces the whole outcome that the run already
+/// has, so that a mistyped name or value can be corrected.
+pub async fn save_outcome(
   id: AnalysisRunId,
-  result: BenchmarkResult,
+  outcome: RunOutcome,
 ) -> Result<(), AnalysisRunWriteError> {
-  let result = result.checked()?;
-  Ok(dispatch::analysis_run::save_benchmark_result(id, result).await??)
+  let outcome = outcome.checked()?;
+  Ok(dispatch::analysis_run::save_outcome(id, outcome).await??)
 }
 
 /// Delete a run with everything that belongs to it.
@@ -210,42 +290,94 @@ pub async fn delete(id: AnalysisRunId) -> Result<(), AnalysisRunWriteError> {
 mod tests {
   use super::*;
 
-  fn result(benchmark: &str, score: f64) -> BenchmarkResult {
-    BenchmarkResult {
-      benchmark: benchmark.to_owned(),
-      version: Some(" 26.03 ".to_owned()),
-      test: Some("  ".to_owned()),
-      settings: None,
-      device: None,
-      score,
-      unit: Some("MIPS".to_owned()),
+  fn result(name: &str, value: f64) -> RunResult {
+    RunResult {
+      name: name.to_owned(),
+      value,
+      unit: Some(" MIPS ".to_owned()),
       higher_is_better: true,
-      source: ScoreSource::User,
+      source: ValueSource::User,
+    }
+  }
+
+  fn outcome(results: Vec<RunResult>) -> RunOutcome {
+    RunOutcome {
+      results,
+      ..RunOutcome::default()
     }
   }
 
   #[test]
-  fn blank_text_of_a_result_is_unknown() {
-    let checked = result(" 7-Zip ", 108_498.0).checked().unwrap();
+  fn a_blank_condition_is_unknown_and_not_inapplicable() {
+    let text = |text: &str| ConditionValue::Text(text.to_owned());
+    let stated = |value| StatedCondition {
+      value,
+      source: ValueSource::User,
+    };
+    let checked = RunOutcome {
+      conditions: BTreeMap::from([
+        (RunCondition::Workload, stated(text(" 7-Zip "))),
+        (RunCondition::Version, stated(text("  "))),
+        (
+          RunCondition::Settings,
+          stated(ConditionValue::NotApplicable),
+        ),
+      ]),
+      results: vec![],
+    }
+    .checked()
+    .unwrap();
 
-    assert_eq!(checked.benchmark, "7-Zip");
-    assert_eq!(checked.version.as_deref(), Some("26.03"));
-    assert_eq!(checked.test, None);
-  }
-
-  #[test]
-  fn a_result_needs_a_benchmark_and_a_number() {
     assert_eq!(
-      result(" ", 1.0).checked(),
-      Err(AnalysisRunRejection::NoBenchmarkName)
+      checked.conditions,
+      BTreeMap::from([
+        (RunCondition::Workload, stated(text("7-Zip"))),
+        (
+          RunCondition::Settings,
+          stated(ConditionValue::NotApplicable),
+        ),
+      ])
     );
-    for score in [f64::NAN, f64::INFINITY] {
-      assert_eq!(
-        result("7-Zip", score).checked(),
-        Err(AnalysisRunRejection::ScoreNotANumber)
-      );
+  }
+
+  #[test]
+  fn a_result_has_a_name_a_number_and_a_known_unit() {
+    let checked = outcome(vec![result(" Compressing ", 0.0)])
+      .checked()
+      .unwrap();
+    assert_eq!(checked.results[0].name, "Compressing");
+    assert_eq!(checked.results[0].unit.as_deref(), Some("MIPS"));
+
+    let without_unit = |unit: Option<&str>| {
+      outcome(vec![RunResult {
+        unit: unit.map(str::to_owned),
+        ..result("Total", 1.0)
+      }])
+      .checked()
+    };
+    assert_eq!(without_unit(None).unwrap().results[0].unit, None);
+    assert_eq!(
+      without_unit(Some(" ")),
+      Err(AnalysisRunRejection::UnknownUnit)
+    );
+
+    for (results, rejection) in [
+      (vec![result(" ", 1.0)], AnalysisRunRejection::NoResultName),
+      (
+        vec![result("Total", f64::NAN)],
+        AnalysisRunRejection::ResultNotANumber,
+      ),
+      (
+        vec![result("Total", f64::INFINITY)],
+        AnalysisRunRejection::ResultNotANumber,
+      ),
+      (
+        vec![result("Total", 1.0), result("Total ", 2.0)],
+        AnalysisRunRejection::RepeatedResultName,
+      ),
+    ] {
+      assert_eq!(outcome(results).checked(), Err(rejection));
     }
-    assert!(result("7-Zip", 0.0).checked().is_ok());
   }
 
   #[test]

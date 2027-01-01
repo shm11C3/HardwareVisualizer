@@ -1151,7 +1151,7 @@ pub mod analysis_run {
   use super::super::native_database::{NativeCancellation, analysis_run as native};
   use super::*;
   use crate::analysis_run::{
-    AnalysisRun, AnalysisRunId, AnalysisRunRejection, BenchmarkResult, Recording,
+    AnalysisRun, AnalysisRunId, AnalysisRunRejection, Recording, RunOutcome,
   };
 
   pub async fn list() -> Result<Vec<AnalysisRun>, DispatchError> {
@@ -1164,13 +1164,13 @@ pub mod analysis_run {
     Ok(native::save(&database, NativeCancellation::new(), recording).await?)
   }
 
-  pub async fn save_benchmark_result(
+  pub async fn save_outcome(
     id: AnalysisRunId,
-    result: BenchmarkResult,
+    outcome: RunOutcome,
   ) -> Result<Result<(), AnalysisRunRejection>, DispatchError> {
     let database = super::boundary::native().await?;
     let cancellation = NativeCancellation::new();
-    Ok(native::save_benchmark_result(&database, cancellation, id, result).await?)
+    Ok(native::save_outcome(&database, cancellation, id, outcome).await?)
   }
 
   pub async fn delete(
