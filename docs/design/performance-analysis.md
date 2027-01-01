@@ -477,8 +477,12 @@ normal run.
   When it is not known, this hypothesis is undecided.
 - **Other programs include system processes.** During one Cinebench run, a virus scan used
   half a processor on average. After another series, the Windows desktop compositor was
-  using a whole one. Neither was planned. The answer names the programs that used the
-  time. Time that no known process explains is shown as such.
+  using a whole one. Neither was planned. Time that no known process explains is shown
+  as such.
+- **Names come from the app, not from the service.** In these measurements, the Windows
+  performance counters gave the name and CPU time of system processes to a program
+  without administrator rights. The service still reports other users' processes only as
+  an unnamed total ([ADR 0036](../adr/0036-performance-capture-in-the-sensor-service.md)).
 - **Another program can be active in only one of the repeated runs.** The run during the
   virus scan scored 4% less than the other run of its side. Such a run is marked, and never
   dropped silently.
