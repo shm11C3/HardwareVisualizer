@@ -316,6 +316,47 @@ fn an_enlarged_chart_is_in_sight_and_the_way_back_keeps_the_place(
 }
 
 #[gpui::test]
+fn the_page_waits_when_the_app_list_reaches_an_end(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  // So that the page can scroll both ways around the list.
+  app.resize(size(px(1000.), px(700.)));
+  app.turn_wheel("cpu", -1000.);
+  app.pause(Duration::from_secs(1));
+  app.turn_wheel("apps", 5.);
+  app.pause(Duration::from_secs(1));
+  let (step, rest) = (Duration::from_millis(200), Duration::from_millis(400));
+  for (lines, back) in [(-1000., 1000.), (1000., -1000.)] {
+    let place = app.place("apps");
+    app.turn_wheel("apps", lines);
+    // It keeps turning for longer than the pause.
+    for _ in 0..4 {
+      app.pause(step);
+      app.turn_wheel("apps", lines.signum());
+      assert_eq!(app.place("apps"), place, "{lines}");
+    }
+    // The other way is the list again.
+    app.turn_wheel("apps", back);
+    app.turn_wheel("apps", lines);
+    assert_eq!(app.place("apps"), place, "{lines}");
+    // A touchpad glides to a stop.
+    for _ in 0..30 {
+      app.pause(Duration::from_millis(16));
+      app.window.simulate_event(ScrollEvent {
+        position: place,
+        delta: ScrollDelta::Pixels(point(px(0.), px(lines.signum() * 4.))),
+        ..ScrollEvent::default()
+      });
+    }
+    assert_eq!(app.place("apps"), place, "{lines}");
+    app.pause(rest);
+    app.turn_wheel("apps", lines.signum());
+    assert_ne!(app.place("apps"), place, "{lines}");
+    app.pause(rest);
+  }
+}
+
+#[gpui::test]
 fn the_history_on_screen_is_saved_as_csv(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
