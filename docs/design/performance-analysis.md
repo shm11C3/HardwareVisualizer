@@ -434,7 +434,8 @@ It made its window wait about 0.2 seconds for one known reason at a time.
 1. Start with the thread that owns the window. Split the interval into running, ready
    and waiting.
 2. When a storage request or a page read of that thread ended just before the wait did,
-   the wait was for that request.
+   name that request as a possible reason, next to "reason unknown". The timing does not
+   prove a link: a read in the background can end just before a timer does.
 3. When another thread ended the wait, continue with what that thread did during the
    wait. Repeat for the threads that it waited for. The test followed up to four threads.
 4. When an interrupt ended the wait and no request explains it, the wait has no
@@ -446,7 +447,7 @@ It made its window wait about 0.2 seconds for one known reason at a time.
 | The window's thread, or one it waits for, runs   | The application computes                                                        | Useful work. A thread that checks in a loop for a result also runs        |
 | The window's thread, or one it waits for, sleeps | The application paused itself                                                   | That the pause is the cause. A loop can sleep while it waits for a result |
 | A thread in the chain is ready but not running   | It waited for a processor                                                       | Which program should be closed                                            |
-| A storage request or a page read                 | The application waited for data from a drive                                    | That the drive is slow                                                    |
+| A storage request or a page read                 | The application may have waited for data from a drive                           | That the wait was for this request, or that the drive is slow             |
 | A thread of another program runs                 | The application waited for that program. A program of another user is not named | Why that program took so long                                             |
 | A wait without a known reason                    | The application waited for something not recorded                               | That anything is wrong                                                    |
 | The window's thread waits for messages           | The window was responsive                                                       | That nothing was slow. The work can be in another thread                  |
@@ -483,6 +484,9 @@ It made its window wait about 0.2 seconds for one known reason at a time.
 - How long a delay must be before it is shown
 - How far back to look from the moment when the user marks a delay
 - How to tell a timer from a delayed answer over the network
+- What links a wait to a storage request. Windows also records a kind for each wait, and
+  in the test it differed between direct reads and timers. Reads in the
+  background have not been tested
 - Waits for the GPU and low memory, which have not been measured
 - How to reduce the events while recording. The test kept every event of the PC,
   about seven million in a minute, and analyzed them afterwards
