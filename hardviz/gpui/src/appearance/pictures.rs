@@ -5,12 +5,14 @@ use std::{
   io::Cursor,
   path::{Path, PathBuf},
   sync::{Arc, Mutex},
+  time::Duration,
 };
 
-use gpui::{App, Global, IntoElement, ObjectFit, RenderImage, Task, img, prelude::*};
+use gpui::{App, Global, RenderImage, Task};
 use hardviz_core::utils::sync::lock_unpoisoned;
 use image::{
-  DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, imageops::FilterType,
+  AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, Limits,
+  codecs::gif::GifDecoder, imageops::FilterType,
 };
 use uuid::Uuid;
 
@@ -20,26 +22,70 @@ use crate::{appearance::transparency, saved::settings::Settings};
 const LARGEST: u32 = 3840;
 /// Twice the size it is shown in, for screens with a high density.
 const THUMBNAIL: u32 = 160;
+/// Every step of a GIF stays decoded while it is chosen, so this bounds its memory.
+const ANIMATION_BYTES: u64 = 64 * 1024 * 1024;
+/// Browsers show a delay up to `TOO_FAST` as `SLOWED`, and GIFs are made for that.
+const TOO_FAST: Duration = Duration::from_millis(10);
+const SLOWED: Duration = Duration::from_millis(100);
+/// A GIF that moves is kept as `gif`, everything else as `png`.
+const EXTENSIONS: [&str; 2] = ["png", "gif"];
+
+/// A picture as it is kept.
+#[derive(Clone)]
+enum Original {
+  Still(DynamicImage),
+  /// The bytes of a GIF with more than one frame.
+  Moving(Vec<u8>),
+}
+
+impl Original {
+  fn of(bytes: Vec<u8>) -> Result<Self, String> {
+    // Also tells that a GIF which cannot be shown at all is no picture.
+    let first = decode(&bytes)?;
+    Ok(if frame_count(&bytes) > 1 {
+      Self::Moving(bytes)
+    } else {
+      Self::Still(first)
+    })
+  }
+
+  /// The picture, or the first frame of it.
+  fn still(self) -> Result<DynamicImage, String> {
+    match self {
+      Self::Still(picture) => Ok(picture),
+      Self::Moving(bytes) => decode(&bytes),
+    }
+  }
+}
+
+/// One picture on the screen and how long it stays.
+pub(super) struct Step {
+  pub picture: Arc<RenderImage>,
+  pub lasts: Duration,
+}
 
 /// Where the pictures are kept. A demo saves nothing.
 #[derive(Clone)]
 enum Store {
   Folder(PathBuf),
-  Memory(Arc<Mutex<Vec<(Uuid, DynamicImage)>>>),
+  Memory(Arc<Mutex<Vec<(Uuid, Original)>>>),
 }
 
-fn file(folder: &Path, id: Uuid) -> PathBuf {
-  folder.join(format!("bg-img-{id}.png"))
+fn file(folder: &Path, id: Uuid, extension: &str) -> PathBuf {
+  folder.join(format!("bg-img-{id}.{extension}"))
 }
 
 /// `None` for other files in the folder.
 fn id_of(name: &str) -> Option<Uuid> {
-  let id = name.strip_prefix("bg-img-")?.strip_suffix(".png")?;
+  let (id, extension) = name.strip_prefix("bg-img-")?.rsplit_once('.')?;
+  if !EXTENSIONS.contains(&extension) {
+    return None;
+  }
   Uuid::parse_str(id).ok()
 }
 
-/// JPEG or PNG, turned the way the camera was held.
-fn decode(bytes: Vec<u8>) -> Result<DynamicImage, String> {
+/// JPEG, PNG or the first frame of a GIF, turned the way the camera was held.
+fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
   let reader = ImageReader::new(Cursor::new(bytes))
     .with_guessed_format()
     .map_err(|e| e.to_string())?;
@@ -76,6 +122,79 @@ fn for_the_screen(picture: DynamicImage) -> Arc<RenderImage> {
   Arc::new(RenderImage::new(vec![Frame::new(picture)]))
 }
 
+/// The frames of a GIF, counted without decoding them. 0 for any other file.
+fn frame_count(bytes: &[u8]) -> u64 {
+  let mut options = gif::DecodeOptions::new();
+  options.skip_frame_decoding(true);
+  let Ok(mut decoder) = options.read_info(bytes) else {
+    return 0;
+  };
+  let mut count = 0;
+  while let Ok(Some(_)) = decoder.next_frame_info() {
+    count += 1;
+  }
+  count
+}
+
+/// One size for all frames, so that together they take at most `budget` bytes.
+fn frame_size(width: u32, height: u32, frames: u64, budget: u64) -> (u32, u32) {
+  let full = f64::from(width) * f64::from(height) * 4. * frames as f64;
+  let scale = (budget as f64 / full)
+    .sqrt()
+    .min(f64::from(LARGEST) / f64::from(width.max(height)))
+    .min(1.);
+  let reduced = |side: u32| ((f64::from(side) * scale) as u32).max(1);
+  (reduced(width), reduced(height))
+}
+
+/// The steps of a GIF. A broken frame ends it, as long as there is one before.
+fn animation(bytes: &[u8], budget: u64) -> Result<Vec<Step>, String> {
+  let mut decoder = GifDecoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+  // Without limits a made-up canvas size is allocated as asked.
+  decoder
+    .set_limits(Limits::default())
+    .map_err(|e| e.to_string())?;
+  let (width, height) = decoder.dimensions();
+  let (width, height) = frame_size(width, height, frame_count(bytes), budget);
+  // A side cannot go below 1, so very many frames may still not all fit.
+  let room = budget / (u64::from(width) * u64::from(height) * 4);
+  let mut steps = Vec::new();
+  // One at a time, so that frames of the full size do not pile up.
+  for frame in decoder.into_frames().take(room as usize) {
+    let frame = match frame {
+      Ok(frame) => frame,
+      Err(error) if steps.is_empty() => return Err(error.to_string()),
+      Err(error) => {
+        tracing::warn!(%error, "the background picture ends early");
+        break;
+      }
+    };
+    let delay = Duration::from(frame.delay());
+    let mut picture = DynamicImage::from(frame.into_buffer());
+    if (picture.width(), picture.height()) != (width, height) {
+      picture = picture.resize_exact(width, height, FilterType::Triangle);
+    }
+    steps.push(Step {
+      picture: for_the_screen(picture),
+      lasts: if delay <= TOO_FAST { SLOWED } else { delay },
+    });
+  }
+  if steps.is_empty() {
+    return Err("no frame".to_owned());
+  }
+  Ok(steps)
+}
+
+fn steps(original: Original) -> Result<Vec<Step>, String> {
+  match original {
+    Original::Still(picture) => Ok(vec![Step {
+      picture: for_the_screen(at_most(picture, LARGEST)),
+      lasts: Duration::ZERO,
+    }]),
+    Original::Moving(bytes) => animation(&bytes, ANIMATION_BYTES),
+  }
+}
+
 /// None of these may run on the thread that draws.
 impl Store {
   /// The latest one first: the ids begin with the time.
@@ -97,20 +216,28 @@ impl Store {
     Ok(ids)
   }
 
-  fn read(&self, id: Uuid) -> Result<DynamicImage, String> {
+  fn read(&self, id: Uuid) -> Result<Original, String> {
     match self {
       Self::Folder(folder) => {
-        let file = file(folder, id);
-        std::fs::read(&file)
-          .map_err(|e| e.to_string())
-          .and_then(decode)
-          .map_err(|error| format!("{}: {error}", file.display()))
+        let [png, gif] = EXTENSIONS.map(|extension| file(folder, id, extension));
+        let failed = |file: &Path, error: String| format!("{}: {error}", file.display());
+        match std::fs::read(&png) {
+          Ok(bytes) => decode(&bytes)
+            .map(Original::Still)
+            .map_err(|error| failed(&png, error)),
+          Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::read(&gif)
+              .map(Original::Moving)
+              .map_err(|error| failed(&gif, error.to_string()))
+          }
+          Err(error) => Err(failed(&png, error.to_string())),
+        }
       }
       Self::Memory(kept) => {
         let kept = lock_unpoisoned(kept);
         let found = kept.iter().find(|(kept, _)| *kept == id);
         found
-          .map(|(_, picture)| picture.clone())
+          .map(|(_, original)| original.clone())
           .ok_or_else(|| format!("no picture {id}"))
       }
     }
@@ -120,18 +247,24 @@ impl Store {
   fn add(&self, original: &Path) -> Result<Uuid, String> {
     let picture = std::fs::read(original)
       .map_err(|e| e.to_string())
-      .and_then(decode)
+      .and_then(Original::of)
       .map_err(|error| format!("{}: {error}", original.display()))?;
     let id = Uuid::now_v7();
     match self {
       Self::Folder(folder) => {
-        let mut png = Vec::new();
-        picture
-          .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
-          .map_err(|e| e.to_string())?;
-        let target = file(folder, id);
+        let (extension, bytes) = match picture {
+          Original::Still(picture) => {
+            let mut png = Vec::new();
+            picture
+              .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+              .map_err(|e| e.to_string())?;
+            ("png", png)
+          }
+          Original::Moving(gif) => ("gif", gif),
+        };
+        let target = file(folder, id, extension);
         std::fs::create_dir_all(folder)
-          .and_then(|()| std::fs::write(&target, png))
+          .and_then(|()| std::fs::write(&target, bytes))
           .map_err(|error| {
             // A part of it would be listed as a picture.
             let _ = std::fs::remove_file(&target);
@@ -149,13 +282,16 @@ impl Store {
   fn remove(&self, id: Uuid) -> Result<(), String> {
     match self {
       Self::Folder(folder) => {
-        let file = file(folder, id);
-        match std::fs::remove_file(&file) {
-          Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(format!("{}: {error}", file.display()))
+        for extension in EXTENSIONS {
+          let file = file(folder, id, extension);
+          match std::fs::remove_file(&file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+              return Err(format!("{}: {error}", file.display()));
+            }
+            _ => {}
           }
-          _ => Ok(()),
         }
+        Ok(())
       }
       Self::Memory(kept) => {
         let mut kept = lock_unpoisoned(kept);
@@ -185,7 +321,8 @@ pub struct Pictures {
   pub failure: Option<Failure>,
   /// While the slider moves, before it is saved.
   opacity: Option<u8>,
-  shown: Option<(Uuid, Option<Arc<RenderImage>>)>,
+  /// The chosen picture, with no steps when it cannot be read.
+  shown: Option<(Uuid, Vec<Step>)>,
   reading: Option<(Uuid, Task<()>)>,
   listing: Option<Task<()>>,
 }
@@ -195,7 +332,12 @@ impl Global for Pictures {}
 /// Without a `folder` it is a demo, with a picture of its own.
 pub fn start(folder: Option<PathBuf>, cx: &mut App) {
   let store = folder.map_or_else(
-    || Store::Memory(Arc::new(Mutex::new(vec![(Uuid::now_v7(), hills())]))),
+    || {
+      Store::Memory(Arc::new(Mutex::new(vec![(
+        Uuid::now_v7(),
+        Original::Still(hills()),
+      )])))
+    },
     |folder| Store::Folder(folder.join("BgImages")),
   );
   cx.set_global(Pictures {
@@ -243,26 +385,24 @@ fn follow(cx: &mut App) {
   {
     return;
   }
-  let read = cx.background_executor().spawn(async move {
-    store
-      .read(id)
-      .map(|picture| for_the_screen(at_most(picture, LARGEST)))
-  });
+  let read = cx
+    .background_executor()
+    .spawn(async move { store.read(id).and_then(steps) });
   let reading = cx.spawn(async move |cx| {
-    let picture = read
+    let steps = read
       .await
       .inspect_err(|error| tracing::warn!(%error, "no background picture"));
-    cx.update(|cx| show(Some((id, picture.ok())), cx));
+    cx.update(|cx| show(Some((id, steps.unwrap_or_default())), cx));
   });
   cx.global_mut::<Pictures>().reading = Some((id, reading));
 }
 
-fn show(next: Option<(Uuid, Option<Arc<RenderImage>>)>, cx: &mut App) {
+fn show(next: Option<(Uuid, Vec<Step>)>, cx: &mut App) {
   let pictures = cx.global_mut::<Pictures>();
   pictures.reading = None;
   let previous = std::mem::replace(&mut pictures.shown, next);
-  if let Some((_, Some(previous))) = previous {
-    cx.drop_image(previous, None);
+  for step in previous.into_iter().flat_map(|(_, steps)| steps) {
+    cx.drop_image(step.picture, None);
   }
   cx.refresh_windows();
 }
@@ -276,6 +416,7 @@ pub fn list(cx: &mut App) {
       id,
       thumbnail: store
         .read(id)
+        .and_then(Original::still)
         .inspect_err(|error| tracing::warn!(%error, "no thumbnail"))
         .ok()
         .map(|picture| for_the_screen(thumbnail(&picture))),
@@ -356,7 +497,7 @@ pub fn remove(id: Uuid, cx: &mut App) {
       }
       // It is gone even when the choice could not be saved.
       if chosen(cx) == Some(id) {
-        show(Some((id, None)), cx);
+        show(Some((id, Vec::new())), cx);
       }
       list(cx);
     });
@@ -382,20 +523,16 @@ pub fn is_previewing(cx: &App) -> bool {
   cx.global::<Pictures>().opacity.is_some()
 }
 
-/// Fills the main window, over the background of the theme.
-pub fn background(cx: &App) -> Option<impl IntoElement + use<>> {
-  let pictures = cx.global::<Pictures>();
-  let (_, picture) = pictures.shown.as_ref()?;
+pub(super) fn shown(cx: &App) -> Option<(Uuid, &[Step])> {
+  let (id, steps) = cx.global::<Pictures>().shown.as_ref()?;
+  Some((*id, steps))
+}
+
+/// How much of the picture shows, from 0 to 1.
+pub(super) fn opacity(cx: &App) -> f32 {
   let saved = Settings::get(cx).values().background_img_opacity.0;
-  let opacity = pictures.opacity.unwrap_or(saved).min(100);
-  Some(
-    img(picture.clone()?)
-      .absolute()
-      .inset_0()
-      .size_full()
-      .object_fit(ObjectFit::Cover)
-      .opacity(f32::from(opacity) / 100. * transparency::window(cx)),
-  )
+  let opacity = cx.global::<Pictures>().opacity.unwrap_or(saved).min(100);
+  f32::from(opacity) / 100. * transparency::window(cx)
 }
 
 /// Something to look at in the demo.
@@ -422,8 +559,27 @@ fn hills() -> DynamicImage {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+  use image::{Delay, codecs::gif::GifEncoder};
+
   use super::*;
+
+  /// A GIF of 40 by 20 with one frame for each delay, in milliseconds.
+  pub(in super::super) fn moving_gif(delays: &[u32]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = GifEncoder::new(&mut bytes);
+    for (number, delay) in (0..).zip(delays) {
+      let picture = image::RgbaImage::from_fn(40, 20, |x, y| {
+        image::Rgba([(x * 6) as u8, (y * 12) as u8, number * 40, 255])
+      });
+      let delay = Delay::from_numer_denom_ms(*delay, 1);
+      encoder
+        .encode_frame(Frame::from_parts(picture, 0, 0, delay))
+        .unwrap();
+    }
+    drop(encoder);
+    bytes
+  }
 
   #[test]
   fn the_thumbnail_is_the_middle_of_the_picture() {
@@ -449,11 +605,96 @@ mod tests {
     std::fs::remove_file(&original).unwrap();
     std::fs::write(folder.path().join("BgImages/notes.txt"), "").unwrap();
     assert_eq!(store.ids(), Ok(vec![second, first]));
-    assert_eq!(store.read(first).unwrap().width(), 40);
+    assert_eq!(store.read(first).unwrap().still().unwrap().width(), 40);
 
     store.remove(first).unwrap();
     assert_eq!(store.ids(), Ok(vec![second]));
     assert!(store.read(first).is_err());
+  }
+
+  #[test]
+  fn a_moving_gif_is_kept_as_it_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let original = folder.path().join("cat.gif");
+    let bytes = moving_gif(&[100, 100]);
+    std::fs::write(&original, &bytes).unwrap();
+    let pictures = folder.path().join("BgImages");
+    let store = Store::Folder(pictures.clone());
+
+    let id = store.add(&original).unwrap();
+    let kept = file(&pictures, id, "gif");
+    assert_eq!(std::fs::read(&kept).unwrap(), bytes);
+    assert_eq!(store.ids(), Ok(vec![id]));
+    assert!(matches!(store.read(id), Ok(Original::Moving(read)) if read == bytes));
+
+    store.remove(id).unwrap();
+    assert!(!kept.exists());
+    assert_eq!(store.ids(), Ok(Vec::new()));
+  }
+
+  #[test]
+  fn a_gif_with_one_frame_becomes_a_png() {
+    let folder = tempfile::tempdir().unwrap();
+    let original = folder.path().join("still.gif");
+    std::fs::write(&original, moving_gif(&[100])).unwrap();
+    let pictures = folder.path().join("BgImages");
+    let store = Store::Folder(pictures.clone());
+
+    let id = store.add(&original).unwrap();
+    assert!(file(&pictures, id, "png").exists());
+    assert!(!file(&pictures, id, "gif").exists());
+  }
+
+  #[test]
+  fn all_frames_together_stay_within_the_budget() {
+    for (width, height, frames) in [
+      (1920, 1080, 200),
+      (800, 600, 5_000),
+      (3840, 2160, 3),
+      (65_535, 1, 100_000),
+    ] {
+      let (reduced_width, reduced_height) =
+        frame_size(width, height, frames, ANIMATION_BYTES);
+      let frame = u64::from(reduced_width) * u64::from(reduced_height) * 4;
+      assert!(reduced_width >= 1 && reduced_height >= 1);
+      assert!(reduced_width <= width.min(LARGEST) && reduced_height <= height);
+      // A side that is already 1 leaves the rest to how many frames are kept.
+      assert!(frame * frames <= ANIMATION_BYTES || reduced_height == 1);
+    }
+    let size = |width, height, frames| frame_size(width, height, frames, ANIMATION_BYTES);
+    assert_eq!(size(320, 240, 20), (320, 240));
+    assert_eq!(size(8000, 4000, 1), (3840, 1920));
+  }
+
+  #[test]
+  fn a_gif_over_the_budget_is_reduced_and_keeps_every_frame() {
+    let gif = moving_gif(&[100, 100, 100]);
+    let size = |budget| {
+      let steps = animation(&gif, budget).unwrap();
+      assert_eq!(steps.len(), 3);
+      let bytes = |step: &Step| step.picture.as_bytes(0).unwrap().len();
+      steps.iter().map(bytes).sum::<usize>()
+    };
+    let whole = 40 * 20 * 4 * 3;
+    assert_eq!(size(whole), whole as usize);
+    // Half of each side.
+    assert_eq!(size(whole / 4), whole as usize / 4);
+  }
+
+  #[test]
+  fn delays_that_are_too_fast_are_slowed_as_in_browsers() {
+    let steps = animation(&moving_gif(&[0, 10, 20]), ANIMATION_BYTES).unwrap();
+    let lasts: Vec<_> = steps.iter().map(|step| step.lasts.as_millis()).collect();
+    assert_eq!(lasts, [100, 100, 20]);
+  }
+
+  #[test]
+  fn a_gif_that_is_cut_off_keeps_its_first_frames() {
+    let whole = moving_gif(&[100, 100, 100]);
+    // In the middle of the third frame.
+    let cut = (moving_gif(&[100, 100]).len() + whole.len()) / 2;
+    let steps = animation(&whole[..cut], ANIMATION_BYTES).unwrap();
+    assert_eq!(steps.len(), 2);
   }
 
   #[test]
@@ -470,6 +711,8 @@ mod tests {
   fn only_names_that_1_x_gives_are_pictures() {
     let id = Uuid::now_v7();
     assert_eq!(id_of(&format!("bg-img-{id}.png")), Some(id));
+    assert_eq!(id_of(&format!("bg-img-{id}.gif")), Some(id));
+    assert_eq!(id_of(&format!("bg-img-{id}.txt")), None);
     for name in ["bg-img-.png", "bg-img-../../secret.png", "photo.png"] {
       assert_eq!(id_of(name), None);
     }

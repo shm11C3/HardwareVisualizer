@@ -212,6 +212,10 @@ onto another one moves it there. What a hidden panel shows is not read.
 "Monitor" shows only the graph, with the current values in large type above it. A click on one hides its
 line. One graph or one per line, the power graph and the margin are changed there as well.
 
+The background picture can be a GIF. A GIF that moves is kept as it is beside the PNG files, its decoded
+frames take at most 64 MiB, so a long or large one is shown at a lower resolution, and it plays only while
+the window is visible. With animations turned off in the system it shows its first frame.
+
 The mini monitor replaces the compact view of 1.x: a window with only three rows of readings, which keeps its
 own size and place and is open again after a restart. Escape brings the usual window back. Making the usual
 window small, or just low, shows the same rows. The live charts move at a constant speed, two seconds behind the numbers. With
