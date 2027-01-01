@@ -289,8 +289,9 @@ Decision:
 
 - A button on Performance opens the mini monitor: a window with only the readings of
   CPU, RAM and GPU, which remembers its own size and place. The usual window closes
-  meanwhile and returns where it was, with the button in the mini monitor, Escape or a
-  shortcut to another screen.
+  meanwhile and returns where it was, with the arrow at the upper left of the mini
+  monitor, Escape or the shortcut of any screen. At first it was an icon for
+  enlarging at the lower right, which did not look like a way back.
 - It is open again after a restart, as the expanded Compact of 1.x was, under the same
   key `performanceCompactExpanded`. A stored Compact view that was not expanded opens
   Panels.

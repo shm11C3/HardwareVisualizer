@@ -61,13 +61,13 @@ pub fn open_button(cx: &App) -> impl IntoElement + use<> {
     .on_click(|_, window, cx| main_window::set_mini(true, window, cx))
 }
 
-fn leave_button(cx: &App) -> impl IntoElement + use<> {
+fn leave_button(is_large: bool, cx: &App) -> impl IntoElement + use<> {
   let label = t(cx, Text::LeaveMiniMonitor);
   Button::new("leave-mini-monitor")
     .ghost()
-    .xsmall()
-    .icon(gpui_component::Icon::default().path(Icon::Enlarge.path()))
-    .tooltip(label)
+    .when(!is_large, |button| button.small())
+    .icon(gpui_component::Icon::default().path("icons/arrow-left.svg"))
+    .tooltip(format!("{label} (Esc)"))
     .accessibility_label(label)
     .on_click(|_, window, cx| main_window::set_mini(false, window, cx))
 }
@@ -82,11 +82,8 @@ pub fn readings(
   let live = entity.read(cx);
   let palette = Palette::get(cx);
   let unit = Settings::get(cx).values().temperature_unit;
-  let sizes = if window.viewport_size().width >= px(LARGE) {
-    LARGE_SIZES
-  } else {
-    SMALL_SIZES
-  };
+  let is_large = window.viewport_size().width >= px(LARGE);
+  let sizes = if is_large { LARGE_SIZES } else { SMALL_SIZES };
   let gpu = live.gpu();
   let row = |load: Load| {
     let (name, usage, temperature, points) = match load {
@@ -166,15 +163,21 @@ pub fn readings(
     .items_center()
     .gap_3()
     .children(gpu.map(|gpu| gpu_choice(entity, gpu, cx)))
-    .children(is_silent.then(|| note(t(cx, Text::GpuStale), cx).truncate()))
-    .child(div().flex_1())
-    .children(is_mini.then(|| leave_button(cx)));
+    .children(is_silent.then(|| note(t(cx, Text::GpuStale), cx).truncate()));
   div()
     .flex()
     .flex_col()
     .size_full()
     .px_4()
     .py_2()
+    // The arrow itself lines up with the names below it.
+    .children(is_mini.then(|| {
+      div()
+        .flex()
+        .flex_none()
+        .ml(px(-8.))
+        .child(leave_button(is_large, cx))
+    }))
     .children(Load::ALL.into_iter().filter_map(row))
     .child(footer)
 }
