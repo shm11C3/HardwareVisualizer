@@ -1,7 +1,7 @@
 //! This machine: Core's collector, the archive workers, and one-off reads.
 
 use std::{
-  collections::HashMap,
+  collections::{HashMap, HashSet},
   path::{Path, PathBuf},
   sync::{Arc, Mutex},
   time::Duration,
@@ -22,7 +22,7 @@ use hardviz_core::{
   },
   platform::{
     factory::PlatformFactory,
-    process_executable::{IconPixels, executable_icon},
+    process_executable::{IconPixels, ProcessKey, app_files, app_icons, executable_icon},
     traits::Platform as CorePlatform,
   },
   providers::{
@@ -51,8 +51,8 @@ use hardviz_persistence::{
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 use super::{
-  AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes,
-  StorageCheck, StorageHealth, Unread, UnusableBackup,
+  AppHistory, Cooling, Cpu, CpuTemperatures, FoundIcons, MemoryBytes, Platform,
+  Processes, StorageCheck, StorageHealth, Unread, UnusableBackup,
   database::{self, HistoryProblem, RestoreEnd, SetAside},
   old_copy::{self, OldCopy},
 };
@@ -757,6 +757,20 @@ pub async fn blocking<T: Send + 'static>(
   tokio::task::spawn_blocking(read)
     .await
     .map_err(|e| e.to_string())?
+}
+
+pub async fn process_icons(
+  processes: Vec<ProcessKey>,
+  known: HashSet<PathBuf>,
+  size: u32,
+) -> Result<FoundIcons, String> {
+  blocking(move || {
+    let files = app_files(&processes);
+    let new: HashSet<PathBuf> = files.values().cloned().collect();
+    let icons = app_icons(new.difference(&known).cloned().collect(), size);
+    Ok(FoundIcons { files, icons })
+  })
+  .await
 }
 
 fn core_platform() -> Result<Arc<dyn CorePlatform>, String> {

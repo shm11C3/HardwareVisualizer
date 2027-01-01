@@ -19,7 +19,7 @@ pub use old_copy::OldCopy;
 pub use sensors::{Sensors, SetupEnd};
 
 use std::{
-  collections::HashMap,
+  collections::{HashMap, HashSet},
   path::{Path, PathBuf},
   sync::{
     Arc,
@@ -40,7 +40,7 @@ use hardviz_core::{
       MotherboardInfo, NetworkInfo, ProcessInfo, StorageHealthRecord, StorageInfo,
     },
   },
-  platform::process_executable::IconPixels,
+  platform::process_executable::{AppIcon, IconPixels, ProcessKey},
   providers::switchbot_meter::DiscoveredSensor,
 };
 use hardviz_persistence::{
@@ -139,6 +139,15 @@ pub struct MemoryBytes {
 pub struct Processes {
   pub list: Vec<ProcessInfo>,
   pub memory: Option<MemoryBytes>,
+}
+
+/// What was found of the icons of some processes.
+#[derive(Debug, Default)]
+pub struct FoundIcons {
+  /// What stands for the app of a process.
+  pub files: HashMap<ProcessKey, PathBuf>,
+  /// By file, without those that were known before.
+  pub icons: HashMap<PathBuf, AppIcon>,
 }
 
 #[derive(Debug, Clone)]
@@ -779,6 +788,21 @@ impl Backend {
   /// The icons of the apps that have one. The generated apps have none.
   pub fn app_icons(&self, names: Vec<String>) -> Fetch<HashMap<String, IconPixels>> {
     fetch!(self, |machine| machine.app_icons(names), HashMap::new())
+  }
+
+  /// The icons of running processes for a square of `size` pixels, without reading
+  /// those of the files in `known` again.
+  pub fn process_icons(
+    &self,
+    processes: Vec<ProcessKey>,
+    known: HashSet<PathBuf>,
+    size: u32,
+  ) -> Fetch<FoundIcons> {
+    fetch!(
+      self,
+      |_machine| machine::process_icons(processes, known, size),
+      demo::process_icons(&processes)
+    )
   }
 
   /// The Storage Health Records of every drive over the last `days` days.
