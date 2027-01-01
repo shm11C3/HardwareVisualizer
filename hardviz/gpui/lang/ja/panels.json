@@ -1,0 +1,14 @@
+{
+  "editPanels": "パネルを編集",
+  "editPanelsWithUnseen_other": "パネルを編集（未確認の非表示パネル {{count}} 件）",
+  "doneEditing": "完了",
+  "hiddenPanels": "非表示のパネル:",
+  "showPanel": "{{panel}}を表示",
+  "hidePanel": "{{panel}}を非表示",
+  "reorderPanel": "{{panel}}を並べ替え",
+  "reorderPanelHint": "スペースキーで持ち上げ、矢印キーで移動し、もう一度スペースキーで置きます。Escキーで取り消します。",
+  "panelPickedUp": "{{panel}}: 持ち上げました",
+  "panelPosition": "{{panel}}: {{count}} 件中 {{place}} 番目",
+  "panelPutDown": "{{panel}}: {{count}} 件中 {{place}} 番目に置きました",
+  "panelPutBack": "{{panel}}: 元の位置に戻しました"
+}

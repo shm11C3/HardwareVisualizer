@@ -226,19 +226,17 @@ fn analytics_follow_the_view_of_performance(
 #[gpui::test]
 fn escape_and_the_shortcuts_leave_the_mini_monitor(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
-  app.activate("Button", "Mini monitor");
-  app.follow();
-  app.press("secondary-1");
-  assert!(app.find("Navigation", "HardwareVisualizer").is_none());
-  app.press("escape");
-  app.follow();
-  assert!(app.get("Tab", "Performance").is("selected"));
-
-  app.activate("Button", "Mini monitor");
-  app.follow();
-  app.press("secondary-2");
-  app.follow();
-  assert!(app.get("Tab", "System Specifications").is("selected"));
+  for (keys, screen) in [
+    ("escape", "Performance"),
+    ("secondary-1", "Performance"),
+    ("secondary-2", "System Specifications"),
+  ] {
+    app.activate("Button", "Mini monitor");
+    app.follow();
+    app.press(keys);
+    app.follow();
+    assert!(app.get("Tab", screen).is("selected"), "{keys}");
+  }
 }
 
 #[gpui::test]

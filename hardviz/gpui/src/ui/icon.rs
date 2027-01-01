@@ -95,6 +95,7 @@ icons! {
   Plus => "plus";
   Download => "download-simple";
   Minus => "minus";
+  EyeSlash => "eye-slash";
 }
 
 pub fn icon(icon: Icon, size: impl Into<Pixels>, color: Hsla) -> Svg {

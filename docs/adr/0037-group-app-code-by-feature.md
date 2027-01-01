@@ -150,7 +150,7 @@ Until a feature moves, its code stays where it is. New features start under
   command.
 - Each slice updates the App sections of
   [`docs/architecture/backend.md`](../architecture/backend.md) and
-  [`hardviz/app/README.md`](../../hardviz/app/README.md) for what it moves.
+  [`hardviz/app/README.md`](https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/hardviz/app/README.md) for what it moves.
 - Deciding whether code belongs to a feature or a shared module becomes a
   recurring review question. Shared modules need an owner's name; a general
   `common` module would recreate the current problem.

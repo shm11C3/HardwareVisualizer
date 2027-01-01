@@ -9,13 +9,8 @@ lerna-debug.log*
 
 node_modules
 dist
-dist-ssr
 *.local
 coverage
-licenses.json
-
-# Playwright E2E output (captures, reports, traces)
-test-results
 
 # Editor directories and files
 .vscode/*
@@ -37,4 +32,4 @@ test-results
 target
 # cargo-mutants output (docs/development/mutation-testing.md)
 mutants.out*
-hardviz/app/windows/wix/generated/
+packager/windows/wix/generated/

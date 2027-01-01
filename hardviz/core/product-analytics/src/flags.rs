@@ -24,14 +24,9 @@ pub struct PreferenceFacts {
 }
 
 impl PerformanceView {
-  /// Classifies the stored Performance view the way the frontend's
-  /// `normalizePerformanceView` resolves it: the retired `detailed` and
+  /// Classifies the stored Performance view: the retired `detailed` and
   /// `custom` presets are Panels, and anything absent or unknown falls back
   /// to the default, Panels.
-  ///
-  /// `normalizePerformanceView` in
-  /// `hardviz/frontend/src/features/hardware/performance/types/performanceLayout.ts` owns
-  /// this mapping; the two must change together.
   pub fn from_stored(value: Option<&serde_json::Value>) -> Self {
     match value.and_then(serde_json::Value::as_str) {
       Some("compact") => Self::Compact,

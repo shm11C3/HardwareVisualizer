@@ -36,7 +36,7 @@ fn main() {
 }
 
 /// The icon and version Explorer, Task Manager and an installer show, and the
-/// DLL search rule of the shipped app (`hardviz/app/build.rs`): imports resolve
+/// DLL search rule: imports resolve
 /// from System32 only, so a DLL planted beside the executable is not loaded.
 fn describe_windows_executable() {
   const ICON: &str = "assets/icon.ico";

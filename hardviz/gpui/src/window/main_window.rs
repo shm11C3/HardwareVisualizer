@@ -26,7 +26,10 @@ use crate::{
   text::i18n::{Text, t},
   tray::{self, Request},
   update,
-  views::shell::{Shell, ShowUpdate},
+  views::{
+    insights,
+    shell::{Shell, ShowUpdate},
+  },
   window::placement::{self, Place},
 };
 
@@ -418,6 +421,7 @@ fn ask(window: &mut Window, cx: &mut App) {
   history_problem::dismiss(window, cx);
   consent::dismiss(window, cx);
   update::dismiss(window, cx);
+  insights::dismiss(window, cx);
   if window.has_active_dialog(cx) {
     return;
   }
@@ -881,7 +885,7 @@ mod tests {
     let mut app = Interface::open(cx);
     app.press("secondary-3");
     app.activate("Button", "Save as CSV");
-    app.activate("Button", "Fans…");
+    app.activate("Button", "Fans");
     app.window.update(ask);
     app.activate("Button", "Continue in background");
     assert!(!app.is_open());
@@ -889,13 +893,14 @@ mod tests {
     app.settle();
     let mut app = app.reopened();
     app.press("secondary-3");
-    assert!(!app.get("Button", "Fans…").is_enabled());
+    app.activate("Button", "Save as CSV");
+    assert!(!app.get("Button", "Fans").is_enabled());
 
     app
       .window
       .simulate_new_path_selection(|_| Some("chosen.csv".into()));
     app.settle();
-    assert!(app.get("Button", "Fans…").is_enabled());
+    assert!(app.get("Button", "Fans").is_enabled());
     app.get("Status", "Saved: chosen.csv");
   }
 

@@ -6,8 +6,7 @@ license = "GPL-3.0-or-later"
 description = "External Component Setup execution for HardwareVisualizer (status, download, installation and refresh)"
 authors = ["@shm11C3"]
 
-# Tauri-independent like hardviz-core (ADR 0033): no `tauri`, `specta` or
-# `tauri-specta` dependency.
+# No interface toolkit here, as in hardviz-core (ADR 0033).
 
 [lints]
 workspace = true
@@ -21,8 +20,8 @@ hardviz-core = { path = ".." }
 
 [target.'cfg(windows)'.dependencies]
 # Setup (ADR 0024) downloads pinned upstream release assets and extracts
-# module files. The TLS stack mirrors what tauri-plugin-updater already
-# compiles into the App (rustls + ring), so no second TLS implementation
+# module files. The TLS stack is the one that the App already has for its
+# updates (rustls + ring), so no second TLS implementation
 # enters the binary. `rustls` is listed directly for its `ring` provider:
 # with `rustls-no-provider`, reqwest does not pick a provider from crate
 # features, so the setup code installs it explicitly before building the

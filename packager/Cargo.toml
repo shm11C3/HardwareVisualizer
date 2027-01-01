@@ -12,7 +12,7 @@ log = "0.4"
 # What the Tauri CLI signs updates with.
 minisign = "0.10"
 plist = "1"
-# `hardviz/app/windows/wix/main.wxs` is a copy of this version's template.
+# `windows/wix/main.wxs` is a copy of this version's template.
 tauri-bundler = "=2.10.6"
 tauri-utils = "2.10.4"
 toml = "1"

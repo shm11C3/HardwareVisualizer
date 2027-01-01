@@ -454,6 +454,7 @@ mod tests {
   fn process(pid: i32) -> ProcessInfo {
     ProcessInfo {
       pid,
+      start_time: 0,
       name: format!("p{pid}"),
       cpu_usage: 0.0,
       memory_usage: 0.0,

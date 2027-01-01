@@ -272,6 +272,22 @@ impl Interface {
     self.settle();
   }
 
+  /// Drags between two shares of the width of what has this selector.
+  fn drag(&mut self, selector: &'static str, from: f32, to: f32) {
+    self.tree();
+    let bounds = self.window.debug_bounds(selector).unwrap();
+    let [from, to] = [from, to].map(|across| {
+      let x = bounds.left() + bounds.size.width * across;
+      point(x, bounds.center().y)
+    });
+    let (left, none) = (MouseButton::Left, Modifiers::none());
+    self.window.simulate_mouse_move(from, None, none);
+    self.window.simulate_mouse_down(from, left, none);
+    self.window.simulate_mouse_move(to, left, none);
+    self.window.simulate_mouse_up(to, left, none);
+    self.settle();
+  }
+
   /// Clicks at a share of the width of what has this selector. Only for what
   /// also has another way, such as a chart beside a field.
   fn click_at(&mut self, selector: &'static str, across: f32) {

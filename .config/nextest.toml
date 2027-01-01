@@ -11,11 +11,7 @@
 # build and run the DuckDB integration tests. Use --no-default-features to
 # build the SQLite-only fallback (kept until ADR 0025 removes it in v2.0.0).
 #
-# The same isolation lets the App tests run in parallel: the native_dispatch_*
-# integration binaries initialize Core's process-wide `dispatch::init`, and
-# App unit tests resolve app data under a per-test temporary directory.
-#
-# Local: `cargo tauri-test` (workspace), or `cargo nextest run -p <crate>`
+# Local: `cargo ws-test` (workspace), or `cargo nextest run -p <crate>`
 # CI:    `cargo nextest run -p <crate> --profile ci`
 
 [profile.default]

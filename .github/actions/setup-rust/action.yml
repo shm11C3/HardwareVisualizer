@@ -61,7 +61,7 @@ runs:
     # the [profile.*] tables. A profile change therefore kept the old key:
     # main restored an exact match, never saved the rebuilt target/, and
     # every later job recompiled what the change touched (#2957 rebuilt the
-    # bundled DuckDB for 9 minutes in test-tauri). rust-cache folds variables
+    # bundled DuckDB for 9 minutes in one job). rust-cache folds variables
     # whose names start with RUST into its environment hash, so export a hash of
     # the profile tables there. An edit elsewhere in that file leaves the hash
     # alone and keeps the partial restore. Must run before rust-cache.
@@ -94,7 +94,6 @@ runs:
       id: rust-cache
       uses: Swatinem/rust-cache@v2.9.3
       with:
-        # hardviz/app is a member of the root workspace, so it has no target/ of its own.
         workspaces: |
           . -> target
         add-job-id-key: "false"

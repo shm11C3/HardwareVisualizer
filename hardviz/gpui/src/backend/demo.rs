@@ -32,7 +32,10 @@ use hardviz_core::{
       StorageWarningLevel,
     },
   },
-  platform::traits::ElevationAvailability,
+  platform::{
+    process_executable::{AppIcon, ProcessKey},
+    traits::ElevationAvailability,
+  },
   providers::switchbot_meter::DiscoveredSensor,
   utils::formatter::SizeUnit,
 };
@@ -73,8 +76,8 @@ use hardviz_persistence::{
 use serde_json::json;
 
 use super::{
-  AppHistory, Cooling, Cpu, CpuTemperatures, MemoryBytes, Platform, Processes, Sensors,
-  StorageCheck, StorageHealth,
+  AppHistory, Cooling, Cpu, CpuTemperatures, FoundIcons, MemoryBytes, Platform,
+  Processes, Sensors, StorageCheck, StorageHealth,
 };
 use crate::insights::{
   cooling_timeline::{CoolingPeriod, Fan, Load, Timeline, local_time},
@@ -465,6 +468,63 @@ const SIBLINGS: [(&str, f32, Option<f32>, f32); 4] = [
   ("chat.exe", 0.01, Some(0.), 180.),
 ];
 
+/// The color and the white shape of the icons. The other processes have none.
+const PROCESS_ICONS: [(&str, &str, &str); 9] = [
+  ("game-client.exe", "#7c3aed", "M5 8h6M8 5v6"),
+  (
+    "browser.exe",
+    "#2563eb",
+    "M8 4.5a3.5 3.5 0 1 0 .01 0M4.5 8h7",
+  ),
+  ("video-editor.exe", "#db2777", "M6 5l5 3l-5 3z"),
+  (
+    "code-editor.exe",
+    "#0891b2",
+    "M6.5 5l-3 3l3 3M9.5 5l3 3l-3 3",
+  ),
+  ("chat.exe", "#16a34a", "M4 5h8v5h-5l-2 2v-2h-1z"),
+  (
+    "music-player.exe",
+    "#ea580c",
+    "M6.5 11V5l4.5-1v6M6.5 11a1 1 0 1 1-.01 0M11 10a1 1 0 1 1-.01 0",
+  ),
+  (
+    "file-sync.exe",
+    "#0d9488",
+    "M8 4v7M5.5 6.5l2.5-2.5l2.5 2.5M5 12h6",
+  ),
+  ("mail.exe", "#dc2626", "M4 5h8v6h-8zM4 5l4 3.5l4-3.5"),
+  (
+    "terminal.exe",
+    "#475569",
+    "M4.5 5.5l2.5 2.5l-2.5 2.5M8.5 11h3",
+  ),
+];
+
+fn process_pid(index: usize) -> i32 {
+  1_204 + index as i32 * 772
+}
+
+pub fn process_icons(asked: &[ProcessKey]) -> FoundIcons {
+  let mut found = FoundIcons::default();
+  for (index, (name, ..)) in PROCESSES.iter().chain(&SIBLINGS).enumerate() {
+    let key = (process_pid(index) as u32, 0);
+    let drawn = PROCESS_ICONS.iter().find(|(app, ..)| app == name);
+    let Some((_, color, shape)) = drawn.filter(|_| asked.contains(&key)) else {
+      continue;
+    };
+    let icon = format!(
+      r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+        <rect width="16" height="16" rx="3.5" fill="{color}"/>
+        <path d="{shape}" fill="none" stroke="white" stroke-width="1.4"
+          stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+    );
+    found.files.insert(key, name.into());
+    found.icons.insert(name.into(), AppIcon::Svg(icon.into()));
+  }
+  found
+}
+
 pub fn processes() -> Processes {
   let time = crate::clock::now().timestamp();
   let now = moment(time);
@@ -475,7 +535,8 @@ pub fn processes() -> Processes {
     .map(|(index, (name, cpu, gpu, memory))| {
       let jitter = 1. + 0.2 * wave((time % 1_000) as f32, index as f32);
       ProcessInfo {
-        pid: 1_204 + index as i32 * 772,
+        pid: process_pid(index),
+        start_time: 0,
         name: (*name).into(),
         cpu_usage: (now.cpu * cpu * jitter * 10.).round() / 10.,
         memory_usage: *memory,

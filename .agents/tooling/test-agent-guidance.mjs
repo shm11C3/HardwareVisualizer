@@ -223,17 +223,6 @@ expectFailure(
   "contains a personal absolute path (Windows)",
 );
 
-expectFailure(
-  "stale binding regeneration command",
-  {
-    "CONTRIBUTING.md": read("CONTRIBUTING.md").replace(
-      "npm run tauri:dev",
-      "npm run tauri dev",
-    ),
-  },
-  "CONTRIBUTING.md uses npm run tauri dev instead of npm run tauri:dev",
-);
-
 function expectTouchedFailure(name, touchedPaths, overrides, expectedText) {
   const result = spawnSync(
     process.execPath,

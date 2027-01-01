@@ -235,10 +235,10 @@ what is new. This revision applies to v2.0.0 only; 1.x keeps the decisions above
 
 Decision:
 
-- A Panels menu lists every panel with a checkbox, and with buttons that move it up
+- _Superseded by the next revision:_ a Panels menu lists every panel with a checkbox, and with buttons that move it up
   or down. It also restores the default layout. There is no edit mode and no strip
   of hidden panels.
-- A panel is moved at any time by dragging its heading onto another panel, whose
+- _Superseded by the next revision:_ a panel is moved at any time by dragging its heading onto another panel, whose
   place it takes. The buttons in the menu do the same with the keyboard.
 - The width of the window decides between one and two columns. The stored column
   count is not used, and a single column in a wide window goes away.
@@ -247,8 +247,7 @@ Decision:
   folded group is not read. One Power panel shows the current watts and the graph
   together.
 - A new installation shows every panel. A panel that an update adds arrives hidden
-  and is marked as new in the menu, and the button carries a mark until the menu has
-  been opened.
+  and is new until the user has seen it among the hidden panels.
 - The order and the hidden panels of 1.x carry over. The Sensors panel takes the
   place of the first of its three sources that was on screen, and the groups of the
   others start folded, so that nothing is read that the user had hidden. v2.0.0
@@ -257,6 +256,32 @@ Decision:
 A hidden panel still costs nothing: it is not drawn, and what only it shows is not
 read. The exception is the amount of memory in use, which the RAM card shows. It is
 read without the process list while the Live Process Table is hidden.
+
+## Revision: v2.0.0 keeps the edit mode of 1.x
+
+Reason: after v2.0.0-alpha.1 the maintainer decided on 2027-01-01 that showing, hiding
+and ordering the panels works as in 1.x. This replaces the Panels menu and the dragging
+of headings from the revision above. The rest of it stays.
+
+Decision:
+
+- "Edit panels" turns the edit mode on and "Done" turns it off. Only then does each
+  panel have a button that hides it and a grip, and only then is there a strip with the
+  hidden panels above the others. Another screen turns it off as well.
+- The button counts the panels that an update added and that the user has not seen in
+  the strip.
+- A panel is dragged by its grip. It follows the pointer and the others make room before
+  it is released. Space on the grip picks it up for the arrow keys, Space puts it down
+  and Escape cancels.
+- A panel that is moved up or down in two columns moves only the panels of its own
+  column, and one that is moved to the other column changes places with the panel there.
+  1.x moved everything between the two places one further, so that the others crossed
+  from column to column.
+- The controls of the edit mode are in the heading of every panel at the same height. 1.x
+  put them above the list of processes, which then began lower than the panel beside it.
+  They take the place of the search, the grouping and the button that enlarges the list,
+  which come back with "Done".
+- The menu could restore the default layout. 1.x has no such control, so it goes away.
 
 ## Revision: Monitor shows the values and holds its options in v2.0.0
 
@@ -289,8 +314,9 @@ Decision:
 
 - A button on Performance opens the mini monitor: a window with only the readings of
   CPU, RAM and GPU, which remembers its own size and place. The usual window closes
-  meanwhile and returns where it was, with the button in the mini monitor, Escape or a
-  shortcut to another screen.
+  meanwhile and returns where it was, with the arrow at the upper left of the mini
+  monitor, Escape or the shortcut of any screen. At first it was an icon for
+  enlarging at the lower right, which did not look like a way back.
 - It is open again after a restart, as the expanded Compact of 1.x was, under the same
   key `performanceCompactExpanded`. A stored Compact view that was not expanded opens
   Panels.

@@ -1,13 +1,13 @@
 # hardviz-core
 
-Tauri-independent core crate for HardwareVisualizer.
+The core crate of HardwareVisualizer, without an interface.
 
 `hardviz-core` (library name `hardviz_core`) owns sensor collection, the
 in-process event bus, and Core-consumed settings. It is the lower half of
 the Core / App split introduced by [#1402][issue-1402]: everything that does
-not need a Tauri context lives here or in a feature crate in a subdirectory
-of `hardviz/core/`, and the Tauri app crate ([`hardviz/app/`](../app)) depends
-on them via path dependencies.
+not need an interface lives here or in a feature crate in a subdirectory
+of `hardviz/core/`, and the app crate ([`hardviz/gpui/`](../gpui/README.md))
+depends on them via path dependencies.
 
 [ADR 0033](../../docs/adr/0033-split-core-into-base-and-feature-crates.md)
 makes this crate the base that the feature crates depend on. It must not
@@ -35,14 +35,13 @@ execution in [`hardviz-component-setup`](component-setup/README.md).
 
 These rules are enforced by structure, not by review:
 
-1. **No `tauri` dependency.** No crate under `hardviz/core/` lists a `tauri*` or
-   `specta*` dependency, so any `use tauri::*;` in Core fails to compile.
-   [`tests/tauri_independence.rs`](tests/tauri_independence.rs) rejects such a
-   direct dependency, which Cargo itself would accept.
-2. **No `window.emit(...)` in Core.** Emitting a Tauri event needs the `tauri`
-   crate, which rule 1 keeps out. Core publishes `MetricsSnapshot` to
-   `EventBus`. Translating a snapshot into a Tauri event is an App-side
-   concern (`hardviz/app/src/adapters/window.rs`).
+1. **No interface dependency.** No crate under `hardviz/core/` depends on GPUI or
+   lists a `tauri*` or `specta*` dependency.
+   [`tests/tauri_independence.rs`](tests/tauri_independence.rs) rejects the
+   last two, which Cargo itself would accept.
+2. **Core does not know who listens.** It publishes `MetricsSnapshot` to
+   `EventBus`. Showing a snapshot is the concern of the App
+   (`hardviz/gpui/src/monitoring/live.rs`).
 3. **No dependency on a feature crate.** `hardviz/core/Cargo.toml` lists no
    other workspace crate, so a feature crate can depend on Core without a
    cycle. Persistence's own rules, including that it never shares state with
@@ -55,7 +54,7 @@ These rules are enforced by structure, not by review:
    document the App's single writer holds, so App-owned keys survive and the
    two owners cannot overwrite each other (#2538).
 5. **Presentation lives in App.** Core stores temperatures in °C; conversion
-   to °F is done in the App-side adapter, not in the collector.
+   to °F is done in the App, not in the collector.
 
 ## Module layout
 
@@ -158,8 +157,8 @@ macOS providers:
 - `macos/smart.rs` reads SMART data through `smartctl`, including diskutil
   candidate fallback.
 
-Provider modules should stay below Core. App code should call Core APIs or App
-services instead of reaching into providers directly.
+Provider modules should stay below Core. App code should call Core APIs
+instead of reaching into providers directly.
 
 ## Build & test
 
@@ -169,7 +168,7 @@ services instead of reaching into providers directly.
 # Build only the core crate
 cargo build -p hardviz-core
 
-# Run Core tests without spinning up a Tauri runtime (CI parity)
+# Run the Core tests, as CI does
 cargo nextest run -p hardviz-core
 ```
 
@@ -181,8 +180,8 @@ the [`hardviz-component-setup`](component-setup/README.md) tests. The
 with `cargo install cargo-nextest --locked`. Plain `cargo test -p hardviz-core`
 still works as a fallback.
 
-Core is also covered by the workspace-wide `cargo tauri-fmt` /
-`cargo tauri-lint` / `cargo tauri-test` aliases defined in
+Core is also covered by the workspace-wide aliases `cargo ws-lint` and
+`cargo ws-test`, defined in
 `.cargo/config.toml` at the repository root.
 
 ## Relationship to the App crate
@@ -193,12 +192,10 @@ hardviz-core (this crate)
     │  ├─ exposes HistoryStore read API
     │  └─ exposes SystemMonitorController
     ▼
-hardviz/app/ (App)
-    ├─ adapters::window   ─ subscribes to EventBus, emits HardwareMonitorUpdate
-    ├─ adapters::tray     ─ subscribes to EventBus, updates tray widget output
-    ├─ commands::*        ─ thin delegation to Core API + Tauri input/output
-    ├─ app::startup       ─ wires Core setup + DB preflight error dialog flow
-    └─ workers::*         ─ owns Core controller / adapter handles for shutdown
+hardviz/gpui/ (App)
+    ├─ backend::machine   ─ starts Core, reads from it, ends it at shutdown
+    ├─ monitoring::live   ─ subscribes to EventBus, holds the current readings
+    └─ views, tray        ─ show them
 ```
 
 ## References
@@ -206,4 +203,4 @@ hardviz/app/ (App)
 - Epic: [#1402 — split backend into Tauri-independent Core and thin App
 adapters][issue-1402]
 - Architecture: [`docs/architecture/backend.md`](../../docs/architecture/backend.md)
-- App crate: [`hardviz/app/README.md`](../app/README.md)
+- App crate: [`hardviz/gpui/README.md`](../gpui/README.md)

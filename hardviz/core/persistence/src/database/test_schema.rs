@@ -8,12 +8,9 @@
 //! schema and keep passing.
 //!
 //! The DDL still lives here rather than being read from the migration set
-//! itself: the migrations are owned by App
-//! (`hardviz/app/src/database/migration.rs`), which depends
-//! on Core rather than the other way round. `hardviz/app`'s own
-//! `shipped_migrations_*` tests are what pin these definitions to the
-//! real ones - they apply the actual migration set and insert against the
-//! result.
+//! itself, which belongs to the App of 1.x. The tests in
+//! `tests/sqlite_migrations/` apply that set and insert against the result; they
+//! do not compare it with these definitions.
 
 /// `DATA_ARCHIVE` as the cooling queries read it: the columns migrations
 /// 1, 9 and 10 leave behind. Deliberately not the full archive table -

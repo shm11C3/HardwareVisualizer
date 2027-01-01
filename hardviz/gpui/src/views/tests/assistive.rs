@@ -150,8 +150,9 @@ fn performance_and_specifications_can_be_used(cx: &mut TestAppContext) {
     app.activate("Tab", tab);
     check(&mut app, tab);
   }
-  app.activate("Button", "Panels");
-  check(&mut app, "the menu of the panels");
+  app.activate("Button", "Edit panels");
+  app.activate("Button", "Hide Network");
+  check(&mut app, "the edit mode of the panels");
 }
 
 /// They have no control of their own, so only their text can tell them.
@@ -208,9 +209,12 @@ fn insights_can_be_used(cx: &mut TestAppContext) {
       check(&mut app, "the activities of an app");
     }
   }
-  app.activate("Button", "Save as CSV");
-  app.activate("Button", "Dates and times");
-  check(&mut app, "the form for a period");
+  for opener in ["Save as CSV", "Enlarge CPU Usage"] {
+    app.activate("Button", opener);
+    check(&mut app, opener);
+    app.press("escape");
+    app.wait(Duration::from_secs(1));
+  }
 }
 
 #[gpui::test]
@@ -315,7 +319,8 @@ fn failures_are_announced(cx: &mut TestAppContext) {
   app.press("escape");
 
   app.press("secondary-3");
-  app.activate("Button", "Dates and times");
+  app.focus("TextInput", "From");
+  app.press("secondary-a");
   app.type_text("tomorrow");
   app.press("enter");
   let failures = app.names("Status");

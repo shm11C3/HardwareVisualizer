@@ -22,7 +22,8 @@ use super::{
 use crate::{
   appearance::{
     burn_in::{self, BurnInShift},
-    motion, pictures,
+    motion,
+    playback::Background,
     theme::{self, Palette},
     transparency,
   },
@@ -123,6 +124,7 @@ pub struct Shell {
   insights: Entity<Insights>,
   settings: Entity<SettingsView>,
   burn_in: Entity<BurnInShift>,
+  background: Entity<Background>,
 }
 
 pub fn bind_keys(cx: &mut App) {
@@ -172,6 +174,7 @@ impl Shell {
       cx.new(|cx| SettingsView::new(live.clone(), inventory.clone(), window, cx));
     let burn_in = BurnInShift::new(cx);
     cx.observe(&burn_in, |_, _, cx| cx.notify()).detach();
+    let background = cx.new(|cx| Background::new(window, cx));
     let focus = cx.focus_handle();
     focus.focus(window, cx);
 
@@ -216,6 +219,7 @@ impl Shell {
       insights,
       settings,
       burn_in,
+      background,
     };
     shell.sync_visibility(window, cx);
     // A window that opens again shows what was already counted.
@@ -227,18 +231,22 @@ impl Shell {
   }
 
   fn show(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
-    if self.screen == screen {
-      return;
-    }
+    let is_shown = self.screen == screen;
     if self.is_mini {
-      screen.record(cx);
+      if !is_shown {
+        screen.record(cx);
+      }
       main_window::reopen(window, cx, |state| {
         state.set_mini(false);
         state.screen = screen;
       });
       return;
     }
+    if is_shown {
+      return;
+    }
     self.screen = screen;
+    self.performance.update(cx, |view, cx| view.leave(cx));
     self.specifications.update(cx, |view, _| view.leave());
     self.settings.update(cx, |view, _| view.leave());
     ViewState::update(cx, |state| {
@@ -653,9 +661,6 @@ impl Render for Shell {
           this
             .performance
             .update(cx, |view, cx| view.leave_enlarged(window, cx));
-          this
-            .insights
-            .update(cx, |view, cx| view.leave_enlarged(window, cx));
         }
       }))
       .relative()
@@ -663,7 +668,7 @@ impl Render for Shell {
       .overflow_hidden()
       .text_color(palette.foreground)
       .child(theme::backdrop(cx))
-      .children(pictures::background(cx))
+      .child(self.background.clone())
       .child(
         canvas(
           |_, _, _| (),

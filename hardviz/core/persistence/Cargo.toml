@@ -6,8 +6,7 @@ license = "GPL-3.0-or-later"
 description = "SQLite and DuckDB persistence for HardwareVisualizer (Hardware Archive, Storage Health Record, cooling rollups)"
 authors = ["@shm11C3"]
 
-# Tauri-independent like hardviz-core (ADR 0033): no `tauri`, `specta` or
-# `tauri-specta` dependency.
+# No interface toolkit here, as in hardviz-core (ADR 0033).
 
 [lints]
 workspace = true

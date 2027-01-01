@@ -1,9 +1,9 @@
 # HardwareVisualizer on GPUI
 
 The HardwareVisualizer interface rebuilt with [GPUI](https://www.gpui.rs/), running
-`hardviz-core` in the same process instead of behind Tauri and a WebView. It is not shipped yet.
-[#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303) lists what is missing before it
-replaces the Tauri interface in v2.0.0.
+`hardviz-core` in the same process. It replaces the Tauri and React interface of 1.x in v2.0.0
+([ADR 0038](../../docs/adr/0038-replace-tauri-and-react-with-gpui.md)), and
+[#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303) lists what is missing before that.
 
 ## Run
 
@@ -12,8 +12,8 @@ cargo run -p hardviz-gpui                        # this machine, development dat
 cargo run -p hardviz-gpui --release -- --demo    # generated data, nothing is read or saved
 ```
 
-The first build takes several minutes, mostly DuckDB. On Ubuntu it needs `libx11-xcb-dev` and
-`libxkbcommon-x11-dev` besides the packages Tauri needs.
+The first build takes several minutes, mostly DuckDB. [CONTRIBUTING](../../CONTRIBUTING.md#setup)
+lists the libraries it needs on Ubuntu.
 
 It was developed on Windows. On virtual machines it also ran on macOS 26 (Apple Silicon), Ubuntu
 22.04 and Ubuntu 24.04. On Ubuntu 22.04 with X11 and no GPU driver the window stays black; start it
@@ -59,7 +59,7 @@ that protection off.
 
 A release build uses the settings and the history of the installed HardwareVisualizer. When that app
 is running, starting this one only brings its window forward. A debug build uses the
-`HardwareVisualizerDev` folder, which it shares with `cargo tauri dev`.
+`HardwareVisualizerDev` folder, as a development build of 1.x does.
 
 When the history format of `main` is newer than that of the installed app, a release build upgrades the
 history, and the installed app can no longer open it. The history from before stays beside it as
@@ -220,15 +220,22 @@ PawnIO, a button leads there.
 | Insights: Storage     | The health, wear and writes of each drive, how full each volume was, and where the recent trend leads                     |
 | Settings              | General, appearance, history, sensors, privacy and About on one page, with the licenses and the compatibility report      |
 
-"Panels" on Performance shows, hides and orders what is below the cards. Dragging the heading of a panel
-onto another one moves it there. What a hidden panel shows is not read.
+"Edit panels" on Performance hides, shows and orders what is below the cards, as in 1.x. While it is on, each
+panel has a button to hide it and a grip to drag it by, and the hidden panels are in a strip above. With the
+keyboard, Space on the grip picks a panel up, the arrow keys move it, Space puts it down and Escape cancels.
+What a hidden panel shows is not read.
 
 "Monitor" shows only the graph, with the current values in large type above it. A click on one hides its
 line. One graph or one per line, the power graph and the margin are changed there as well.
 
+The background picture can be a GIF. A GIF that moves is kept as it is beside the PNG files, its decoded
+frames take at most 64 MiB, so a long or large one is shown at a lower resolution, and it plays only while
+the window is visible. With animations turned off in the system it shows its first frame.
+
 The mini monitor replaces the compact view of 1.x: a window with only three rows of readings, which keeps its
-own size and place and is open again after a restart. Escape brings the usual window back. Making the usual
-window small, or just low, shows the same rows. The live charts move at a constant speed, two seconds behind the numbers. With
+own size and place and is open again after a restart. An arrow at its upper left, Escape and the shortcuts
+of the screens bring the usual window back. Making the usual window small, or just low, shows the same rows. The
+live charts move at a constant speed, two seconds behind the numbers. With
 animations turned off in the system they step once per second instead. `Ctrl+1`, `Ctrl+2`, `Ctrl+3` and `Ctrl+,` switch screens, with `⌘` instead of `Ctrl` on macOS.
 
 `F11` and a button in the side menu turn full screen on and off, on macOS also `⌃⌘F`. The app opens in full

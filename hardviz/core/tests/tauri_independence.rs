@@ -73,7 +73,7 @@ fn core_crates_declare_no_tauri_dependency() {
   );
   assert!(
     violations.is_empty(),
-    "Core crates must stay Tauri-independent (ADR 0033); move these to hardviz/app: {violations:?}"
+    "Core crates must stay Tauri-independent (ADR 0033); remove these: {violations:?}"
   );
 }
 

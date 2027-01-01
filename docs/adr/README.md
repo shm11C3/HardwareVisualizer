@@ -64,3 +64,4 @@ ADR status describes decision maturity, not implementation or release status.
 - [0041 One Period for the Whole Insights History](0041-one-period-for-insights-history.md)
 - [0042 Backup and Restore of the History](0042-backup-and-restore-of-the-history.md)
 - [0043 One Windows Installer, the MSI](0043-one-windows-installer.md)
+- [0044 Live Thread Activity](0044-live-thread-activity.md)

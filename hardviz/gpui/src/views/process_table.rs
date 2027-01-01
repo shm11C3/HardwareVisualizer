@@ -4,11 +4,12 @@ use std::{
   cmp::Ordering,
   collections::{HashMap, HashSet},
   ops::Range,
+  sync::Arc,
 };
 
 use gpui::{
   AnyElement, App, Axis, Context, Div, ElementId, Entity, FontWeight, IntoElement,
-  ParentElement, Render, Role, SharedString, Styled, Subscription,
+  ParentElement, Render, RenderImage, Role, SharedString, Styled, Subscription,
   UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::{
@@ -17,10 +18,12 @@ use gpui_component::{
   scroll::{ScrollableElement, ScrollableMask},
   tooltip::Tooltip,
 };
+use hardviz_core::models::hardware::ProcessInfo;
 use serde::{Deserialize, Serialize};
 
 use crate::{
   appearance::theme::Palette,
+  monitoring::process_icons::ProcessIcons,
   saved::{
     settings::Settings,
     view_state::{self, ViewState},
@@ -30,6 +33,7 @@ use crate::{
     i18n::{Language, Text, message, t},
   },
   ui::{
+    app_icon::app_icon,
     icon::{Icon, icon},
     label::named,
     parts::{expander, numeric, placeholder, reading_cell, sorted_header},
@@ -42,6 +46,10 @@ const SCROLLBAR: f32 = 16.;
 /// Narrowest and widest.
 const SEARCH_WIDTHS: (f32, f32) = (140., 220.);
 const NAME_WIDTH: f32 = 140.;
+const ICON: f32 = 16.;
+const CARET: f32 = 12.;
+/// Between the caret, the icon and the name.
+const GAP: f32 = 6.;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -50,16 +58,18 @@ pub struct Row {
   pub cpu: f32,
   pub gpu: Option<f32>,
   pub memory_mib: f32,
+  pub icon: Option<Arc<RenderImage>>,
 }
 
-impl From<&hardviz_core::models::hardware::ProcessInfo> for Row {
-  fn from(process: &hardviz_core::models::hardware::ProcessInfo) -> Self {
+impl Row {
+  pub fn new(process: &ProcessInfo, icons: &ProcessIcons) -> Self {
     Self {
       pid: process.pid.into(),
       name: process.name.clone().into(),
       cpu: process.cpu_usage,
       gpu: process.gpu_usage,
       memory_mib: process.memory_usage,
+      icon: icons.of(process),
     }
   }
 }
@@ -211,6 +221,7 @@ fn by_app(rows: &[Row]) -> Vec<Entry> {
       .iter()
       .filter_map(|row| row.gpu)
       .reduce(|a, b| a + b);
+    row.icon = members.iter().find_map(|row| row.icon.clone());
     Entry { row, members }
   };
   apps.into_iter().map(total).collect()
@@ -454,7 +465,19 @@ impl ProcessTable {
         let Entry { row, members } = self.visible.get(entry)?;
         let name = row.name.clone();
         if members.is_empty() {
-          let label = div().truncate().child(name.clone());
+          // In the list of apps its icon stands below those of the others.
+          let indent = if ViewState::get(cx).processes_by_app {
+            CARET + GAP
+          } else {
+            0.
+          };
+          let label = div()
+            .flex()
+            .items_center()
+            .gap(px(GAP))
+            .pl(px(indent))
+            .child(app_icon(row.icon.as_ref(), ICON, cx))
+            .child(div().truncate().child(name.clone()));
           return Some(
             element
               .aria_label(name)
@@ -471,8 +494,9 @@ impl ProcessTable {
         let label = div()
           .flex()
           .items_center()
-          .gap_1()
-          .child(icon(symbol, px(12.), palette.muted_foreground))
+          .gap(px(GAP))
+          .child(icon(symbol, px(CARET), palette.muted_foreground))
+          .child(app_icon(row.icon.as_ref(), ICON, cx))
           .child(div().truncate().child(name.clone()))
           .child(
             numeric(format!("×{}", members.len()))
@@ -495,7 +519,7 @@ impl ProcessTable {
       Line::Member(entry, member) => {
         let row = self.visible.get(entry)?.members.get(member)?;
         let label = div()
-          .pl(px(16.))
+          .pl(px(CARET + GAP + ICON + GAP))
           .truncate()
           .text_color(palette.muted_foreground)
           .child(message::member_process(cx, row.pid));
@@ -618,6 +642,7 @@ mod tests {
       cpu,
       gpu,
       memory_mib: 1.,
+      icon: None,
     }
   }
 
@@ -742,6 +767,7 @@ mod tests {
       cpu: 1.5,
       gpu: Some(9.),
       memory_mib: 2_048.,
+      icon: None,
     };
     let other = Row {
       pid: 8,
@@ -749,6 +775,7 @@ mod tests {
       cpu: 2.,
       gpu: None,
       memory_mib: 512.,
+      icon: None,
     };
     let cells = |row: &Row| Column::ALL.iter().map(|c| c.cell(row)).collect::<Vec<_>>();
     assert_eq!(cells(&one), ["Browser", "7", "1.5%", "9%", "2.0 GB"]);

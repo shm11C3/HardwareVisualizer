@@ -25,8 +25,8 @@ sha2 = "0.11.1"
 tokio = { version = "1.52.3", features = ["macros", "rt", "sync", "time"] }
 # The logging macros of hardviz-core expand to `tracing::` paths.
 tracing = "0.1.44"
-# The TLS stack is the rustls + ring one tauri-plugin-updater already compiles
-# in; with `rustls-no-provider` the transport installs the ring provider itself.
+# The TLS stack is the rustls + ring one that the App already has for its
+# updates; with `rustls-no-provider` the transport installs the ring provider itself.
 reqwest = { version = "0.13.3", default-features = false, features = [
     "rustls-no-provider",
     "system-proxy",

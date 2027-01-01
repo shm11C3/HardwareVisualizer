@@ -59,6 +59,5 @@ jobs:
           labels: |
             change:deps
             area:javascript
-            area:frontend
             source:automation
           signoff: false

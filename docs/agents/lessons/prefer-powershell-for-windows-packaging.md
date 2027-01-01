@@ -6,8 +6,8 @@ scope: Windows-only sensor-service build and MSI packaging
 trigger: choosing a language for native Windows packaging orchestration
 failure_signature: a JS wrapper was selected just because the frontend already used Node although the workflow was Windows-only and used PowerShell signing and MSI tools
 root_cause: tool availability was treated as sufficient justification instead of the platform and owning workflow
-guardrail: the sensor-service owner documents PowerShell orchestration and the Windows Tauri hook invokes it directly
-canonical_refs: hardviz/sensor-service/README.md, hardviz/sensor-service/build-bundle.ps1, hardviz/app/tauri.windows.conf.json
+guardrail: the sensor-service owner documents PowerShell orchestration and package.yml invokes it directly
+canonical_refs: hardviz/sensor-service/README.md, hardviz/sensor-service/build-bundle.ps1, .github/workflows/package.yml
 verification: build-bundle.ps1 builds and stages the service; check-msi.ps1 verifies its embedded validator, optional feature and service lifecycle
 evidence: maintainer correction during issue 2508 implementation and the Windows-specific packaging and signing call chain
 revalidate_when: packaging becomes genuinely shared across operating systems or the native signing toolchain changes
@@ -18,7 +18,7 @@ revalidate_when: packaging becomes genuinely shared across operating systems or 
 Choose the language with the workflow owner. The sensor-service bundling step
 builds a Windows executable, prepares WiX inputs and invokes the existing
 PowerShell signer. Keep that orchestration in PowerShell and explicitly check
-native exit codes. Node's presence for the frontend does not justify a second
+native exit codes. Node's presence for other scripts does not justify a second
 wrapper around this Windows-only work; `sh` remains appropriate for shared
 Unix workflows rather than Windows-specific path and signing operations.
 

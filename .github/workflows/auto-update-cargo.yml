@@ -63,6 +63,5 @@ jobs:
           labels: |
             change:deps
             area:core
-            area:tauri
             source:automation
           signoff: false

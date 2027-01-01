@@ -1,11 +1,12 @@
 # HardwareVisualizer Project Guidelines
 
-HardwareVisualizer is a cross-platform Tauri application for inspecting local
-hardware status and history. The frontend is React/TypeScript; the backend is a
-Rust workspace split into a Tauri-independent Core and a Tauri App boundary.
+HardwareVisualizer is a cross-platform desktop application for inspecting local
+hardware status and history. It is a Rust workspace split into Core, which knows
+no interface, and the App with its GPUI interface. Version 1.x has a Tauri and
+React interface, which only the `v1.x` branch holds.
 
-Hooks, lint, and CI enforce the deterministic rules, such as the generated
-bindings, the frontend layer boundaries, PR titles, and guidance consistency.
+Hooks, lint, and CI enforce the deterministic rules, such as PR titles and
+guidance consistency.
 This file keeps the rules that need judgment and links to the owner of the rest.
 
 ## Start With The Decision Sources
@@ -66,8 +67,8 @@ architecturally significant why. Follow the
 [documentation-depth policy](docs/documentation-guide.md#documentation-depth)
 for Design Docs and reference specifications.
 
-Prefer a precise type over a string or bare number: an enum, a newtype, a typed
-error, or a TypeScript union. Never decide behavior by matching a message. When
+Prefer a precise type over a string or bare number: an enum, a newtype, or a
+typed error. Never decide behavior by matching a message. When
 branches select data, such as a chip, model, or parameter set, write them as
 table rows; keep ordered protocol steps, safety gates, and error handling as
 code. See
@@ -76,17 +77,16 @@ code. See
 ## Architecture Boundaries
 
 ```text
-Frontend (`hardviz/frontend/src/`) -> typed Tauri commands
-Tauri App (`hardviz/app/`)         -> commands, services, adapters, lifecycle, wire DTOs
-Core (`hardviz/core/` crates)      -> collector, EventBus, platform, providers, persistence
+App (`hardviz/gpui/`)         -> screens, view state, settings, lifecycle, tray, updates
+Core (`hardviz/core/` crates) -> collector, EventBus, platform, providers, persistence
 OS / vendor APIs, and one authoritative database engine (SQLite or native DuckDB)
 ```
 
-- Core is Tauri-independent and owns hardware facts. The App owns the Tauri
-  runtime, IPC, presentation conversion, and App lifecycle. The frontend owns
-  interaction, frontend state, and views.
-- Core publishes snapshots; App adapters emit Tauri events. Commands stay thin,
-  and OS access stays behind Core platform and provider boundaries.
+- Core does not depend on GPUI and owns hardware facts. The App owns
+  presentation conversion, interaction, views, and its lifecycle.
+- Core publishes snapshots, and `hardviz/gpui/src/backend/` passes them to the
+  screens. Access to hardware stays behind Core platform and provider
+  boundaries.
 - Place a new file with the owner of what it checks, generates, or operates
   on. `.github/scripts/` is only for GitHub Actions plumbing, as its
   [README](.github/scripts/README.md) defines.
@@ -126,7 +126,7 @@ spec being ready does not make a chip decode spec ready.
 
 `CONTRIBUTING.md` lists the development commands. Run the focused checks in
 the scoped `AGENTS.md` first, then the workspace checks (`npm run lint:ci`,
-`npm test`, `cargo tauri-test`) when the blast radius requires them.
+`cargo ws-test`) when the blast radius requires them.
 
 ## Communication And Git
 

@@ -8,7 +8,7 @@ put a file here.
 
 1. A script that checks, generates, or operates on files owned by one area
    lives next to that owner, and CI calls it by that path. For example, the
-   MSI table check lives in `hardviz/app/windows/wix/`, next to the WiX fragment
+   MSI table check lives in `packager/windows/wix/`, next to the WiX fragment
    it verifies.
 2. A developer or diagnostic tool with no single owning area lives under
    `scripts/<area>/` (for example `scripts/diagnostics/` or
@@ -18,7 +18,7 @@ put a file here.
    runs it from there.
 4. Only GitHub Actions plumbing lives here, together with its tests: change
    detection, the merge gate, CI telemetry, cache reporting, release
-   publishing and signing steps, dependency automation, and PR comments.
+   publishing and signing steps.
 
 Every file in this directory must be listed in the index below with its
 consumers. `npm run check:agent-guidance` fails when the directory and the
@@ -31,10 +31,7 @@ directory is the owner.
 Each script lives in the subdirectory of the workflow concern it serves, next
 to its test.
 
-- `ci/`: the merge gate, E2E capture comments, and the E2E CI policy test, for
-  `ci.yml`.
-- `deps/`: Tauri dependency change detection and automated updates, for
-  `ci.yml` and `auto-update-tauri.yml`.
+- `ci/`: the merge gate and the CI policy test, for `ci.yml`.
 - `cache/`: Actions cache inventory, for `ci.yml` and `cache-health.yml`.
 - `ci-telemetry/`: CI telemetry aggregation, its shared schema, and its test,
   for `ci-telemetry.yml` and the `ci-telemetry` action.
@@ -48,27 +45,23 @@ Tests for composite actions live next to the action
 
 ## Index
 
-| Script                                              | Consumers                                          |
-| --------------------------------------------------- | -------------------------------------------------- |
-| `ci/merge-gate.ts`                                  | `ci.yml` merge gate                                |
-| `ci/comment-e2e-captures.sh`                        | `ci.yml`                                           |
-| `ci/test-e2e-ci-policy.mjs`                         | `ci.yml` change detection                          |
-| `deps/tauri-updater.sh`                             | `auto-update-tauri.yml`                            |
-| `deps/check-tauri-deps-changed.ts`                  | `ci.yml` change detection, `auto-update-tauri.yml` |
-| `deps/test-check-tauri-deps-changed.mjs`            | `ci.yml`                                           |
-| `cache/cache-inventory.cjs`                         | `ci.yml`, `cache-health.yml`                       |
-| `cache/test-cache-inventory.cjs`                    | `ci.yml`                                           |
-| `ci-telemetry/aggregate.mts`                        | `ci-telemetry.yml`                                 |
-| `ci-telemetry/cli.mts`                              | CI telemetry scripts                               |
-| `ci-telemetry/markers.mts`                          | CI telemetry scripts                               |
-| `ci-telemetry/record.mts`                           | CI telemetry scripts                               |
-| `ci-telemetry/render.mts`                           | CI telemetry scripts                               |
-| `ci-telemetry/schema.mts`                           | CI telemetry scripts                               |
-| `ci-telemetry/test-ci-telemetry-aggregate.mts`      | `ci.yml`, `ci-telemetry.yml`                       |
-| `release/generate-release-checksums.sh`             | `publish.yml`                                      |
-| `release/sign-codesigntool.ps1`                     | `package.yml` (through `packager/`)                |
-| `release/test-sign-codesigntool.ps1`                | `package.yml`                                      |
-| `release/update-winget-license.mjs`                 | `winget.yml`                                       |
-| `release/test-update-winget-license.mjs`            | `ci.yml`                                           |
-| `release/evaluate-release-vulnerabilities.mjs`      | `ci.yml`, `osv-scan.yml`                           |
-| `release/test-evaluate-release-vulnerabilities.mjs` | `ci.yml`                                           |
+| Script                                              | Consumers                           |
+| --------------------------------------------------- | ----------------------------------- |
+| `ci/merge-gate.ts`                                  | `ci.yml` merge gate                 |
+| `ci/test-ci-policy.mjs`                             | `ci.yml` change detection           |
+| `cache/cache-inventory.cjs`                         | `ci.yml`, `cache-health.yml`        |
+| `cache/test-cache-inventory.cjs`                    | `ci.yml`                            |
+| `ci-telemetry/aggregate.mts`                        | `ci-telemetry.yml`                  |
+| `ci-telemetry/cli.mts`                              | CI telemetry scripts                |
+| `ci-telemetry/markers.mts`                          | CI telemetry scripts                |
+| `ci-telemetry/record.mts`                           | CI telemetry scripts                |
+| `ci-telemetry/render.mts`                           | CI telemetry scripts                |
+| `ci-telemetry/schema.mts`                           | CI telemetry scripts                |
+| `ci-telemetry/test-ci-telemetry-aggregate.mts`      | `ci.yml`, `ci-telemetry.yml`        |
+| `release/generate-release-checksums.sh`             | `publish.yml`                       |
+| `release/sign-codesigntool.ps1`                     | `package.yml` (through `packager/`) |
+| `release/test-sign-codesigntool.ps1`                | `package.yml`                       |
+| `release/update-winget-license.mjs`                 | `winget.yml`                        |
+| `release/test-update-winget-license.mjs`            | `ci.yml`                            |
+| `release/evaluate-release-vulnerabilities.mjs`      | `ci.yml`, `osv-scan.yml`            |
+| `release/test-evaluate-release-vulnerabilities.mjs` | `ci.yml`                            |

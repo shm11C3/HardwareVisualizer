@@ -78,9 +78,8 @@ repository-relative paths that must exist. A superseded lesson points
 
 ## Validation Surfaces
 
-- `PreToolUse` blocks direct edits to generated bindings when the target path
-  can be determined safely, and blocks creating a file under `.github/scripts/`
-  that its README index does not list.
+- `PreToolUse` blocks creating a file under `.github/scripts/` that its README
+  index does not list.
 - `PostToolUse` validates only the touched guidance file's local syntax and
   schema. Cross-file checks are deferred so a new lesson and its index can be
   edited in separate tool calls.
@@ -104,13 +103,11 @@ shared enforcement surface.
 - [Verify the exact sysfs device node](verify-exact-sysfs-device-node.md)
 - [Keep agent guidance aligned with canonical architecture](guidance-follows-canonical-architecture.md)
 - [Persist application preferences through settings](persist-application-preferences-through-settings.md)
-- [Legacy GPU source display preference](legacy-gpu-source-display-preference.md)
 - [Separate environment failures from product regressions](separate-environment-failures.md)
 - [Verify user-visible results](verify-user-visible-results.md)
 - [Preserve clean-room specification gates](preserve-clean-room-spec-gates.md)
 - [Prefer experimental sensor coverage](prefer-experimental-sensor-coverage.md)
 - [Preserve maintainer direction during AI review](preserve-maintainer-direction-during-ai-review.md)
-- [Prevent Tauri dependency version skew](prevent-tauri-dependency-version-skew.md)
 - [Review bundled DuckDB upgrades together](review-bundled-duckdb-upgrades.md)
 - [Keep shared rules agent-neutral](keep-shared-rules-agent-neutral.md)
 - [Make navigation levels explicit](make-navigation-levels-explicit.md)
@@ -124,7 +121,6 @@ shared enforcement surface.
 - [One owner for each stateful sampler](single-owner-for-stateful-samplers.md)
 - [Read id producers before identity UI](read-id-producers-before-identity-ui.md)
 - [Bound bot review loops](bound-bot-review-loops.md)
-- [WebView2 suspension requires hiding the controller](webview2-suspend-requires-hidden-controller.md)
 - [Stabilize performance memory baselines](stabilize-perf-memory-baselines.md)
 - [Separate sensor support from recording coverage](separate-sensor-support-from-recording-coverage.md)
 - [Keep Design Docs focused on decisions](keep-design-docs-focused-on-decisions.md)
@@ -133,20 +129,15 @@ shared enforcement surface.
 - [Place scripts with their owner](place-scripts-with-their-owner.md)
 - [Prefer PowerShell for Windows packaging](prefer-powershell-for-windows-packaging.md)
 - [Authenticate the sensor service through SCM](authenticate-sensor-service-through-scm.md)
-- [Keep tray flyout geometry transient](keep-tray-flyout-geometry-transient.md)
 - [Claim Windows Open before database startup](claim-windows-open-before-database.md)
-- [Prove Biome boundary config with canaries](prove-biome-boundary-config-with-canaries.md)
-- [Coordinate worker restoration with shutdown](coordinate-worker-restoration-with-shutdown.md)
 - [Exclude major upgrades from deferred setup](exclude-major-upgrades-from-deferred-setup.md)
 - [Correct inherited WinGet license metadata](correct-inherited-winget-license-metadata.md)
 - [Keep hardware knowledge out of utils](keep-hardware-knowledge-out-of-utils.md)
 - [Gate on the hardware mechanism, not on the observation](gate-on-hardware-mechanism-not-observation.md)
 - [Prefer types and tables over strings and branches](prefer-types-and-tables-over-strings-and-branches.md)
 
-- [Cache native E2E compilation, not only its driver](cache-native-e2e-compilation.md)
 - [Re-measure before the next slice](remeasure-before-the-next-slice.md)
 
-- [Match macOS native opacity to Transparent UI](macos-native-window-opacity.md)
 - [Audit OS-owned sensor read effects](audit-os-owned-sensor-read-effects.md)
 - [Distinguish indirect display aliases from physical GPUs](distinguish-dxgi-display-aliases.md)
 - [Test Linux providers through their real entry, with captured output](test-linux-providers-through-their-real-entry.md)
