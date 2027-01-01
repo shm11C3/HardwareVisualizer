@@ -22,7 +22,7 @@ const [, prerelease = "0"] =
   })();
 if (Number(prerelease) > 65535) throw new Error(`Too high: ${version}`);
 
-replace("hardviz/gpui/Cargo.toml", /^(?<start>version = )".*"$/m);
+replace("app/gpui/Cargo.toml", /^(?<start>version = )".*"$/m);
 // Without this the builds with `--locked` fail.
 replace(
   "Cargo.lock",

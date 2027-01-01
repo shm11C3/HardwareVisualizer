@@ -43,7 +43,7 @@ jobs:
           BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
         run: |
           for crate in core gpui; do
-            if git diff --quiet "origin/${BASE_REF}...HEAD" -- "hardviz/${crate}/**/*.rs"; then
+            if git diff --quiet "origin/${BASE_REF}...HEAD" -- "app/${crate}/**/*.rs"; then
               echo "${crate}=false" >> "$GITHUB_OUTPUT"
             else
               echo "${crate}=true" >> "$GITHUB_OUTPUT"

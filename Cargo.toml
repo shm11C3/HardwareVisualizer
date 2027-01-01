@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
 members = [
-    "hardviz/core",
-    "hardviz/core/persistence",
-    "hardviz/core/component-setup",
-    "hardviz/core/product-analytics",
-    "hardviz/mcp",
-    "hardviz/gpui",
-    "hardviz/sensor-service",
+    "app/core",
+    "app/core/persistence",
+    "app/core/component-setup",
+    "app/core/product-analytics",
+    "app/mcp",
+    "app/gpui",
+    "app/sensor-service",
 ]
 exclude = ["packager", "perf-monitor"]
 

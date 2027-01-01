@@ -1,7 +1,7 @@
 "area:core":
   - changed-files:
       - any-glob-to-any-file:
-          - "hardviz/core/**"
+          - "app/core/**"
           - "Cargo.toml"
           - "Cargo.lock"
           - "rust-toolchain.toml"

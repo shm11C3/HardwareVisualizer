@@ -10,8 +10,8 @@ Read the matching rule before editing files in its scope. The root and scoped
 | Rule | Scope |
 | --- | --- |
 | [design.md](design.md) | Product, architecture, persistence, monitoring, and UX decisions |
-| [rust.md](rust.md) | `hardviz/core/**`, `hardviz/gpui/**`, `hardviz/mcp/**`, and Rust workspace manifests |
-| [interface.md](interface.md) | Screens, drawing parts, and language files under `hardviz/gpui/` |
+| [rust.md](rust.md) | `app/core/**`, `app/gpui/**`, `app/mcp/**`, and Rust workspace manifests |
+| [interface.md](interface.md) | Screens, drawing parts, and language files under `app/gpui/` |
 | [settings.md](settings.md) | Settings screen and persisted settings ownership |
 | [documentation.md](documentation.md) | Root documentation, `docs/**`, and GitHub Markdown |
 | [clean-room-sensors.md](clean-room-sensors.md) | Sensor specs and PawnIO CPU / Super I/O implementation |

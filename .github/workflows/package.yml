@@ -144,7 +144,7 @@ jobs:
           ES_PASSWORD: ${{ inputs.sign && secrets.ES_PASSWORD || '' }}
           ES_TOTP_SECRET: ${{ inputs.sign && secrets.ES_TOTP_SECRET || '' }}
           CREDENTIAL_ID: ${{ inputs.sign && secrets.CREDENTIAL_ID || '' }}
-        run: ./hardviz/sensor-service/build-bundle.ps1 -BuildProfile $env:PROFILE
+        run: ./app/sensor-service/build-bundle.ps1 -BuildProfile $env:PROFILE
 
       - name: List the licenses
         run: node --experimental-strip-types scripts/licenses/generate-licenses.ts tmp
@@ -229,7 +229,7 @@ jobs:
           ./packager/windows/wix/check-main-template.ps1 $msi.FullName
           ./packager/windows/wix/check-external-component-setup.ps1 $msi.FullName
           ./packager/windows/wix/check-replace-setup.ps1 $msi.FullName
-          ./hardviz/sensor-service/check-msi.ps1 $msi.FullName -VerifyRepair
+          ./app/sensor-service/check-msi.ps1 $msi.FullName -VerifyRepair
 
       - name: Check the macOS app
         if: runner.os == 'macOS'

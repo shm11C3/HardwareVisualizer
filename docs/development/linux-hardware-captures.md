@@ -78,7 +78,7 @@ Archive it on the Linux machine, then convert the archive on any platform:
 ```sh
 tar czf linux-dump.tar.gz -C tmp linux-dump-<UTC time>
 node scripts/diagnostics/linux-capture-to-fixture.mjs linux-dump.tar.gz \
-  hardviz/core/src/providers/linux/testdata/captures/<machine>
+  app/core/src/providers/linux/testdata/captures/<machine>
 ```
 
 [`linux-capture-to-fixture.mjs`](../../scripts/diagnostics/linux-capture-to-fixture.mjs)

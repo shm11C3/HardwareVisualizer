@@ -301,8 +301,8 @@ async function checkRules() {
   const cleanRoomScope =
     parsedByFile.get("clean-room-sensors.md")?.get("scope") ?? "";
   for (const requiredPath of [
-    "hardviz/core/src/providers/windows/pawn_io/**",
-    "hardviz/core/src/platform/windows/sensors.rs",
+    "app/core/src/providers/windows/pawn_io/**",
+    "app/core/src/platform/windows/sensors.rs",
   ]) {
     if (!cleanRoomScope.split(",").includes(requiredPath)) {
       fail(`clean-room scope is missing: ${requiredPath}`);
@@ -828,7 +828,7 @@ async function main() {
 
   const guidanceFiles = [
     "AGENTS.md",
-    "hardviz/core/AGENTS.md",
+    "app/core/AGENTS.md",
     "docs/AGENTS.md",
     "CLAUDE.md",
     "docs/design-principles.md",
