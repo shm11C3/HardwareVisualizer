@@ -872,11 +872,9 @@ async fn a_database_of_the_first_version_upgrades_and_keeps_its_rows() {
   assert!(host_writes_absent);
 
   let mut expected = identities_before;
-  expected.push((
-    "PROCESS_GPU_STATS".to_owned(),
-    "autoincrement".to_owned(),
-    0,
-  ));
+  for added in ["PROCESS_GPU_STATS", "analysis_runs"] {
+    expected.push((added.to_owned(), "autoincrement".to_owned(), 0));
+  }
   expected.sort();
   assert_eq!(identities(&fixture.path), expected);
 

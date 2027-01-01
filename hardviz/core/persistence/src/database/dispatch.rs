@@ -1146,6 +1146,41 @@ pub mod detected_hardware {
   }
 }
 
+/// Saved Analysis Runs (#3216). The rules live in [`crate::analysis_run`].
+pub mod analysis_run {
+  use super::super::native_database::{NativeCancellation, analysis_run as native};
+  use super::*;
+  use crate::analysis_run::{
+    AnalysisRun, AnalysisRunId, AnalysisRunRejection, BenchmarkResult, Recording,
+  };
+
+  pub async fn list() -> Result<Vec<AnalysisRun>, DispatchError> {
+    let database = super::boundary::native().await?;
+    Ok(native::list(&database, NativeCancellation::new()).await?)
+  }
+
+  pub async fn save(recording: Recording) -> Result<AnalysisRunId, DispatchError> {
+    let database = super::boundary::native().await?;
+    Ok(native::save(&database, NativeCancellation::new(), recording).await?)
+  }
+
+  pub async fn save_benchmark_result(
+    id: AnalysisRunId,
+    result: BenchmarkResult,
+  ) -> Result<Result<(), AnalysisRunRejection>, DispatchError> {
+    let database = super::boundary::native().await?;
+    let cancellation = NativeCancellation::new();
+    Ok(native::save_benchmark_result(&database, cancellation, id, result).await?)
+  }
+
+  pub async fn delete(
+    id: AnalysisRunId,
+  ) -> Result<Result<(), AnalysisRunRejection>, DispatchError> {
+    let database = super::boundary::native().await?;
+    Ok(native::delete(&database, NativeCancellation::new(), id).await?)
+  }
+}
+
 /// Hardware Change records (#2543). The rules live in
 /// [`crate::hardware_change`].
 pub mod hardware_change {

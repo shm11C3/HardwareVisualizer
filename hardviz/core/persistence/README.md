@@ -50,6 +50,7 @@ dispatch boundary and lifecycle detail.
 ```text
 hardviz/core/persistence/src/
 ├── lib.rs
+├── analysis_run.rs        ← saved Analysis Runs of Performance Analysis
 ├── archive.rs             ← Hardware Archive writer and cleanup
 ├── archive_data.rs        ← archive row mapping helpers
 ├── archive_export.rs      ← Archive Export: a period of the archive as CSV

@@ -12,7 +12,7 @@ use super::native_database::{
   NativeIdentity, NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 12;
+pub const NATIVE_SCHEMA_VERSION: u32 = 13;
 
 /// The tables of the version 1 baseline, ordered so a table is created after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -72,6 +72,11 @@ const IDENTITIES: &[NativeIdentity] = &[
     column: "id",
     mode: NativeIdentityMode::NativeOnly,
   },
+  NativeIdentity {
+    table: "analysis_runs",
+    column: "id",
+    mode: NativeIdentityMode::NativeOnly,
+  },
 ];
 
 /// Tables that version 1 did not have (ADR 0030). Each one arrives with its
@@ -90,6 +95,8 @@ const NATIVE_ONLY_TABLES: &[&str] = &[
   "PROCESS_GPU_COVERAGE",
   "process_executables",
   "detected_hardware",
+  "analysis_runs",
+  "analysis_benchmark_results",
 ];
 
 /// Version 2 (#2720): per-process GPU usage beside `PROCESS_STATS`.
@@ -174,6 +181,11 @@ const UPGRADES: &[NativeSchemaUpgrade] = &[
     from: 11,
     to: 12,
     sql: DETECTED_HARDWARE_SQL,
+  },
+  NativeSchemaUpgrade {
+    from: 12,
+    to: 13,
+    sql: ANALYSIS_RUNS_SQL,
   },
 ];
 
@@ -359,6 +371,37 @@ CREATE TABLE detected_hardware (
   previous VARCHAR,
   detected_at VARCHAR,
   CHECK ((previous IS NULL) = (detected_at IS NULL))
+);
+";
+
+/// Version 13 (#3216): saved Analysis Runs and the scores of benchmark runs.
+///
+/// `goal` and `source` are the keys in `crate::analysis_run`. `started_at` is UTC
+/// text to the millisecond, so it orders byte-wise. In a result, `NULL` is a value
+/// that nobody stated, which makes two scores incomparable. Ids are never reused,
+/// so a run that was deleted is not mistaken for a later one.
+///
+/// A result refers to its run without a foreign key: DuckDB refuses to delete a
+/// row and the row it references in one transaction.
+const ANALYSIS_RUNS_SQL: &str = "
+CREATE TABLE analysis_runs (
+  id BIGINT PRIMARY KEY,
+  goal VARCHAR NOT NULL,
+  process_name VARCHAR NOT NULL,
+  started_at VARCHAR NOT NULL,
+  duration_ms BIGINT NOT NULL CHECK (duration_ms >= 0)
+);
+CREATE TABLE analysis_benchmark_results (
+  run_id BIGINT PRIMARY KEY,
+  benchmark VARCHAR NOT NULL,
+  version VARCHAR,
+  test VARCHAR,
+  settings VARCHAR,
+  device VARCHAR,
+  score DOUBLE NOT NULL,
+  unit VARCHAR,
+  higher_is_better BOOLEAN NOT NULL,
+  source VARCHAR NOT NULL
 );
 ";
 
@@ -711,7 +754,7 @@ mod tests {
 
   #[test]
   fn every_identity_names_a_declared_table() {
-    assert_eq!(IDENTITIES.len(), 7);
+    assert_eq!(IDENTITIES.len(), 8);
     for identity in IDENTITIES {
       assert!(
         TABLES.contains(&identity.table) || NATIVE_ONLY_TABLES.contains(&identity.table),

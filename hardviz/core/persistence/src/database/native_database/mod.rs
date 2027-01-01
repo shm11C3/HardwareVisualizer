@@ -2,6 +2,7 @@
 //! and writes of each table.
 
 pub mod ambient_archive;
+pub mod analysis_run;
 pub mod archive_export;
 mod archive_sql;
 pub(crate) mod backup;

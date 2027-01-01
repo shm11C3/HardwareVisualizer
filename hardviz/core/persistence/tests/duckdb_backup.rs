@@ -231,13 +231,15 @@ async fn a_backup_brings_the_history_back() {
     &backup,
     "older.hvbackup",
     &format!(
-      "DROP TABLE detected_hardware; \
+      "DROP TABLE analysis_runs; \
+       DROP TABLE analysis_benchmark_results; \
+       DELETE FROM __hv_native_identities WHERE table_name = 'analysis_runs'; \
        UPDATE __hv_native_metadata SET schema_version = {}, \
          source_schema_sha256 = 'another PC', source_rows = 5",
       last.from
     ),
   );
-  assert!(last.sql.contains("detected_hardware"));
+  assert!(last.sql.contains("analysis_runs"));
   let mut permissions = std::fs::metadata(&older).unwrap().permissions();
   permissions.set_readonly(true);
   std::fs::set_permissions(&older, permissions).unwrap();
