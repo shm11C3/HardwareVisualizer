@@ -97,11 +97,21 @@ impl Launcher {
       return Some(Closeness::Name);
     }
     let folder = file?.parent()?;
-    let is_own = APP_ROOTS
-      .iter()
-      .any(|root| folder != Path::new(root) && folder.starts_with(root));
-    (is_own && executable.parent() == Some(folder)).then_some(Closeness::Folder)
+    (is_of_one_app(folder) && executable.parent() == Some(folder))
+      .then_some(Closeness::Folder)
   }
+}
+
+/// Whether all programs in `folder` belong to the same app. Not so for the folders
+/// that packages share, such as `/usr/lib/x86_64-linux-gnu/libexec`, or for the tools
+/// in `/usr/lib/jvm/java/bin`.
+fn is_of_one_app(folder: &Path) -> bool {
+  let is_below = |root: &str| folder != Path::new(root) && folder.starts_with(root);
+  let name = folder.file_name().and_then(OsStr::to_str);
+  APP_ROOTS.iter().any(|root| is_below(root))
+    && name.is_some_and(|name| {
+      !["bin", "sbin", "libexec"].contains(&name) && !name.contains("-linux-")
+    })
 }
 
 /// What the entries say, those of the first data folder first. An entry hides those
@@ -230,6 +240,11 @@ fn icon_file(icon: &str, data: &[PathBuf]) -> Option<PathBuf> {
   if Path::new(icon).is_absolute() {
     return Some(icon.into());
   }
+  // A name should have no ending, but some entries give one.
+  let name = [".png", ".svg"]
+    .iter()
+    .find_map(|end| icon.strip_suffix(end));
+  let icon = name.unwrap_or(icon);
   let folders = ICON_FOLDERS
     .iter()
     .flat_map(|folder| data.iter().map(move |data| data.join(folder)));
@@ -361,6 +376,27 @@ mod tests {
     assert_eq!(shared.closeness(Path::new("/usr/bin/bash")), None);
     let root = launcher("/opt/start");
     assert_eq!(root.closeness(Path::new("/opt/other")), None);
+  }
+
+  #[test]
+  fn a_folder_that_many_programs_share_belongs_to_no_app() {
+    let is_own = |folder: &str| is_of_one_app(Path::new(folder));
+    assert!(is_own("/usr/lib/office/program"));
+    assert!(is_own("/usr/lib/x86_64-linux-gnu/mail"));
+    assert!(!is_own("/usr/lib/x86_64-linux-gnu"));
+    assert!(!is_own("/usr/lib/x86_64-linux-gnu/libexec"));
+    assert!(!is_own("/usr/lib/jvm/java-21/bin"));
+    assert!(!is_own("/home/me/mail"));
+  }
+
+  #[test]
+  fn finds_an_icon_that_is_named_with_its_ending() {
+    let data = data(
+      &[("tool.desktop", "/usr/bin/tool", "tool.png")],
+      &["48x48/apps/tool.png"],
+    );
+    let icon = icon_of("/usr/bin/tool", &data);
+    assert_eq!(icon, Some("48x48/apps/tool.png".into()));
   }
 
   #[test]
