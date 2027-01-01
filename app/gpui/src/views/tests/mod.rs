@@ -23,10 +23,11 @@ mod window;
 use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui::{
-  KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
+  KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, Point, Render,
   ScrollDelta, ScrollEvent, Size, TestAppContext, VisualTestContext, point, prelude::*,
   px, size,
 };
+use gpui_component::Root;
 use serde_json::Value;
 use tokio::{
   runtime::{Builder, Runtime},
@@ -153,6 +154,20 @@ impl Interface {
     cx: &mut TestAppContext,
   ) -> Self {
     let runtime = launch(settings, folder, false, cx);
+    Self::of(runtime, cx)
+  }
+
+  /// Opens the small window that is there in place of the app.
+  pub fn open_notice<V: Render>(notice: V, cx: &mut TestAppContext) -> Self {
+    let runtime = Builder::new_current_thread().build().unwrap();
+    cx.update(|cx| {
+      crate::prepare(Settings::in_memory(), cx);
+      Settings::update(cx, |values| values.language = Some(Language::En));
+    });
+    cx.add_window(|window, cx| {
+      let notice = cx.new(|_| notice);
+      Root::new(notice, window, cx)
+    });
     Self::of(runtime, cx)
   }
 

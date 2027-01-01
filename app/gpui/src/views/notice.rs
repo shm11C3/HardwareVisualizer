@@ -281,3 +281,135 @@ impl Render for Unconverted {
       })
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use gpui::TestAppContext;
+
+  use super::*;
+  use crate::views::tests::Interface;
+
+  const DETAILS: &str = "panicked at somewhere.rs:1:2";
+
+  fn problem(crashed: bool, logs: Option<PathBuf>) -> Problem {
+    Problem {
+      crashed,
+      details: DETAILS.to_owned(),
+      logs,
+      arguments: vec!["--data-dir".to_owned(), "some where".to_owned()],
+      copied: false,
+      starting: false,
+    }
+  }
+
+  #[gpui::test]
+  fn a_crash_is_told_apart_from_a_failed_start(
+    cx: &mut TestAppContext,
+    other: &mut TestAppContext,
+  ) {
+    const CRASHED: &str = "HardwareVisualizer stopped unexpectedly";
+    const FAILED: &str = "HardwareVisualizer could not start";
+
+    for (cx, crashed, title, not) in
+      [(cx, true, CRASHED, FAILED), (other, false, FAILED, CRASHED)]
+    {
+      let mut app = Interface::open_notice(problem(crashed, None), cx);
+      app.get("Heading", title);
+      assert_eq!(app.find("Heading", not), None);
+      app.get("Label", DETAILS);
+    }
+  }
+
+  #[gpui::test]
+  fn a_problem_can_be_reported_with_its_details(cx: &mut TestAppContext) {
+    let logs = PathBuf::from("logs");
+    let mut app = Interface::open_notice(problem(true, Some(logs.clone())), cx);
+
+    app.activate("Button", "Copy details");
+    let copied = app.window.read_from_clipboard().and_then(|it| it.text());
+    assert_eq!(copied.as_deref(), Some(DETAILS));
+    app.get("Button", "Copied");
+
+    app.activate("Button", "Open log folder");
+    assert_eq!(app.window.opened_path(), Some(logs));
+
+    app.activate("Button", "Report this issue");
+    let url = app.window.opened_url().unwrap();
+    assert!(url.contains("/issues/new?template=bug_report.yml"), "{url}");
+    assert!(url.ends_with(env!("CARGO_PKG_VERSION")), "{url}");
+  }
+
+  #[gpui::test]
+  fn without_a_log_file_there_is_no_folder_to_open(cx: &mut TestAppContext) {
+    let mut app = Interface::open_notice(problem(false, None), cx);
+    assert_eq!(app.find("Button", "Open log folder"), None);
+  }
+
+  /// Without its arguments it would open the history of this user instead of the
+  /// folder that was asked for. Not after a crash, where it first waits for the
+  /// standard input of the test to end.
+  #[gpui::test]
+  fn it_starts_again_with_the_same_arguments(cx: &mut TestAppContext) {
+    let mut app = Interface::open_notice(problem(false, None), cx);
+    let mut restart = app.window.expect_restart();
+    assert!(restart.try_recv().unwrap().is_none());
+    app.activate("Button", "Start again");
+    let (_, arguments) = restart.try_recv().unwrap().unwrap();
+    assert_eq!(arguments, ["--data-dir", "some where"]);
+  }
+
+  #[gpui::test]
+  fn an_installed_app_leads_to_the_file_of_its_kind(cx: &mut TestAppContext) {
+    let file = Some("the-file.msi".to_owned());
+    let mut app = Interface::open_notice(Unconverted { file }, cx);
+    app.get("Heading", "Your data is still in the old format");
+    app.get("Label", "the-file.msi");
+    app.activate("Button", "Download");
+    assert_eq!(
+      app.window.opened_url().as_deref(),
+      Some(
+        "https://github.com/shm11C3/HardwareVisualizer/releases/download/v1.15.0/the-file.msi"
+      )
+    );
+    app.activate(
+      "Link",
+      "The download does not start? Show all files of version 1.15.0",
+    );
+    assert_eq!(
+      app.window.opened_url().as_deref(),
+      Some("https://github.com/shm11C3/HardwareVisualizer/releases/tag/v1.15.0")
+    );
+  }
+
+  #[gpui::test]
+  fn an_app_of_no_known_package_leads_to_all_files(cx: &mut TestAppContext) {
+    let mut app = Interface::open_notice(Unconverted { file: None }, cx);
+    assert_eq!(app.find("Button", "Download"), None);
+    app.activate("Button", "Show the files");
+    assert_eq!(
+      app.window.opened_url().as_deref(),
+      Some("https://github.com/shm11C3/HardwareVisualizer/releases/tag/v1.15.0")
+    );
+  }
+
+  /// As the files of the release v1.15.0 on GitHub are named.
+  #[test]
+  fn the_file_is_one_of_the_release() {
+    #[cfg(windows)]
+    let files = [(Package::Msi, "HardwareVisualizer_1.15.0_x64_en-US.msi")];
+    #[cfg(target_os = "macos")]
+    let files = [(Package::App, "HardwareVisualizer_1.15.0_aarch64.dmg")];
+    #[cfg(target_os = "linux")]
+    let files = [
+      (
+        Package::AppImage,
+        "HardwareVisualizer_1.15.0_amd64.AppImage",
+      ),
+      (Package::Deb, "HardwareVisualizer_1.15.0_amd64.deb"),
+      (Package::Rpm, "HardwareVisualizer-1.15.0-1.x86_64.rpm"),
+    ];
+    for (package, file) in files {
+      assert_eq!(installer(package), file);
+    }
+  }
+}
