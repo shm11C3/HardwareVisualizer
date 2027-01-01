@@ -14,7 +14,7 @@
 
 use chrono::NaiveDateTime;
 
-use crate::database::dispatch::{self, DispatchError, NativeOnly};
+use crate::database::dispatch::{self, DispatchError};
 use crate::hardware_change::{self, HardwareChange, HardwareChangePart};
 
 /// One part and the name it reports.
@@ -62,35 +62,25 @@ impl DetectedChange {
 pub async fn observe(
   parts: Vec<ReportedPart>,
   now: NaiveDateTime,
-) -> Result<NativeOnly<()>, DispatchError> {
-  if let NativeOnly::Available(changes) = hardware_change::list().await?
-    && let NativeOnly::Available(detected) = dispatch::detected_hardware::list().await?
-  {
-    for change in detected.iter().filter(|c| c.is_recorded_in(&changes)) {
-      dismiss(change.moment).await?;
-    }
+) -> Result<(), DispatchError> {
+  let changes = hardware_change::list().await?;
+  let detected = dispatch::detected_hardware::list().await?;
+  for change in detected.iter().filter(|c| c.is_recorded_in(&changes)) {
+    dismiss(change.moment).await?;
   }
   dispatch::detected_hardware::observe(parts, now).await
 }
 
 /// The changes the user has neither recorded nor dismissed, oldest first.
-pub async fn detected_changes() -> Result<NativeOnly<Vec<DetectedChange>>, DispatchError>
-{
-  let NativeOnly::Available(changes) = hardware_change::list().await? else {
-    return Ok(NativeOnly::NeedsNativeDatabase);
-  };
-  let detected = dispatch::detected_hardware::list().await?;
-  Ok(match detected {
-    NativeOnly::Available(mut detected) => {
-      detected.retain(|change| !change.is_recorded_in(&changes));
-      NativeOnly::Available(detected)
-    }
-    NativeOnly::NeedsNativeDatabase => NativeOnly::NeedsNativeDatabase,
-  })
+pub async fn detected_changes() -> Result<Vec<DetectedChange>, DispatchError> {
+  let changes = hardware_change::list().await?;
+  let mut detected = dispatch::detected_hardware::list().await?;
+  detected.retain(|change| !change.is_recorded_in(&changes));
+  Ok(detected)
 }
 
 /// Stops suggesting the change that was detected at `moment`.
-pub async fn dismiss(moment: NaiveDateTime) -> Result<NativeOnly<()>, DispatchError> {
+pub async fn dismiss(moment: NaiveDateTime) -> Result<(), DispatchError> {
   dispatch::detected_hardware::dismiss(moment).await
 }
 

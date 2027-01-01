@@ -205,7 +205,7 @@ async fn dispatch_routes_cooling_rollup_and_baselines_to_the_native_database() {
     dispatch::cooling_band_power_fan_daily_summary::select_all()
       .await
       .unwrap(),
-    dispatch::NativeOnly::Available(band_power_fans(first_day))
+    band_power_fans(first_day)
   );
   dispatch::cooling_baseline::insert_established_baseline(&baseline(
     window_start,
@@ -316,7 +316,7 @@ async fn dispatch_routes_cooling_rollup_and_baselines_to_the_native_database() {
     dispatch::cooling_band_power_fan_daily_summary::select_all()
       .await
       .unwrap(),
-    dispatch::NativeOnly::Available(both_days)
+    both_days
   );
   assert_eq!(
     dispatch::cooling_covariate_daily_summary::select_all_covariate_daily_summaries()

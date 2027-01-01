@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 use tempfile::NamedTempFile;
 use tokio::io::AsyncWriteExt;
 
-use crate::database::dispatch::{self, DispatchError, NativeOnly};
+use crate::database::dispatch::{self, DispatchError};
 use crate::database::native_database::{
   AuthorityPaths, NativeDatabaseError, NativeSchemaUpgradeError,
   NativeSchemaUpgradeOutcome, backup as native, kept,
@@ -110,11 +110,8 @@ pub enum BackupError {
 pub async fn create_backup(
   label: BackupLabel,
   destination: &Path,
-) -> Result<NativeOnly<()>, BackupError> {
-  let snapshot = match dispatch::backup::snapshot(label).await? {
-    NativeOnly::NeedsNativeDatabase => return Ok(NativeOnly::NeedsNativeDatabase),
-    NativeOnly::Available(snapshot) => snapshot,
-  };
+) -> Result<(), BackupError> {
+  let snapshot = dispatch::backup::snapshot(label).await?;
 
   let folder = destination.parent().unwrap_or(Path::new("."));
   let (file, temporary) = NamedTempFile::new_in(folder)?.into_parts();
@@ -133,7 +130,7 @@ pub async fn create_backup(
   temporary
     .persist(destination)
     .map_err(|error| BackupError::File(error.error))?;
-  Ok(NativeOnly::Available(()))
+  Ok(())
 }
 
 /// Bring the history up to the schema of this version at the start of the app, and
@@ -184,16 +181,13 @@ pub async fn read_backup(backup: &Path) -> Result<BackupContents, BackupError> {
 pub async fn restore_backup(
   backup: &Path,
   current: BackupLabel,
-) -> Result<NativeOnly<Restored>, BackupError> {
-  let (live, origin) = match dispatch::backup::live_origin().await? {
-    NativeOnly::NeedsNativeDatabase => return Ok(NativeOnly::NeedsNativeDatabase),
-    NativeOnly::Available(live) => live,
-  };
+) -> Result<Restored, BackupError> {
+  let (live, origin) = dispatch::backup::live_origin().await?;
   let backup = backup.to_owned();
   let staged = blocking(move || native::stage(&backup, &live, &origin)).await?;
   let contents = staged.contents().clone();
   let previous = dispatch::backup::exchange(staged, current).await?;
-  Ok(NativeOnly::Available(Restored { contents, previous }))
+  Ok(Restored { contents, previous })
 }
 
 /// Move the files of a history that cannot be opened into a folder beside them and

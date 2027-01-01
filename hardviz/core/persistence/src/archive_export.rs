@@ -23,7 +23,7 @@ use chrono::{DateTime, Duration, Local, SecondsFormat, TimeZone, Utc};
 use tempfile::NamedTempFile;
 use tokio::io::AsyncWriteExt;
 
-use crate::database::dispatch::{self, DispatchError, NativeOnly};
+use crate::database::dispatch::{self, DispatchError};
 
 const BYTE_ORDER_MARK: &str = "\u{feff}";
 
@@ -164,20 +164,13 @@ pub async fn export_csv(
   start: DateTime<Utc>,
   end: DateTime<Utc>,
   destination: &Path,
-) -> Result<NativeOnly<ArchiveExport>, ArchiveExportError> {
+) -> Result<ArchiveExport, ArchiveExportError> {
   // A file must not mix two histories.
   let times_replaced = dispatch::archive_export::times_replaced();
   let end = stamp_bound(&end);
-  let recorded = match dispatch::archive_export::recorded_stamps(
-    kind,
-    stamp_bound(&start),
-    end.clone(),
-  )
-  .await?
-  {
-    NativeOnly::NeedsNativeDatabase => return Ok(NativeOnly::NeedsNativeDatabase),
-    NativeOnly::Available(recorded) => recorded,
-  };
+  let recorded =
+    dispatch::archive_export::recorded_stamps(kind, stamp_bound(&start), end.clone())
+      .await?;
 
   let folder = destination.parent().unwrap_or(Path::new("."));
   let (file, temporary) = NamedTempFile::new_in(folder)?.into_parts();
@@ -189,10 +182,7 @@ pub async fn export_csv(
     .into_iter()
     .flat_map(|recorded| read_windows(recorded, end.clone()))
   {
-    let window = match dispatch::archive_export::select_rows(kind, from, to).await? {
-      NativeOnly::NeedsNativeDatabase => return Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(window) => window,
-    };
+    let window = dispatch::archive_export::select_rows(kind, from, to).await?;
     if dispatch::archive_export::times_replaced() != times_replaced {
       return Err(ArchiveExportError::Replaced);
     }
@@ -208,7 +198,7 @@ pub async fn export_csv(
   temporary
     .persist(destination)
     .map_err(|error| ArchiveExportError::Write(error.error))?;
-  Ok(NativeOnly::Available(ArchiveExport { rows }))
+  Ok(ArchiveExport { rows })
 }
 
 /// The stamps from `recorded.first` up to `end` in parts of [`WINDOW`], each from

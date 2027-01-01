@@ -54,7 +54,6 @@ async fn every_native_only_family_is_served_through_the_boundary() {
   assert_eq!(processes.len(), 1);
   assert_eq!(processes[0].process_name, "native-proc");
 
-  assert!(dispatch::process_gpu_stats::available().await.unwrap());
   dispatch::process_gpu_stats::insert(
     vec![gpu(2, "native-proc", 40.0)],
     60.0,
@@ -62,9 +61,7 @@ async fn every_native_only_family_is_served_through_the_boundary() {
   )
   .await
   .unwrap();
-  let dispatch::NativeOnly::Available(stats) = select_gpu().await else {
-    panic!("the selected native database answers the GPU family");
-  };
+  let stats = select_gpu().await;
   assert_eq!(
     stats.recorded_since.as_deref(),
     Some("2026-09-01T00:05:00+00:00")
@@ -85,7 +82,7 @@ async fn every_native_only_family_is_served_through_the_boundary() {
     .unwrap();
   assert_eq!(
     dispatch::process_executables::select_all().await.unwrap(),
-    dispatch::NativeOnly::Available(vec![executable("native-proc")])
+    vec![executable("native-proc")]
   );
 
   dispatch::volume_capacity::record_samples(
@@ -104,10 +101,10 @@ async fn every_native_only_family_is_served_through_the_boundary() {
   .unwrap();
   // Storage Insight reads both tiers back through the same boundary.
   // Both tiers carry the daily records of the trend window as well.
-  let dispatch::NativeOnly::Available(VolumeCapacityHistory::Samples {
+  let VolumeCapacityHistory::Samples {
     volumes: samples,
     trend_records,
-  }) = dispatch::volume_capacity::history(
+  } = dispatch::volume_capacity::history(
     VolumeCapacityHistoryRange::SamplesSince(at("2026-09-01T00:15:00Z")),
     "2026-09-01".parse().unwrap(),
   )
@@ -122,10 +119,10 @@ async fn every_native_only_family_is_served_through_the_boundary() {
   assert_eq!(samples[0].points[0].used_bytes, 600);
   assert_eq!(trend_records.len(), 1);
   assert_eq!(trend_records[0].points[0].end_used_bytes, 600);
-  let dispatch::NativeOnly::Available(VolumeCapacityHistory::Records {
+  let VolumeCapacityHistory::Records {
     volumes: records,
     trend_records,
-  }) = dispatch::volume_capacity::history(
+  } = dispatch::volume_capacity::history(
     VolumeCapacityHistoryRange::RecordsSince("2026-09-01".parse().unwrap()),
     "2026-09-02".parse().unwrap(),
   )
@@ -148,23 +145,13 @@ async fn every_native_only_family_is_served_through_the_boundary() {
     HardwareChangeParts::new([HardwareChangePart::Cooler]).unwrap(),
     Some("new AIO".to_owned()),
   );
-  assert_eq!(
-    hardware_change::record(cooler.clone()).await.unwrap(),
-    dispatch::NativeOnly::Available(())
-  );
-  assert_eq!(
-    hardware_change::list().await.unwrap(),
-    dispatch::NativeOnly::Available(vec![cooler])
-  );
+  hardware_change::record(cooler.clone()).await.unwrap();
+  assert_eq!(hardware_change::list().await.unwrap(), vec![cooler]);
   // The before/after comparison reads those records through the same
   // boundary: a change recorded today has no day after it yet.
-  let dispatch::NativeOnly::Available(comparisons) =
-    hardware_change_comparison::load_hardware_change_comparisons()
-      .await
-      .unwrap()
-  else {
-    panic!("the selected native database answers the comparison");
-  };
+  let comparisons = hardware_change_comparison::load_hardware_change_comparisons()
+    .await
+    .unwrap();
   assert_eq!(comparisons.len(), 1);
   assert_eq!(comparisons[0].change_date, today);
   assert!(matches!(
@@ -172,13 +159,9 @@ async fn every_native_only_family_is_served_through_the_boundary() {
     hardware_change_comparison::ChangeComparisonState::Collecting { .. }
   ));
   // The same record starts the period whose temperatures are current.
-  let dispatch::NativeOnly::Available(temperatures) =
-    period_temperature::load_period_temperatures()
-      .await
-      .unwrap()
-  else {
-    panic!("the selected native database answers the period temperatures");
-  };
+  let temperatures = period_temperature::load_period_temperatures()
+    .await
+    .unwrap();
   let current = temperatures.periods.last().unwrap();
   assert_eq!(current.period.change_date(), Some(today));
   assert_eq!(current.recorded_days, 0);
@@ -242,8 +225,7 @@ fn gpu(pid: i32, name: &str, usage: f64) -> ProcessGpuStatData {
   }
 }
 
-async fn select_gpu()
--> dispatch::NativeOnly<hardviz_persistence::database::archive_queries::ProcessGpuStats> {
+async fn select_gpu() -> hardviz_persistence::database::archive_queries::ProcessGpuStats {
   dispatch::process_gpu_stats::select_process_gpu_stats(
     "2026-08-31T00:00:00+00:00".to_owned(),
     "2026-09-02T00:00:00+00:00".to_owned(),

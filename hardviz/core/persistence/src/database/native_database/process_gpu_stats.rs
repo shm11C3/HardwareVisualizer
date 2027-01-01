@@ -1,10 +1,5 @@
-//! Per-process GPU usage, the first native-only family (ADR 0030, #2720),
-//! and how long it was collected in each minute (`PROCESS_GPU_COVERAGE`, #3169).
-//!
-//! `PROCESS_GPU_STATS` has no SQLite counterpart: while SQLite is
-//! authoritative the dispatch boundary answers
-//! [`crate::database::dispatch::NativeOnly::NeedsNativeDatabase`]
-//! instead of reaching these functions.
+//! Per-process GPU usage (#2720), and how long it was collected in each minute
+//! (`PROCESS_GPU_COVERAGE`, #3169).
 //!
 //! Each row is a companion of the `PROCESS_STATS` row written for the same
 //! process in the same write cycle. Both are stamped with the cycle's

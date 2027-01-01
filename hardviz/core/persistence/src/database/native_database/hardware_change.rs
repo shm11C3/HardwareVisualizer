@@ -1,4 +1,4 @@
-//! Hardware Change records (#2543), native-only (ADR 0030).
+//! Hardware Change records (#2543).
 //!
 //! `hardware_changes` keeps one row per local date: the parts the user
 //! changed that day, as their stored keys sorted in display order and joined
@@ -6,11 +6,6 @@
 //! rules are documented on [`crate::hardware_change`]; the checks that depend on
 //! the stored rows run here, inside the write transaction, so a check and the
 //! write it guards see the same rows.
-//!
-//! The table has no SQLite counterpart: while SQLite is authoritative the
-//! dispatch boundary answers
-//! [`crate::database::dispatch::NativeOnly::NeedsNativeDatabase`] instead of
-//! reaching these functions.
 
 use chrono::{NaiveDate, NaiveTime};
 use duckdb::{OptionalExt, params};

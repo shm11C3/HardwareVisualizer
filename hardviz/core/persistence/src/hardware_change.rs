@@ -23,9 +23,7 @@
 //!   for neither.
 //!
 //! The records are user-entered facts about the machine, so nothing expires
-//! them and they are not Application Preferences. They are native-only
-//! (ADR 0030): while SQLite is authoritative every call answers
-//! [`NativeOnly::NeedsNativeDatabase`].
+//! them and they are not Application Preferences.
 
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
@@ -33,7 +31,7 @@ use std::ops::RangeInclusive;
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 
 use crate::cooling_rollup::oldest_kept_date;
-use crate::database::dispatch::{self, DispatchError, NativeOnly};
+use crate::database::dispatch::{self, DispatchError};
 
 /// A part of the machine a Hardware Change can name.
 ///
@@ -212,16 +210,14 @@ fn today() -> NaiveDate {
 }
 
 /// Every Hardware Change, oldest first.
-pub async fn list() -> Result<NativeOnly<Vec<HardwareChange>>, DispatchError> {
+pub async fn list() -> Result<Vec<HardwareChange>, DispatchError> {
   dispatch::hardware_change::list().await
 }
 
 /// Record `change`. On a date that already has a record, the parts are added
 /// to that record, and the time and the note replace its own: the caller shows
 /// the existing record before saving, so what it sends is what the user kept.
-pub async fn record(
-  change: HardwareChange,
-) -> Result<NativeOnly<()>, HardwareChangeWriteError> {
+pub async fn record(change: HardwareChange) -> Result<(), HardwareChangeWriteError> {
   check_date(&change, now())?;
   write(dispatch::hardware_change::record(change)).await
 }
@@ -231,25 +227,22 @@ pub async fn record(
 pub async fn update(
   original_date: NaiveDate,
   change: HardwareChange,
-) -> Result<NativeOnly<()>, HardwareChangeWriteError> {
+) -> Result<(), HardwareChangeWriteError> {
   check_date(&change, now())?;
   write(dispatch::hardware_change::update(original_date, change)).await
 }
 
 /// Delete the record on `date`.
-pub async fn delete(date: NaiveDate) -> Result<NativeOnly<()>, HardwareChangeWriteError> {
+pub async fn delete(date: NaiveDate) -> Result<(), HardwareChangeWriteError> {
   write(dispatch::hardware_change::delete(date)).await
 }
 
 async fn write(
-  operation: impl Future<Output = Result<NativeOnly<HardwareChangeWrite>, DispatchError>>,
-) -> Result<NativeOnly<()>, HardwareChangeWriteError> {
+  operation: impl Future<Output = Result<HardwareChangeWrite, DispatchError>>,
+) -> Result<(), HardwareChangeWriteError> {
   match operation.await? {
-    NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-    NativeOnly::Available(HardwareChangeWrite::Saved) => Ok(NativeOnly::Available(())),
-    NativeOnly::Available(HardwareChangeWrite::Rejected(rejection)) => {
-      Err(rejection.into())
-    }
+    HardwareChangeWrite::Saved => Ok(()),
+    HardwareChangeWrite::Rejected(rejection) => Err(rejection.into()),
   }
 }
 

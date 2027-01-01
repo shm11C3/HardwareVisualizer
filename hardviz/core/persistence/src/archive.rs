@@ -131,7 +131,9 @@ impl ArchiveController {
       // The first tick fires immediately; consume it so the first archive
       // write is delayed by a full interval and has data to summarize.
       ticker.tick().await;
-      sync_process_gpu_demand(process_gpu.as_deref()).await;
+      if let Some(process_gpu) = &process_gpu {
+        process_gpu.set_background_demand(true);
+      }
 
       loop {
         // `biased;` makes `tokio::select!` poll branches top-to-bottom
@@ -158,7 +160,6 @@ impl ArchiveController {
           _ = ticker.tick() => {
             let start = std::time::Instant::now();
             tracker.write_archive().await;
-            sync_process_gpu_demand(process_gpu.as_deref()).await;
             let elapsed = start.elapsed();
             if elapsed > Duration::from_secs(HARDWARE_ARCHIVE_INTERVAL_SECONDS) {
               log_warn!(
@@ -202,28 +203,6 @@ impl ArchiveController {
     let _ = self.stop_tx.send(true);
     let _ = self.handle.await;
   }
-}
-
-/// Demands per-process GPU usage exactly while the native database can store
-/// it. Collecting it costs a full process walk every
-/// [`hardviz_core::collector::process_gpu::BACKGROUND_REFRESH_INTERVAL`], so a
-/// SQLite archive, which has nowhere to keep it, never pays for it (DP-04).
-async fn sync_process_gpu_demand(process_gpu: Option<&ProcessGpuCollector>) {
-  let Some(process_gpu) = process_gpu else {
-    return;
-  };
-  let storable = match crate::database::dispatch::process_gpu_stats::available().await {
-    Ok(storable) => storable,
-    Err(e) => {
-      log_warn!(
-        "Process GPU storage availability unknown; not collecting",
-        "persistence::archive::sync_process_gpu_demand",
-        Some(e.to_string())
-      );
-      false
-    }
-  };
-  process_gpu.set_background_demand(storable);
 }
 
 /// Move the archive rows of GPUs recorded under their legacy Linux name

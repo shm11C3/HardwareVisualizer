@@ -48,9 +48,7 @@ use crate::cooling_band_comparison::{
   COOLING_BAND_COMPARISON_MINIMUM_SAMPLE_MINUTES, band_delta_window_summary,
   band_window_summary, dominant_delta_source,
 };
-use crate::cooling_band_power_fan_rollup::{
-  BandFanDailySummary, BandPowerDailySummary, BandPowerFanDaySummary,
-};
+use crate::cooling_band_power_fan_rollup::{BandFanDailySummary, BandPowerDailySummary};
 use crate::cooling_baseline::COOLING_BASELINE_RECENT_WINDOW_DAYS;
 use crate::cooling_covariate_comparison::{
   COOLING_COVARIATE_COMPARISON_MINIMUM_PAIRED_MINUTES, LeastSquaresFit,
@@ -60,7 +58,7 @@ use crate::cooling_rollup::{
   CpuLoadBand, DailyCoolingSummary, DayRollup, oldest_kept_date,
 };
 use crate::cooling_thermal_delta_rollup::ThermalDeltaDailySummary;
-use crate::database::dispatch::{DispatchError, NativeOnly};
+use crate::database::dispatch::DispatchError;
 use crate::hardware_change::{HardwareChange, HardwareChangePart};
 
 /// Recorded days in each full window. The same length as the load-band
@@ -293,7 +291,7 @@ pub struct ComparisonRollups<'a> {
   pub delta_days: &'a [ThermalDeltaDailySummary],
   /// The co-variate rollup's per-source band rows, for ΔT per watt.
   pub covariates: &'a [CovariateDailySummary],
-  /// The native-only per-band power and fan rollup (#2543 slice 3).
+  /// The per-band power and fan rollup (#2543 slice 3).
   pub band_power: &'a [BandPowerDailySummary],
   pub band_fans: &'a [BandFanDailySummary],
   /// The change days that could be divided at the time of the change.
@@ -725,19 +723,15 @@ fn fan_reading(
 }
 
 /// [`derive_hardware_change_comparisons`] over every recorded Hardware
-/// Change. Native-only, because the records are (ADR 0030): while SQLite is
-/// authoritative this answers [`NativeOnly::NeedsNativeDatabase`] without
-/// reading the rollups.
+/// Change.
 pub async fn load_hardware_change_comparisons()
--> Result<NativeOnly<Vec<HardwareChangeComparison>>, DispatchError> {
+-> Result<Vec<HardwareChangeComparison>, DispatchError> {
   use crate::database::dispatch;
 
-  let NativeOnly::Available(changes) = crate::hardware_change::list().await? else {
-    return Ok(NativeOnly::NeedsNativeDatabase);
-  };
+  let changes = crate::hardware_change::list().await?;
   // Nothing to compare: skip reading two whole rollup tables.
   if changes.is_empty() {
-    return Ok(NativeOnly::Available(Vec::new()));
+    return Ok(Vec::new());
   }
   let days =
     dispatch::cooling_daily_summary::select_all_daily_cooling_summaries().await?;
@@ -747,14 +741,8 @@ pub async fn load_hardware_change_comparisons()
   let covariates =
     dispatch::cooling_covariate_daily_summary::select_all_covariate_daily_summaries()
       .await?;
-  // The records came from the native database, so this one answers too; a
-  // conversion that swapped the backend in between would leave the rows
-  // empty, which the comparison reports as not archived.
   let band_power_fans =
-    match dispatch::cooling_band_power_fan_daily_summary::select_all().await? {
-      NativeOnly::Available(rows) => rows,
-      NativeOnly::NeedsNativeDatabase => BandPowerFanDaySummary::default(),
-    };
+    dispatch::cooling_band_power_fan_daily_summary::select_all().await?;
   let oldest_kept_date = oldest_kept_date(chrono::Local::now().date_naive());
   let mut change_days = Vec::new();
   for change in &changes {
@@ -763,7 +751,7 @@ pub async fn load_hardware_change_comparisons()
       change_days.extend(ChangeDay::load(change).await?);
     }
   }
-  Ok(NativeOnly::Available(derive_hardware_change_comparisons(
+  Ok(derive_hardware_change_comparisons(
     ComparisonRollups {
       days: &days,
       delta_days: &delta_days,
@@ -774,7 +762,7 @@ pub async fn load_hardware_change_comparisons()
     },
     &changes,
     oldest_kept_date,
-  )))
+  ))
 }
 
 #[cfg(test)]

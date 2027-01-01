@@ -709,46 +709,11 @@ pub async fn checkpoint() -> Result<(), DispatchError> {
     .map_err(DispatchError::from)
 }
 
-/// What a native-only family answers (ADR 0030 decisions 4 and 6).
-///
-/// A family added after ADR 0030 exists only on the native database. The boundary
-/// no longer answers from SQLite, so a family answers `Available` or an `Err`, and
-/// [`NativeOnly::NeedsNativeDatabase`] is no longer produced.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum NativeOnly<T> {
-  Available(T),
-  NeedsNativeDatabase,
-}
-
-/// The native database a native-only family answers from. While none is open, or it
-/// cannot be served, this is an `Err`.
-async fn native_only_backend()
--> Result<NativeOnly<super::native_database::NativeDatabase>, DispatchError> {
-  boundary::native().await.map(NativeOnly::Available)
-}
-
-/// The per-process GPU usage family (#2720), native-only (ADR 0030):
-/// `super::native_database::process_gpu_stats` is its only engine. While
-/// SQLite answers, writes are no-ops
-/// and reads answer [`NativeOnly::NeedsNativeDatabase`]; SQLite is never
-/// touched.
-///
-/// Its writer is the archive producer, which conversion pauses and drains
-/// like the Process Stats writer, so no write permit is taken here.
+/// The per-process GPU usage family (#2720).
 pub mod process_gpu_stats {
   use super::*;
   use crate::archive_data::ProcessGpuStatData;
   use crate::database::archive_queries::ProcessGpuStats;
-
-  /// Whether the native database answers this family right now. The archive
-  /// asks once per write cycle, so it gathers GPU readings only when they
-  /// can be stored.
-  pub async fn available() -> Result<bool, DispatchError> {
-    Ok(matches!(
-      super::native_only_backend().await?,
-      NativeOnly::Available(_)
-    ))
-  }
 
   /// One write cycle's GPU rows and how long collection read at least one
   /// process in it (#3169), written together.
@@ -760,66 +725,47 @@ pub mod process_gpu_stats {
     if rows.is_empty() && collected_seconds <= 0.0 {
       return Ok(());
     }
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(()),
-      NativeOnly::Available(database) => {
-        super::super::native_database::process_gpu_stats::insert(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          rows,
-          collected_seconds,
-          timestamp,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::process_gpu_stats::insert(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      rows,
+      collected_seconds,
+      timestamp,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(()),
-      NativeOnly::Available(database) => {
-        super::super::native_database::process_gpu_stats::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-        )
-        .await
-        .map(|_deleted| ())
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::process_gpu_stats::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+    )
+    .await
+    .map(|_deleted| ())
+    .map_err(DispatchError::from)
   }
 
   pub async fn select_process_gpu_stats(
     start: String,
     end: String,
-  ) -> Result<NativeOnly<ProcessGpuStats>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::process_gpu_stats::select_process_gpu_stats(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          start,
-          end,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<ProcessGpuStats, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::process_gpu_stats::select_process_gpu_stats(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      start,
+      end,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// Executable paths by process name, native-only (ADR 0030):
-/// `super::native_database::process_executables` is its only engine. While
-/// SQLite answers, writes and cleanup
-/// are no-ops and the read answers [`NativeOnly::NeedsNativeDatabase`].
-///
-/// Its writer is the archive producer, as for [`process_gpu_stats`], so no
-/// write permit is taken here.
+/// Executable paths by process name.
 pub mod process_executables {
   use super::*;
   use crate::archive_data::ProcessExecutable;
@@ -828,55 +774,39 @@ pub mod process_executables {
     if executables.is_empty() {
       return Ok(());
     }
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(()),
-      NativeOnly::Available(database) => {
-        super::super::native_database::process_executables::record(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          executables,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::process_executables::record(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      executables,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   /// Delete the names no longer in the Process Stats family.
   pub async fn delete_unarchived() -> Result<(), DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(()),
-      NativeOnly::Available(database) => {
-        super::super::native_database::process_executables::delete_unarchived(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::process_executables::delete_unarchived(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
-  pub async fn select_all() -> Result<NativeOnly<Vec<ProcessExecutable>>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::process_executables::select_all(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  pub async fn select_all() -> Result<Vec<ProcessExecutable>, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::process_executables::select_all(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The reads behind an Archive Export (#3314), native-only because the export
-/// arrives with v2.0.0, which has no SQLite archive (ADR 0025). While SQLite
-/// answers, both reads answer
-/// [`NativeOnly::NeedsNativeDatabase`].
+/// The reads behind an Archive Export (#3314).
 pub(crate) mod archive_export {
   use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -900,77 +830,55 @@ pub(crate) mod archive_export {
     kind: ArchiveExportKind,
     start: String,
     end: String,
-  ) -> Result<NativeOnly<Option<RecordedStamps>>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::archive_export::recorded_stamps(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          kind,
-          start,
-          end,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<Option<RecordedStamps>, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::archive_export::recorded_stamps(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      kind,
+      start,
+      end,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub(crate) async fn select_rows(
     kind: ArchiveExportKind,
     from: String,
     to: String,
-  ) -> Result<NativeOnly<Vec<ArchiveExportRow>>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::archive_export::select_rows(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          kind,
-          from,
-          to,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<Vec<ArchiveExportRow>, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::archive_export::select_rows(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      kind,
+      from,
+      to,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// Backup and restore of the whole native database (#3314). There is none to back
-/// up while SQLite answers.
+/// Backup and restore of the whole native database (#3314).
 pub(crate) mod backup {
   use std::path::PathBuf;
 
   use super::super::native_database::backup::{self, Origin, Snapshot, StagedRestore};
-  use super::{DispatchError, NativeOnly, boundary, native_only_backend};
+  use super::{DispatchError, boundary};
   use crate::backup::BackupLabel;
 
-  pub(crate) async fn snapshot(
-    label: BackupLabel,
-  ) -> Result<NativeOnly<Snapshot>, DispatchError> {
-    Ok(match native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => NativeOnly::NeedsNativeDatabase,
-      NativeOnly::Available(database) => {
-        NativeOnly::Available(backup::snapshot(&database, label).await?)
-      }
-    })
+  pub(crate) async fn snapshot(label: BackupLabel) -> Result<Snapshot, DispatchError> {
+    let database = boundary::native().await?;
+    Ok(backup::snapshot(&database, label).await?)
   }
 
   /// The path of the live database and what it records about its origin.
-  pub(crate) async fn live_origin() -> Result<NativeOnly<(PathBuf, Origin)>, DispatchError>
-  {
-    Ok(match native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => NativeOnly::NeedsNativeDatabase,
-      NativeOnly::Available(database) => NativeOnly::Available((
-        boundary::native_path().to_owned(),
-        backup::origin(&database).await?,
-      )),
-    })
+  pub(crate) async fn live_origin() -> Result<(PathBuf, Origin), DispatchError> {
+    let database = boundary::native().await?;
+    let origin = backup::origin(&database).await?;
+    Ok((boundary::native_path().to_owned(), origin))
   }
 
   /// Replace the live database and return where the replaced one is kept.
@@ -983,9 +891,7 @@ pub(crate) mod backup {
 }
 
 /// The use of apps and their processes over a period (#3312), derived on read
-/// from the Process Stats and per-process GPU families and native-only for the
-/// reason the GPU family is (ADR 0030). While SQLite answers,
-/// both reads answer [`NativeOnly::NeedsNativeDatabase`].
+/// from the Process Stats and per-process GPU families.
 pub(crate) mod process_usage {
   use super::*;
   use crate::process_usage::UsageTotals;
@@ -993,51 +899,38 @@ pub(crate) mod process_usage {
   pub(crate) async fn select_app_totals(
     from: String,
     to: String,
-  ) -> Result<NativeOnly<Vec<(String, UsageTotals)>>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::process_usage::select_app_totals(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          from,
-          to,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<Vec<(String, UsageTotals)>, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::process_usage::select_app_totals(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      from,
+      to,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub(crate) async fn select_process_totals(
     process_name: String,
     from: String,
     to: String,
-  ) -> Result<NativeOnly<Vec<(i64, UsageTotals)>>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::process_usage::select_process_totals(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          process_name,
-          from,
-          to,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<Vec<(i64, UsageTotals)>, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::process_usage::select_process_totals(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      process_name,
+      from,
+      to,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
 /// Workload Periods (#3162), derived on read from the Process Stats and
-/// per-process GPU families and native-only for the reason the GPU family is
-/// (ADR 0030): `super::native_database::workload_period` is its only engine.
-/// While SQLite answers, the read
-/// answers [`NativeOnly::NeedsNativeDatabase`].
+/// per-process GPU families.
 pub mod workload_period {
   use super::*;
   use crate::workload_period::WorkloadPeriods;
@@ -1046,42 +939,24 @@ pub mod workload_period {
     start: String,
     end: String,
     logical_processors: usize,
-  ) -> Result<NativeOnly<WorkloadPeriods>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::workload_period::select_workload_periods(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          start,
-          end,
-          logical_processors,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<WorkloadPeriods, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::workload_period::select_workload_periods(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      start,
+      end,
+      logical_processors,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// Volume capacity history (#2948), native-only (ADR 0030):
-/// `super::native_database::volume_capacity` is its only engine. While SQLite
-/// answers, writes and cleanup are
-/// no-ops; SQLite is never touched.
+/// Volume capacity history (#2948).
 pub mod volume_capacity {
   use super::*;
   use crate::archive_data::VolumeCapacitySampleRow;
-
-  /// Whether the native database answers this family right now. The worker
-  /// asks before each pass, so it reads no volume while there is nowhere to
-  /// store the sample.
-  pub async fn available() -> Result<bool, DispatchError> {
-    Ok(matches!(
-      super::native_only_backend().await?,
-      NativeOnly::Available(_)
-    ))
-  }
 
   pub async fn record_samples(
     rows: Vec<VolumeCapacitySampleRow>,
@@ -1091,97 +966,76 @@ pub mod volume_capacity {
     if rows.is_empty() {
       return Ok(());
     }
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(()),
-      NativeOnly::Available(database) => {
-        super::super::native_database::volume_capacity::record_samples(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          rows,
-          sampled_at,
-          date,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::volume_capacity::record_samples(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      rows,
+      sampled_at,
+      date,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn delete_old_data(record_retention_days: u32) -> Result<(), DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(()),
-      NativeOnly::Available(database) => {
-        super::super::native_database::volume_capacity::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          record_retention_days,
-        )
-        .await
-        .map(|_deleted| ())
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::volume_capacity::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      record_retention_days,
+    )
+    .await
+    .map(|_deleted| ())
+    .map_err(DispatchError::from)
   }
 
-  /// Storage Insight's capacity history over `range`, or
-  /// [`NativeOnly::NeedsNativeDatabase`] while SQLite answers.
+  /// Storage Insight's capacity history over `range`.
   pub async fn history(
     range: crate::volume_capacity::VolumeCapacityHistoryRange,
     trend_since: NaiveDate,
-  ) -> Result<NativeOnly<crate::volume_capacity::VolumeCapacityHistory>, DispatchError>
-  {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        use super::super::native_database::{NativeCancellation, volume_capacity};
-        use crate::volume_capacity::{VolumeCapacityHistory, VolumeCapacityHistoryRange};
-        let read = async {
-          let trend_records = volume_capacity::records_since(
-            &database,
-            NativeCancellation::new(),
-            trend_since,
-          )
+  ) -> Result<crate::volume_capacity::VolumeCapacityHistory, DispatchError> {
+    let database = super::boundary::native().await?;
+    use super::super::native_database::{NativeCancellation, volume_capacity};
+    use crate::volume_capacity::{VolumeCapacityHistory, VolumeCapacityHistoryRange};
+    let read = async {
+      let trend_records =
+        volume_capacity::records_since(&database, NativeCancellation::new(), trend_since)
           .await?;
-          Ok::<_, super::super::native_database::NativeDatabaseError>(match range {
-            VolumeCapacityHistoryRange::SamplesSince(since) => {
-              VolumeCapacityHistory::Samples {
-                volumes: volume_capacity::samples_since(
-                  &database,
-                  NativeCancellation::new(),
-                  since,
-                )
-                .await?,
-                trend_records,
-              }
-            }
-            VolumeCapacityHistoryRange::RecordsSince(since) => {
-              VolumeCapacityHistory::Records {
-                volumes: volume_capacity::records_since(
-                  &database,
-                  NativeCancellation::new(),
-                  since,
-                )
-                .await?,
-                trend_records,
-              }
-            }
-          })
-        };
-        read
-          .await
-          .map(NativeOnly::Available)
-          .map_err(DispatchError::from)
-      }
-    }
+      Ok::<_, super::super::native_database::NativeDatabaseError>(match range {
+        VolumeCapacityHistoryRange::SamplesSince(since) => {
+          VolumeCapacityHistory::Samples {
+            volumes: volume_capacity::samples_since(
+              &database,
+              NativeCancellation::new(),
+              since,
+            )
+            .await?,
+            trend_records,
+          }
+        }
+        VolumeCapacityHistoryRange::RecordsSince(since) => {
+          VolumeCapacityHistory::Records {
+            volumes: volume_capacity::records_since(
+              &database,
+              NativeCancellation::new(),
+              since,
+            )
+            .await?,
+            trend_records,
+          }
+        }
+      })
+    };
+    read.await.map_err(DispatchError::from)
   }
 }
 
-/// The native-only per-band power and fan projections (#2543 slice 3). A new
-/// day's rows are written by [`cooling_rollup::persist_day_rollup`] with the
-/// rest of the day; this family reads them, writes the backfill of days the
-/// other projections already hold, gives that backfill its cursor and
-/// evidence, and expires the rows. While SQLite answers every read is
-/// [`NativeOnly::NeedsNativeDatabase`] and every write does nothing.
+/// The per-band power and fan projections (#2543 slice 3). A new day's rows are
+/// written by [`cooling_rollup::persist_day_rollup`] with the rest of the day;
+/// this family reads them, writes the backfill of days the other projections
+/// already hold, gives that backfill its cursor and evidence, and expires the
+/// rows.
 pub mod cooling_band_power_fan_daily_summary {
   use super::*;
   use crate::cooling_band_power_fan_rollup::BandPowerFanDaySummary;
@@ -1190,94 +1044,67 @@ pub mod cooling_band_power_fan_daily_summary {
   /// from, strictly before `before`: the backfill's evidence.
   pub async fn max_classifiable_archive_timestamp_before(
     before: &DateTime<Utc>,
-  ) -> Result<NativeOnly<Option<DateTime<Utc>>>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::cooling_band_power_fan_daily_summary::max_classifiable_archive_timestamp_before(
+  ) -> Result<Option<DateTime<Utc>>, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_band_power_fan_daily_summary::max_classifiable_archive_timestamp_before(
           &database,
           super::super::native_database::NativeCancellation::new(),
           before,
         )
         .await
-        .map(NativeOnly::Available)
         .map_err(DispatchError::from)
-      }
-    }
   }
 
   /// Write one backfilled day's rows, and nothing else.
   pub async fn persist_day(
     summary: &BandPowerFanDaySummary,
-  ) -> Result<NativeOnly<()>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::cooling_band_power_fan_daily_summary::persist_day(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          summary.clone(),
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<(), DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_band_power_fan_daily_summary::persist_day(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      summary.clone(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   /// The latest day the projection holds a row for.
-  pub async fn max_summarized_date()
-  -> Result<NativeOnly<Option<NaiveDate>>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::cooling_band_power_fan_daily_summary::max_summarized_date(
+  pub async fn max_summarized_date() -> Result<Option<NaiveDate>, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_band_power_fan_daily_summary::max_summarized_date(
           &database,
           super::super::native_database::NativeCancellation::new(),
         )
         .await
-        .map(NativeOnly::Available)
         .map_err(DispatchError::from)
-      }
-    }
   }
 
   /// Every row of both tables.
-  pub async fn select_all() -> Result<NativeOnly<BandPowerFanDaySummary>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::cooling_band_power_fan_daily_summary::select_all(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  pub async fn select_all() -> Result<BandPowerFanDaySummary, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_band_power_fan_daily_summary::select_all(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
-  /// Delete rows older than `retention_days`; nothing to do while SQLite
-  /// answers.
+  /// Delete rows older than `retention_days`.
   pub async fn delete_old_data(retention_days: u32) -> Result<(), DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(()),
-      NativeOnly::Available(database) => {
-        super::super::native_database::cooling_band_power_fan_daily_summary::delete_old_data(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          retention_days,
-        )
-        .await
-        .map_err(DispatchError::from)
-      }
-    }
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_band_power_fan_daily_summary::delete_old_data(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      retention_days,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// The parts this PC last reported, native-only (ADR 0030):
-/// `super::native_database::detected_hardware` is its only engine.
+/// The parts this PC last reported.
 pub mod detected_hardware {
   use super::*;
   use crate::detected_hardware::{DetectedChange, ReportedPart};
@@ -1286,134 +1113,93 @@ pub mod detected_hardware {
   pub async fn observe(
     parts: Vec<ReportedPart>,
     now: NaiveDateTime,
-  ) -> Result<NativeOnly<()>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::detected_hardware::observe(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          parts,
-          now,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<(), DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::detected_hardware::observe(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      parts,
+      now,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
-  pub async fn list() -> Result<NativeOnly<Vec<DetectedChange>>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::detected_hardware::list(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  pub async fn list() -> Result<Vec<DetectedChange>, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::detected_hardware::list(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
-  pub async fn dismiss(moment: NaiveDateTime) -> Result<NativeOnly<()>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::detected_hardware::dismiss(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          moment,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  pub async fn dismiss(moment: NaiveDateTime) -> Result<(), DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::detected_hardware::dismiss(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      moment,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
-/// Hardware Change records (#2543), native-only (ADR 0030):
-/// `super::native_database::hardware_change` is its only engine. While SQLite
-/// answers, every call answers
-/// [`NativeOnly::NeedsNativeDatabase`]; SQLite is never touched.
-///
-/// The rules live in [`crate::hardware_change`].
+/// Hardware Change records (#2543). The rules live in
+/// [`crate::hardware_change`].
 pub mod hardware_change {
   use super::*;
   use crate::hardware_change::{HardwareChange, HardwareChangeWrite};
 
-  pub async fn list() -> Result<NativeOnly<Vec<HardwareChange>>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::hardware_change::list(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  pub async fn list() -> Result<Vec<HardwareChange>, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::hardware_change::list(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn record(
     change: HardwareChange,
-  ) -> Result<NativeOnly<HardwareChangeWrite>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::hardware_change::record(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          change,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<HardwareChangeWrite, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::hardware_change::record(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      change,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn update(
     original_date: NaiveDate,
     change: HardwareChange,
-  ) -> Result<NativeOnly<HardwareChangeWrite>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::hardware_change::update(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          original_date,
-          change,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<HardwareChangeWrite, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::hardware_change::update(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      original_date,
+      change,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
-  pub async fn delete(
-    date: NaiveDate,
-  ) -> Result<NativeOnly<HardwareChangeWrite>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::hardware_change::delete(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          date,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  pub async fn delete(date: NaiveDate) -> Result<HardwareChangeWrite, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::hardware_change::delete(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      date,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 
@@ -2146,83 +1932,62 @@ pub mod cooling_delta_baseline {
   }
 }
 
-/// The pinned baselines of the periods after Hardware Changes (#2544):
-/// [`super::native_database::cooling_period_baseline`], native-only like the
-/// records that start the periods (ADR 0030). While SQLite is authoritative
-/// there is no such period, so these answer
-/// [`NativeOnly::NeedsNativeDatabase`].
+/// The pinned baselines of the periods after Hardware Changes (#2544).
 pub mod cooling_period_baseline {
   use super::*;
   use crate::baseline_period::PinnedPeriodWindows;
 
   pub async fn select_established_baseline(
     change_date: NaiveDate,
-  ) -> Result<NativeOnly<Option<EstablishedBaseline>>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::cooling_period_baseline::select_established_baseline(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          change_date,
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<Option<EstablishedBaseline>, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_period_baseline::select_established_baseline(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      change_date,
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn insert_established_baseline(
     change_date: NaiveDate,
     change_time: Option<NaiveTime>,
     baseline: &EstablishedBaseline,
-  ) -> Result<NativeOnly<()>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::cooling_period_baseline::insert_established_baseline(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-          change_date,
-          change_time,
-          baseline,
-          Utc::now(),
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  ) -> Result<(), DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_period_baseline::insert_established_baseline(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+      change_date,
+      change_time,
+      baseline,
+      Utc::now(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 
   pub async fn select_established_delta_baseline(
     change_date: NaiveDate,
-  ) -> Result<NativeOnly<Option<EstablishedDeltaBaseline>>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::cooling_period_baseline::select_established_delta_baseline(
+  ) -> Result<Option<EstablishedDeltaBaseline>, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_period_baseline::select_established_delta_baseline(
           &database,
           super::super::native_database::NativeCancellation::new(),
           change_date,
         )
         .await
-        .map(NativeOnly::Available)
         .map_err(DispatchError::from)
-      }
-    }
   }
 
   pub async fn insert_established_delta_baseline(
     change_date: NaiveDate,
     change_time: Option<NaiveTime>,
     baseline: &EstablishedDeltaBaseline,
-  ) -> Result<NativeOnly<()>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::cooling_period_baseline::insert_established_delta_baseline(
+  ) -> Result<(), DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_period_baseline::insert_established_delta_baseline(
           &database,
           super::super::native_database::NativeCancellation::new(),
           change_date,
@@ -2231,26 +1996,17 @@ pub mod cooling_period_baseline {
           Utc::now(),
         )
         .await
-        .map(NativeOnly::Available)
         .map_err(DispatchError::from)
-      }
-    }
   }
 
-  pub async fn select_pinned_windows()
-  -> Result<NativeOnly<PinnedPeriodWindows>, DispatchError> {
-    match super::native_only_backend().await? {
-      NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(database) => {
-        super::super::native_database::cooling_period_baseline::select_pinned_windows(
-          &database,
-          super::super::native_database::NativeCancellation::new(),
-        )
-        .await
-        .map(NativeOnly::Available)
-        .map_err(DispatchError::from)
-      }
-    }
+  pub async fn select_pinned_windows() -> Result<PinnedPeriodWindows, DispatchError> {
+    let database = super::boundary::native().await?;
+    super::super::native_database::cooling_period_baseline::select_pinned_windows(
+      &database,
+      super::super::native_database::NativeCancellation::new(),
+    )
+    .await
+    .map_err(DispatchError::from)
   }
 }
 

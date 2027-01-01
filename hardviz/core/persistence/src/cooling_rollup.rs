@@ -938,28 +938,16 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
   Ok(())
 }
 
-/// The per-band power and fan backfill to run, or `UpToDate` while SQLite
-/// answers (the projection has no table there).
+/// The per-band power and fan backfill to run.
 async fn band_power_fan_backfill_plan(
   today_start: &DateTime<Utc>,
   oldest_kept_date: NaiveDate,
 ) -> Result<ProjectionBackfill, crate::database::dispatch::DispatchError> {
-  use crate::database::dispatch::{self, NativeOnly};
+  use crate::database::dispatch::cooling_band_power_fan_daily_summary as rollup;
 
-  let NativeOnly::Available(recorded) =
-    dispatch::cooling_band_power_fan_daily_summary::max_summarized_date().await?
-  else {
-    return Ok(ProjectionBackfill::UpToDate);
-  };
-  let archived =
-    match dispatch::cooling_band_power_fan_daily_summary::max_classifiable_archive_timestamp_before(
-      today_start,
-    )
-    .await?
-    {
-      NativeOnly::Available(latest) => latest_archived_day(latest, oldest_kept_date),
-      NativeOnly::NeedsNativeDatabase => None,
-    };
+  let recorded = rollup::max_summarized_date().await?;
+  let latest = rollup::max_classifiable_archive_timestamp_before(today_start).await?;
+  let archived = latest_archived_day(latest, oldest_kept_date);
   Ok(band_power_fan_backfill(recorded, archived))
 }
 
@@ -1011,8 +999,6 @@ async fn backfill_band_power_fan(
     let rows = crate::cooling_band_power_fan_rollup::summarize_band_power_fan_day(
       date, &minutes, &fans,
     );
-    // `NeedsNativeDatabase` only if a conversion swapped the backend
-    // mid-pass: the next pass decides again.
     dispatch::cooling_band_power_fan_daily_summary::persist_day(&rows).await?;
   }
   Ok(())
@@ -1189,7 +1175,7 @@ pub(crate) fn retention_exempt_window(
 /// days, because deleting a change makes the period before it current again.
 pub async fn cleanup_old_data() {
   use crate::cooling_delta_baseline::retention_exempt_source_windows;
-  use crate::database::dispatch::{self, NativeOnly};
+  use crate::database::dispatch;
 
   // Deleting without knowing a protected window could erase a baseline's
   // evidence irrecoverably, so either read failing skips this cleanup
@@ -1227,9 +1213,9 @@ pub async fn cleanup_old_data() {
   // Every Baseline Period after a Hardware Change pins its own baselines
   // (#2544), and their rows are kept for the same reason as the first
   // period's: a period becomes current again when the change after it is
-  // deleted. Native-only, like the periods.
+  // deleted.
   match dispatch::cooling_period_baseline::select_pinned_windows().await {
-    Ok(NativeOnly::Available(windows)) => {
+    Ok(windows) => {
       for window in windows.cooling.into_iter().map(retention_exempt_window) {
         if !preserved_windows.contains(&window) {
           preserved_windows.push(window);
@@ -1245,7 +1231,6 @@ pub async fn cleanup_old_data() {
         }
       }
     }
-    Ok(NativeOnly::NeedsNativeDatabase) => {}
     Err(e) => {
       log_error!(
         "Failed to read the pinned baselines of the Baseline Periods; skipping cooling rollup cleanup",

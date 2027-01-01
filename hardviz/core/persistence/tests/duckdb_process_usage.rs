@@ -8,7 +8,7 @@ mod selected_database;
 
 use chrono::{DateTime, Duration, Utc};
 use hardviz_persistence::archive_data::{ProcessGpuStatData, ProcessStatData};
-use hardviz_persistence::database::dispatch::{self, NativeOnly};
+use hardviz_persistence::database::dispatch;
 use hardviz_persistence::process_usage::{
   AppProcessUsage, AppUsage, PeriodGpuUsage, app_process_usage, app_usage,
 };
@@ -70,20 +70,13 @@ async fn write_minute(
 
 /// From the minute `first` up to, but not including, `end`.
 async fn apps(first: i64, end: i64) -> Vec<AppUsage> {
-  match app_usage(minute(first), minute(end)).await.unwrap() {
-    NativeOnly::Available(apps) => apps,
-    NativeOnly::NeedsNativeDatabase => panic!("the native database is selected"),
-  }
+  app_usage(minute(first), minute(end)).await.unwrap()
 }
 
 async fn processes(name: &str, first: i64, end: i64) -> Vec<AppProcessUsage> {
-  match app_process_usage(name, minute(first), minute(end))
+  app_process_usage(name, minute(first), minute(end))
     .await
     .unwrap()
-  {
-    NativeOnly::Available(processes) => processes,
-    NativeOnly::NeedsNativeDatabase => panic!("the native database is selected"),
-  }
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! Volume capacity history, native-only (ADR 0030, #2948).
+//! Volume capacity history (#2948).
 //!
 //! Two tiers, the same shape as the Hardware Archive and the cooling daily
 //! rollup:
@@ -14,11 +14,6 @@
 //! in the same transaction. A date's record is therefore final once its last
 //! sample is written, long before that date's samples are old enough to
 //! delete, and the daily series also reaches the present.
-//!
-//! Neither table has a SQLite counterpart: while SQLite is authoritative the
-//! dispatch boundary answers
-//! [`crate::database::dispatch::NativeOnly::NeedsNativeDatabase`] instead of
-//! reaching these functions.
 
 use std::collections::HashMap;
 

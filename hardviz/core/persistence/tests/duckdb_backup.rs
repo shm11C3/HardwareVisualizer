@@ -16,7 +16,7 @@ use hardviz_persistence::backup::{
   BackupContents, BackupError, BackupLabel, RecordedPeriod, Restored, create_backup,
   read_backup, restore_backup,
 };
-use hardviz_persistence::database::dispatch::{self, NativeOnly};
+use hardviz_persistence::database::dispatch;
 use hardviz_persistence::database::native_database::{
   AuthorityPaths, AuthorityState, create_empty_native_database, inspect_authority,
   observe_authority,
@@ -89,19 +89,12 @@ async fn recorded_names() -> Vec<String> {
   names
 }
 
-fn available<T>(answer: NativeOnly<T>) -> T {
-  match answer {
-    NativeOnly::Available(answer) => answer,
-    NativeOnly::NeedsNativeDatabase => panic!("the native database is selected"),
-  }
-}
-
 async fn back_up(created_at: &str, destination: &Path) {
-  available(create_backup(label(created_at), destination).await.unwrap());
+  create_backup(label(created_at), destination).await.unwrap();
 }
 
 async fn restore(backup: &Path, now: &str) -> Restored {
-  available(restore_backup(backup, label(now)).await.unwrap())
+  restore_backup(backup, label(now)).await.unwrap()
 }
 
 fn edited(backup: &Path, name: &str, sql: &str) -> PathBuf {
