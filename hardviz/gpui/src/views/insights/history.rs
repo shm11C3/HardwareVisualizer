@@ -6,21 +6,19 @@ use std::{mem, time::Duration};
 
 use chrono::Local;
 use gpui::{
-  AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement,
-  MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollHandle,
-  SharedString, Styled, Subscription, Task, Window, div, prelude::*, px,
+  AnyElement, App, ClickEvent, Context, Div, Entity, IntoElement, MouseButton,
+  MouseDownEvent, ParentElement, Render, SharedString, Stateful, Styled, Subscription,
+  Task, Window, div, prelude::*, px,
 };
 use gpui_component::{
-  Disableable, IconName, Selectable, Sizable,
+  Disableable, IconName, Sizable,
   button::{Button, ButtonVariants as _},
 };
 
 use super::{
   apps::AppsView,
   chart_card::{CHART_HEIGHT, Metric, Pointer},
-  column,
-  export::ExportForm,
-  moment,
+  column, enlarged, export, moment,
   range_form::{Applied, RangeForm},
 };
 use crate::{
@@ -60,8 +58,8 @@ const HOLD: Duration = Duration::from_millis(300);
 const GLIDE: Duration = Duration::from_millis(100);
 /// How much of the period one of them passes.
 const GLIDE_SHARE: f64 = 0.05;
-/// The title of the screen and the margins, which an enlarged chart leaves room for.
-const AROUND_TAB: f32 = 94.;
+/// Of the one chart in a dialog. The chart behind it reports the pointer as well.
+const IN_DIALOG: &str = "in-dialog";
 
 #[derive(Debug, Clone, Copy)]
 struct Drag {
@@ -78,7 +76,6 @@ struct Choice {
   period: Period,
   selection: Selection,
   gpu: Option<String>,
-  enlarged: Option<&'static str>,
 }
 
 pub struct HistoryView {
@@ -90,10 +87,9 @@ pub struct HistoryView {
   shown: Option<Selection>,
   /// The periods before it, for the way back.
   earlier: Vec<Selection>,
-  /// Open while the user enters a period.
-  form: Option<(Entity<RangeForm>, Subscription)>,
-  /// Goes on with a file while it is not shown.
-  export: Entity<ExportForm>,
+  /// The dates and times of the period, which the user can also enter.
+  form: Entity<RangeForm>,
+  _applied: Subscription,
   history: Loadable<History>,
   /// A newer read is running while the previous one stays on screen.
   is_refreshing: bool,
@@ -109,18 +105,11 @@ pub struct HistoryView {
   /// The GPU the charts describe.
   shown_gpu: Option<String>,
   apps: Entity<AppsView>,
-  /// The one chart that is shown large, in place of all of them.
-  enlarged: Option<&'static str>,
-  /// How far the screen around this is scrolled.
-  scroll: ScrollHandle,
-  /// Where it was among all charts.
-  place: Point<Pixels>,
   /// Moves while a button for older or newer times is held down.
   hold: Option<Task<()>>,
   /// The last press of such a button moved already, so its release is not a click,
   /// even when the pointer left the button in between.
   has_glided: bool,
-  focus: FocusHandle,
   is_visible: bool,
   reading: Option<Task<()>>,
 }
@@ -129,7 +118,6 @@ impl HistoryView {
   pub fn new(
     live: Entity<Live>,
     inventory: Entity<Inventory>,
-    scroll: ScrollHandle,
     window: &mut Window,
     cx: &mut Context<Self>,
   ) -> Self {
@@ -139,18 +127,20 @@ impl HistoryView {
         period: this.period,
         selection: this.selection,
         gpu: this.gpu.take(),
-        enlarged: this.enlarged,
       };
       view_state::leave(choice, cx);
     })
     .detach();
+    let form = cx.new(|cx| RangeForm::new(window, cx));
+    let applied = cx.subscribe(&form, |this, _, Applied(selection), cx| {
+      this.select(*selection, cx);
+    });
     let choice = view_state::left(cx).unwrap_or_else(|| {
       let period = ViewState::get(cx).history_period;
       Choice {
         period,
         selection: Selection::Latest(period),
         gpu: None,
-        enlarged: None,
       }
     });
     Self {
@@ -160,8 +150,8 @@ impl HistoryView {
       selection: choice.selection,
       shown: None,
       earlier: Vec::new(),
-      form: None,
-      export: ExportForm::shared(cx),
+      form,
+      _applied: applied,
       history: Loadable::Loading,
       is_refreshing: false,
       hover: None,
@@ -171,12 +161,8 @@ impl HistoryView {
       gpu: choice.gpu,
       shown_gpu: None,
       apps,
-      enlarged: choice.enlarged,
-      scroll,
-      place: Point::default(),
       hold: None,
       has_glided: false,
-      focus: cx.focus_handle(),
       is_visible: false,
       reading: None,
     }
@@ -206,33 +192,12 @@ impl HistoryView {
     self.read(DEBOUNCE, cx);
   }
 
-  /// The chart on its own, or all of them again.
-  fn enlarge(
-    &mut self,
-    chart: Option<&'static str>,
-    window: &mut Window,
-    cx: &mut Context<Self>,
-  ) {
-    if chart.is_some() {
-      self.place = self.scroll.offset();
-      self.scroll.set_offset(Point::default());
-    } else {
-      self.scroll.set_offset(self.place);
-    }
-    self.enlarged = chart;
+  /// After the dialog with one chart closed.
+  pub fn forget_pointer(&mut self, cx: &mut Context<Self>) {
     self.hover = None;
     self.drag = None;
-    // The button that was pressed is gone.
-    window.focus(&self.focus, cx);
+    self.release(cx);
     cx.notify();
-  }
-
-  /// The Escape key. The window hears it, because the focus can be anywhere when
-  /// an enlarged chart comes back with a new window.
-  pub fn leave_enlarged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    if self.enlarged.is_some() && self.is_visible {
-      self.enlarge(None, window, cx);
-    }
   }
 
   /// Starts to move while a button is held. The next move waits for the charts, so
@@ -296,22 +261,6 @@ impl HistoryView {
       ViewState::update(cx, |state| state.history_period = period);
     }
     self.select(earlier, cx);
-  }
-
-  fn toggle_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    self.form = if self.form.is_some() {
-      None
-    } else {
-      let range = self.selection.resolve(crate::clock::now());
-      let form = cx.new(|cx| RangeForm::new(range, window, cx));
-      let applied = cx.subscribe(&form, |this, _, Applied(selection), cx| {
-        this.form = None;
-        this.select(*selection, cx);
-        cx.notify();
-      });
-      Some((form, applied))
-    };
-    cx.notify();
   }
 
   /// Read the current selection, and keep reading it while it is the latest.
@@ -530,7 +479,9 @@ impl HistoryView {
       }))
   }
 
-  fn controls(&self, cx: &mut Context<Self>) -> Div {
+  /// What goes over the charts. A dialog shows the period without fields, because
+  /// the page behind it has them.
+  fn controls(&self, in_dialog: bool, cx: &mut Context<Self>) -> Div {
     let is_latest = matches!(self.selection, Selection::Latest(_));
     // In two parts, so that a narrow window shows them on two lines.
     let (hours, days) = Period::ALL.split_at(DAYS_FROM);
@@ -554,8 +505,6 @@ impl HistoryView {
         }),
       )
     });
-    let range = self.selection.resolve(crate::clock::now());
-    let language = Settings::get(cx).language();
     div()
       .flex()
       .flex_wrap()
@@ -579,35 +528,24 @@ impl HistoryView {
               .label(t(cx, Text::PreviousPeriod))
               .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
           )
-          .child(
-            Button::new("custom-range")
-              .outline()
-              .small()
-              .selected(self.form.is_some())
-              .label(t(cx, Text::ExactPeriod))
-              .on_click(cx.listener(|this, _, window, cx| this.toggle_form(window, cx))),
-          )
-          .child(
-            Button::new("export")
-              .outline()
-              .small()
-              .selected(self.export.read(cx).is_open())
-              .label(t(cx, Text::ExportCsv))
-              .on_click(cx.listener(|this, _, _, cx| {
-                this.export.update(cx, |form, _| form.toggle());
-                cx.notify();
-              })),
-          ),
+          .when(!in_dialog, |row| {
+            row.child(
+              Button::new("export")
+                .outline()
+                .small()
+                .label(t(cx, Text::ExportCsv))
+                .on_click(cx.listener(|this, _, window, cx| {
+                  export::open(this.selection, window, cx);
+                })),
+            )
+          }),
       )
-      .child(
-        numeric(format!(
-          "{} – {}",
-          moment(range.start.timestamp_millis(), range, language),
-          moment(range.end.timestamp_millis(), range, language)
-        ))
-        .text_size(px(12.))
-        .text_color(Palette::get(cx).muted_foreground),
-      )
+      .child(if in_dialog {
+        let range = self.selection.resolve(crate::clock::now());
+        period(range, cx).into_any_element()
+      } else {
+        self.form.clone().into_any_element()
+      })
       .when(!is_latest, |row| {
         row.child(
           Button::new("latest")
@@ -624,24 +562,13 @@ impl HistoryView {
   fn parts(
     &self,
     width: f32,
-    height: f32,
     hover: Option<f32>,
     cx: &mut Context<Self>,
   ) -> Vec<AnyElement> {
     if let Some(notice) = history_problem::notice(cx) {
       return vec![notice];
     }
-    let mut parts = vec![self.controls(cx).into_any_element()];
-    if let Some((form, _)) = &self.form {
-      parts.push(form.clone().into_any_element());
-    }
-    if self.export.read(cx).is_open() {
-      let selection = self.selection;
-      self
-        .export
-        .update(cx, |form, _| form.set_selection(selection));
-      parts.push(self.export.clone().into_any_element());
-    }
+    let mut parts = vec![self.controls(false, cx).into_any_element()];
     if !Settings::get(cx).values().core.hardware_archive.enabled {
       parts.push(note(t(cx, Text::RecordingOff), cx).into_any_element());
     }
@@ -653,48 +580,157 @@ impl HistoryView {
       let since = since.with_timezone(&Local).format(pattern);
       parts.push(note(message::history_kept_since(cx, since), cx).into_any_element());
     }
-    let history = match &self.history {
-      Loadable::Ready(history) => history,
-      Loadable::Loading => {
-        parts.push(skeleton(CHART_HEIGHT));
-        parts.push(skeleton(CHART_HEIGHT));
-        return parts;
-      }
-      Loadable::Failed => {
-        parts.push(
-          load_failure(
-            "retry-history",
-            Text::LoadFailed,
-            cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
-            cx,
-          )
-          .into_any_element(),
-        );
+    let history = match self.ready(cx) {
+      Ok(history) => history,
+      Err(instead) => {
+        parts.push(instead);
         return parts;
       }
     };
 
-    let hint = if self.enlarged.is_some() {
-      t(cx, Text::EnlargedHint).into()
-    } else {
-      message::drag_to_zoom(cx, zoom_key(cx))
-    };
+    let hint = message::drag_to_zoom(cx, zoom_key(cx));
     parts.push(note(hint, cx).flex_none().into_any_element());
-    if self.gpus.len() > 1 {
-      parts.push(self.gpu_choice(cx));
+    parts.extend(self.gpu_parts(cx));
+    let columns = if width >= TWO_COLUMNS { 2 } else { 1 };
+    let pointer = self.pointer(history.range, hover, Wheel::WithKeys);
+    let mut grid = self.grid("charts", cx);
+    let mut charts = self.metrics(history, cx).into_iter().peekable();
+    while charts.peek().is_some() {
+      grid = grid.child(
+        div().flex().gap_3().children(
+          charts
+            .by_ref()
+            .take(columns)
+            .map(|metric| {
+              let (id, title) = (metric.id, metric.title);
+              let metric = metric.action(enlarge_button(id, title, cx));
+              self.card(metric, id, history, pointer, cx)
+            })
+            .collect::<Vec<_>>(),
+        ),
+      );
     }
-    if self.are_gpus_unknown {
-      parts.push(
+    parts.push(grid.into_any_element());
+    parts.push(self.apps.clone().into_any_element());
+    parts
+  }
+
+  /// One chart with what changes its period, for a dialog.
+  pub fn enlarged_parts(
+    &self,
+    chart: &'static str,
+    window: &Window,
+    cx: &mut Context<Self>,
+  ) -> Vec<AnyElement> {
+    let mut parts = vec![self.controls(true, cx).into_any_element()];
+    let history = match self.ready(cx) {
+      Ok(history) => history,
+      Err(instead) => {
+        parts.push(instead);
+        return parts;
+      }
+    };
+    let hint = note(t(cx, Text::EnlargedHint), cx).flex_none();
+    parts.push(hint.into_any_element());
+    if chart.starts_with("gpu") {
+      parts.extend(self.gpu_parts(cx));
+    }
+    let metrics = self.metrics(history, cx);
+    let Some(metric) = metrics.into_iter().find(|metric| metric.id == chart) else {
+      // Not every reading was recorded in every period.
+      parts.push(placeholder(t(cx, Text::NoDataForPeriod), cx).into_any_element());
+      return parts;
+    };
+    let pointer = self.pointer(history.range, self.pointed_at(window), Wheel::Always);
+    let card = self.card(metric.untitled(), IN_DIALOG, history, pointer, cx);
+    let grid = self.grid("enlarged", cx).flex_1().min_h_0();
+    parts.push(grid.child(card.h_auto()).into_any_element());
+    parts
+  }
+
+  /// Where the pointer is on the charts. Windows does not report the pointer leaving
+  /// the window as a move.
+  fn pointed_at(&self, window: &Window) -> Option<f32> {
+    let is_pointed_at = window.is_window_hovered();
+    self.hover.filter(|_| is_pointed_at || self.drag.is_some())
+  }
+
+  fn pointer(&self, range: Range, hover: Option<f32>, wheel: Wheel) -> Pointer {
+    Pointer {
+      hover: hover.map(|share| range.position_at(share)),
+      selection: self
+        .drag
+        .map(|drag| (range.position(drag.from), range.position(drag.to))),
+      wheel,
+    }
+  }
+
+  /// Around charts, which are dimmed while newer ones are read.
+  fn grid(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+    // Every step of a glide reads, and dimming each of them would flicker.
+    let is_moving = self.drag.is_some() || self.is_gliding();
+    let opacity = if self.is_refreshing && !is_moving {
+      0.75
+    } else {
+      1.
+    };
+    div()
+      .id(id)
+      .flex()
+      .flex_col()
+      .flex_none()
+      .gap_3()
+      .opacity(opacity)
+      .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+        if !inside && this.drag.is_none() {
+          this.hover = None;
+          cx.notify();
+        }
+      }))
+  }
+
+  /// `source` tells the charts apart for a drag.
+  fn card(
+    &self,
+    metric: Metric,
+    source: &'static str,
+    history: &History,
+    pointer: Pointer,
+    cx: &mut Context<Self>,
+  ) -> Div {
+    let (view, range) = (cx.weak_entity(), history.range);
+    metric.card(
+      history,
+      pointer,
+      move |event, _, cx| {
+        let _ = view.update(cx, |this, cx| this.on_chart(source, event, range, cx));
+      },
+      cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
+      cx,
+    )
+  }
+
+  /// The history, or what is shown until it can be.
+  fn ready(&self, cx: &mut Context<Self>) -> Result<&History, AnyElement> {
+    match &self.history {
+      Loadable::Ready(history) => Ok(history),
+      Loadable::Loading => Err(
+        column(vec![skeleton(CHART_HEIGHT), skeleton(CHART_HEIGHT)]).into_any_element(),
+      ),
+      Loadable::Failed => Err(
         load_failure(
-          "retry-gpus",
-          Text::GpuNamesFailed,
+          "retry-history",
+          Text::LoadFailed,
           cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
           cx,
         )
-        .flex_none()
         .into_any_element(),
-      );
+      ),
     }
+  }
+
+  /// Every chart there is something to show on.
+  fn metrics(&self, history: &History, cx: &App) -> Vec<Metric> {
     let unit = Settings::get(cx).values().temperature_unit;
     let palette = Palette::get(cx);
     let percent = |value: f32| format!("{value:.0}%");
@@ -825,103 +861,28 @@ impl HistoryView {
         );
       }
     }
-
-    let columns = if width >= TWO_COLUMNS { 2 } else { 1 };
-    // Every step of a glide reads, and dimming each of them would flicker.
-    let is_moving = self.drag.is_some() || self.is_gliding();
-    let opacity = if self.is_refreshing && !is_moving {
-      0.75
-    } else {
-      1.
-    };
-    let mut grid = div()
-      .id("charts")
-      .flex()
-      .flex_col()
-      .flex_none()
-      .gap_3()
-      .opacity(opacity)
-      .on_hover(cx.listener(|this, inside: &bool, _, cx| {
-        if !inside && this.drag.is_none() {
-          this.hover = None;
-          cx.notify();
-        }
-      }));
-    let range = history.range;
-    let pointer = Pointer {
-      hover: hover.map(|share| range.position_at(share)),
-      selection: self
-        .drag
-        .map(|drag| (range.position(drag.from), range.position(drag.to))),
-      wheel: if self.enlarged.is_some() {
-        Wheel::Always
-      } else {
-        Wheel::WithKeys
-      },
-    };
-    let columns = if let Some(enlarged) = self.enlarged {
-      charts.retain(|metric| metric.id == enlarged);
-      if charts.is_empty() {
-        // Not every reading was recorded in every period.
-        parts.push(self.all_charts(cx).into_any_element());
-        parts.push(placeholder(t(cx, Text::NoDataForPeriod), cx).into_any_element());
-      }
-      1
-    } else {
-      columns
-    };
-    let mut charts = charts.into_iter().peekable();
-    while charts.peek().is_some() {
-      grid = grid.child(
-        div().flex().flex_grow(1.).gap_3().children(
-          charts
-            .by_ref()
-            .take(columns)
-            .map(|metric| {
-              let (view, id) = (cx.weak_entity(), metric.id);
-              let action = if self.enlarged.is_some() {
-                self.all_charts(cx)
-              } else {
-                enlarge_button(id, metric.title, cx)
-              };
-              let card = metric.action(action).card(
-                history,
-                pointer,
-                move |event, _, cx| {
-                  let _ = view.update(cx, |this, cx| this.on_chart(id, event, range, cx));
-                },
-                cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
-                cx,
-              );
-              if self.enlarged.is_some() {
-                card.h_auto().min_h(px(CHART_HEIGHT))
-              } else {
-                card
-              }
-            })
-            .collect::<Vec<_>>(),
-        ),
-      );
-    }
-    if self.enlarged.is_some() {
-      // The chart takes what the rows above it leave of the window.
-      parts.push(grid.flex_grow(1.).into_any_element());
-      let filled = column(parts).min_h(px(height - AROUND_TAB));
-      parts = vec![filled.into_any_element()];
-    } else {
-      parts.push(grid.into_any_element());
-    }
-    parts.push(self.apps.clone().into_any_element());
-    parts
+    charts
   }
 
-  fn all_charts(&self, cx: &mut Context<Self>) -> Button {
-    Button::new("all-charts")
-      .outline()
-      .small()
-      .icon(IconName::Minimize)
-      .label(t(cx, Text::AllCharts))
-      .on_click(cx.listener(|this, _, window, cx| this.enlarge(None, window, cx)))
+  /// Which GPU the charts describe, when there is a choice.
+  fn gpu_parts(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    let mut parts = Vec::new();
+    if self.gpus.len() > 1 {
+      parts.push(self.gpu_choice(cx));
+    }
+    if self.are_gpus_unknown {
+      parts.push(
+        load_failure(
+          "retry-gpus",
+          Text::GpuNamesFailed,
+          cx.listener(|this, _, _, cx| this.read(Duration::ZERO, cx)),
+          cx,
+        )
+        .flex_none()
+        .into_any_element(),
+      );
+    }
+    parts
   }
 
   fn gpu_choice(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -964,9 +925,21 @@ fn enlarge_button(
     .accessibility_label(name.clone())
     .tooltip(name)
     .debug_selector(move || format!("enlarge-{chart}"))
-    .on_click(cx.listener(move |this, _, window, cx| {
-      this.enlarge(Some(chart), window, cx);
+    .on_click(cx.listener(move |_, _, window, cx| {
+      enlarged::open(cx.entity(), chart, title, window, cx);
     }))
+}
+
+/// The first and the last moment of a period.
+fn period(range: Range, cx: &App) -> Div {
+  let language = Settings::get(cx).language();
+  numeric(format!(
+    "{} – {}",
+    moment(range.start.timestamp_millis(), range, language),
+    moment(range.end.timestamp_millis(), range, language)
+  ))
+  .text_size(px(12.))
+  .text_color(Palette::get(cx).muted_foreground)
 }
 
 /// The key that makes the wheel zoom.
@@ -981,11 +954,9 @@ fn zoom_key(cx: &App) -> &'static str {
 impl Render for HistoryView {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let width = content_width(window, cx);
-    // Windows does not report the pointer leaving the window as a move.
-    let is_pointed_at = window.is_window_hovered();
-    let hover = self.hover.filter(|_| is_pointed_at || self.drag.is_some());
+    let hover = self.pointed_at(window);
     self.apps.update(cx, |apps, _| apps.set_width(width));
-    let height = window.viewport_size().height.as_f32();
-    column(self.parts(width, height, hover, cx)).track_focus(&self.focus)
+    RangeForm::follow(&self.form, self.selection, window, cx);
+    column(self.parts(width, hover, cx))
   }
 }

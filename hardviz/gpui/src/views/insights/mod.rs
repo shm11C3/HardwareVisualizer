@@ -7,6 +7,7 @@ mod chart_card;
 mod cooling;
 mod day_chart;
 mod drives;
+mod enlarged;
 pub(super) mod export;
 mod hardware_change;
 mod help;
@@ -19,11 +20,13 @@ use activity::ActivityView;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use cooling::CoolingView;
 use gpui::{
-  AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Point, Render,
-  ScrollHandle, SharedString, Styled, Window, div, prelude::*,
+  AnyElement, App, Context, Div, Entity, Global, IntoElement, ParentElement, Point,
+  Render, ScrollHandle, SharedString, Styled, Window, WindowId, div, prelude::*,
 };
 use gpui_base::ScrollBounce;
-use gpui_component::{InteractiveElementExt, scroll::ScrollableElement};
+use gpui_component::{
+  InteractiveElementExt, WindowExt, dialog::DialogId, scroll::ScrollableElement,
+};
 use hardviz_product_analytics::{Capability, Insight, ProductEvent};
 use history::HistoryView;
 use serde::{Deserialize, Serialize};
@@ -99,8 +102,7 @@ impl Insights {
     cx: &mut Context<Self>,
   ) -> Self {
     let scroll = ScrollHandle::new();
-    let history =
-      cx.new(|cx| HistoryView::new(live.clone(), inventory, scroll.clone(), window, cx));
+    let history = cx.new(|cx| HistoryView::new(live.clone(), inventory, window, cx));
     Self {
       tab: ViewState::get(cx).insights_tab,
       is_visible: false,
@@ -117,13 +119,6 @@ impl Insights {
       self.is_visible = visible;
       self.sync_visibility(cx);
     }
-  }
-
-  /// The Escape key, which the window hears.
-  pub fn leave_enlarged(&self, window: &mut Window, cx: &mut Context<Self>) {
-    self
-      .history
-      .update(cx, |view, cx| view.leave_enlarged(window, cx));
   }
 
   fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -152,6 +147,21 @@ impl Insights {
     self
       .storage
       .update(cx, |view, cx| view.set_visible(shows(Tab::Storage), cx));
+  }
+}
+
+/// The last dialog that was opened only to look at something or to start an export.
+/// Every window counts its dialogs from the beginning.
+struct Passing(WindowId, DialogId);
+
+impl Global for Passing {}
+
+/// Closes such a dialog, for a question that must not wait for it.
+pub fn dismiss(window: &mut Window, cx: &mut App) {
+  if let Some(&Passing(place, dialog)) = cx.try_global()
+    && place == window.window_handle().window_id()
+  {
+    window.close_dialog_by_id(dialog, cx);
   }
 }
 

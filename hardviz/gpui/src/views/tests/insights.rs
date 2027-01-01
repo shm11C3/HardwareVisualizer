@@ -131,21 +131,22 @@ fn an_app_opens_to_its_processes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn one_chart_is_enlarged_and_left_with_escape(cx: &mut TestAppContext) {
+fn one_chart_is_enlarged_in_a_dialog(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
-  let all = app.names("Image");
-  assert!(all.len() > 2, "{all:?}");
+  assert!(app.names("Image").len() > 2);
 
   app.activate("Button", "Enlarge CPU Usage");
-  assert_eq!(app.names("Image"), ["CPU Usage"]);
+  app.get("Dialog", "CPU Usage");
   app.press("escape");
-  assert_eq!(app.names("Image"), all);
+  app.pause(Duration::from_secs(1));
+  assert!(app.find("Dialog", "CPU Usage").is_none());
 
   app.activate("Button", "Enlarge Memory Usage");
-  assert_eq!(app.names("Image"), ["Memory Usage"]);
-  app.activate("Button", "All charts");
-  assert_eq!(app.names("Image"), all);
+  app.get("Dialog", "Memory Usage");
+  app.activate("Button", "Close");
+  app.pause(Duration::from_secs(1));
+  assert!(app.find("Dialog", "Memory Usage").is_none());
 }
 
 #[gpui::test]
@@ -174,24 +175,20 @@ fn a_late_answer_does_not_replace_a_newer_period(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn an_enlarged_chart_fits_the_window_whatever_is_above_it(cx: &mut TestAppContext) {
+fn an_enlarged_chart_fits_the_window(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
-  app.resize(size(px(1000.), px(900.)));
   app.activate("Button", "Enlarge CPU Usage");
-  let chart = |app: &mut Interface| {
+  for (width, height) in [(1000., 900.), (1900., 1000.), (700., 500.)] {
+    app.resize(size(px(width), px(height)));
+    app.pause(Duration::from_secs(1));
     app.tree();
-    app.window.debug_bounds("cpu").unwrap()
-  };
-  let alone = chart(&mut app);
-  assert!(
-    alone.bottom() < px(900.) && alone.bottom() > px(840.),
-    "{alone:?}"
-  );
-  app.activate("Button", "Save as CSV");
-  let below = chart(&mut app);
-  assert!(below.top() > alone.top());
-  assert_eq!(below.bottom(), alone.bottom());
+    let chart = app.window.debug_bounds("cpu").unwrap();
+    assert!(chart.bottom() < px(height), "{chart:?} {height}");
+    assert!(chart.bottom() > px(height - 80.), "{chart:?} {height}");
+    assert!(chart.size.height > px(height * 0.2), "{chart:?} {height}");
+    assert!(chart.size.width > px(width * 0.75), "{chart:?} {width}");
+  }
 }
 
 #[gpui::test]
@@ -211,6 +208,16 @@ fn the_wheel_alone_zooms_only_an_enlarged_chart(cx: &mut TestAppContext) {
   assert!(!app.get("Tab", "24h").is("selected"));
   app.activate("Button", "Back");
   assert!(app.get("Tab", "24h").is("selected"));
+
+  // So do a drag and a held button.
+  app.pause(pause);
+  app.drag("cpu", 0.25, 0.5);
+  app.pause(pause);
+  assert!(!app.get("Tab", "24h").is("selected"));
+  app.activate("Button", "Back");
+  app.pause(pause);
+  app.hold("older", pause, false);
+  assert!(!app.get("Tab", "24h").is("selected"));
 }
 
 #[gpui::test]
@@ -277,41 +284,19 @@ fn a_hold_that_slips_off_the_button_does_not_end_in_a_click(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn escape_leaves_a_chart_that_came_back_enlarged(cx: &mut TestAppContext) {
+fn the_page_keeps_its_place_behind_an_enlarged_chart(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
-  let all = app.names("Image");
-  app.activate("Button", "Enlarge CPU Usage");
-  app.press("secondary-1");
-  app.activate("Button", "Mini monitor");
-  app.follow();
-  app.press("escape");
-  app.follow();
-  app.press("secondary-3");
-  assert_eq!(app.names("Image"), ["CPU Usage"]);
-  app.press("escape");
-  assert_eq!(app.names("Image"), all);
-}
-
-#[gpui::test]
-fn an_enlarged_chart_is_in_sight_and_the_way_back_keeps_the_place(
-  cx: &mut TestAppContext,
-) {
-  let mut app = Interface::open(cx);
-  app.press("secondary-3");
-  app.activate("Tab", "24h");
-  app.pause(Duration::from_secs(1));
-  let top = app.place("cpu");
   app.turn_wheel("cpu", -25.);
   let scrolled = app.place("gpu");
-  assert!(app.place("cpu").y < px(0.));
-
   // With the pointer, because the keyboard scrolls to what it reaches.
   app.hold("enlarge-gpu", Duration::ZERO, false);
-  assert_eq!(app.names("Image"), ["GPU Usage"]);
-  let enlarged = app.place("gpu");
-  assert!(enlarged.y >= top.y, "{enlarged:?} {top:?}");
+  app.get("Dialog", "GPU Usage");
+  // Reached only inside the dialog, which keeps the focus.
+  app.activate("Tab", "Graphics");
+  app.turn_wheel("gpu", -5.);
   app.press("escape");
+  app.pause(Duration::from_secs(1));
   assert_eq!(app.place("gpu"), scrolled);
 }
 
@@ -363,13 +348,13 @@ fn the_history_on_screen_is_saved_as_csv(cx: &mut TestAppContext) {
   app.activate("Tab", "24h");
   app.pause(Duration::from_secs(1));
   app.activate("Button", "Save as CSV");
-  app.activate("Button", "Processes…");
-  assert!(!app.get("Button", "Fans…").is_enabled());
+  app.activate("Button", "Processes");
+  assert!(!app.get("Button", "Fans").is_enabled());
   app
     .window
     .simulate_new_path_selection(|_| Some("chosen.csv".into()));
   app.settle();
-  assert!(app.get("Button", "Fans…").is_enabled());
+  assert!(app.get("Button", "Fans").is_enabled());
   let nodes = app.nodes();
   assert!(nodes.iter().any(|node| node.name == "Saved: chosen.csv"));
   // Five processes a minute, of the period on screen.
@@ -390,8 +375,6 @@ fn a_period_is_entered_and_left_again(cx: &mut TestAppContext) {
   app.pause(pause);
   assert!(!app.get("Tab", "24h").is("selected"));
 
-  // The form starts with the period on screen.
-  app.activate("Button", "Dates and times");
   app.focus("TextInput", "From");
   app.press("secondary-a");
   let earlier = crate::clock::local_now() - chrono::Days::new(16);
@@ -404,6 +387,39 @@ fn a_period_is_entered_and_left_again(cx: &mut TestAppContext) {
   app.pause(pause);
   app.activate("Button", "Back");
   assert!(app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
+fn the_dates_follow_the_charts_and_keep_what_is_typed(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  let from = |app: &mut Interface| {
+    let field = app.get("TextInput", "From");
+    field.aria["value"].as_str().unwrap_or_default().to_owned()
+  };
+  let day = from(&mut app);
+  assert!(!app.get("Button", "Show").is_enabled());
+  app.activate("Button", "Zoom in");
+  app.pause(pause);
+  assert_ne!(from(&mut app), day);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  assert_eq!(from(&mut app), day);
+
+  app.focus("TextInput", "From");
+  app.press("secondary-a");
+  app.type_text("2026");
+  assert!(app.get("Button", "Show").is_enabled());
+  app.press("tab");
+  // The charts are read again meanwhile.
+  app.pause(Duration::from_secs(120));
+  assert_eq!(from(&mut app), "2026");
+  app.activate("Tab", "7d");
+  app.pause(pause);
+  assert!(!["2026", day.as_str()].contains(&from(&mut app).as_str()));
 }
 
 #[gpui::test]

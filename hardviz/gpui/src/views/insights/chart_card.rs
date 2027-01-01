@@ -43,6 +43,7 @@ pub struct Metric {
   format: fn(f32) -> String,
   /// At the end of the heading.
   action: Option<AnyElement>,
+  is_titled: bool,
 }
 
 impl Metric {
@@ -62,6 +63,7 @@ impl Metric {
       axis: Axis::percent(),
       format: |value| value.to_string(),
       action: None,
+      is_titled: true,
     }
   }
 
@@ -76,6 +78,14 @@ impl Metric {
   pub fn action(self, action: impl IntoElement) -> Self {
     Self {
       action: Some(action.into_any_element()),
+      ..self
+    }
+  }
+
+  /// For a place that has the title already.
+  pub fn untitled(self) -> Self {
+    Self {
+      is_titled: false,
       ..self
     }
   }
@@ -201,7 +211,9 @@ impl Metric {
           .flex()
           .justify_between()
           .gap_2()
-          .child(heading(metric.symbol, metric.color, title, cx))
+          .children(
+            (metric.is_titled).then(|| heading(metric.symbol, metric.color, title, cx)),
+          )
           .child(
             numeric(readout)
               .flex_1()

@@ -5,12 +5,12 @@ use chrono::{
   NaiveTime, TimeZone, Utc,
 };
 use gpui::{
-  Context, Div, Entity, EventEmitter, Focusable, IntoElement, ParentElement, Render,
+  App, Context, Div, Entity, EventEmitter, Focusable, IntoElement, ParentElement, Render,
   SharedString, Styled, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::{
-  IconName, Sizable,
-  button::{Button, ButtonVariants},
+  Disableable, IconName, Sizable,
+  button::Button,
   calendar::{Calendar, CalendarEvent, CalendarState},
   input::{Input, InputEvent, InputState},
   popover::Popover,
@@ -18,7 +18,7 @@ use gpui_component::{
 
 use super::hardware_change::{from_calendar, to_calendar};
 use crate::{
-  insights::history::{Range, RangeError, Selection},
+  insights::history::{Period, RangeError, Selection},
   text::i18n::{Language, Text, language, message, t},
   ui::parts::{failure_note, note, opener},
 };
@@ -52,24 +52,75 @@ pub struct RangeForm {
   start: Field,
   end: Field,
   failure: Option<SharedString>,
+  /// The period the fields are about.
+  selection: Selection,
+  /// The fields have something that was not shown yet.
+  is_edited: bool,
   _changed: [Subscription; 4],
 }
 
 impl EventEmitter<Applied> for RangeForm {}
 
 impl RangeForm {
-  /// Starts with the period on screen.
-  pub fn new(range: Range, window: &mut Window, cx: &mut Context<Self>) -> Self {
+  pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    let selection = Selection::Latest(Period::default());
+    let range = selection.resolve(crate::clock::now());
     let (start, start_changed) = Self::field(End::Start, range.start, window, cx);
     let (end, end_changed) = Self::field(End::End, range.end, window, cx);
-    start.text.focus_handle(cx).focus(window, cx);
     let [[a, b], [c, d]] = [start_changed, end_changed];
     Self {
       start,
       end,
       failure: None,
+      selection,
+      is_edited: false,
       _changed: [a, b, c, d],
     }
+  }
+
+  /// Shows the period on screen. What the user is entering stays while only time
+  /// passes, and is replaced when another period is chosen.
+  pub fn follow(
+    form: &Entity<Self>,
+    selection: Selection,
+    window: &mut Window,
+    cx: &mut App,
+  ) {
+    let this = form.read(cx);
+    let fields = [&this.start, &this.end];
+    let is_focused =
+      (fields.iter()).any(|field| field.text.focus_handle(cx).is_focused(window));
+    if this.selection == selection && (this.is_edited || is_focused) {
+      return;
+    }
+    let range = selection.resolve(crate::clock::now());
+    let pattern = pattern(language(cx));
+    let times = [range.start, range.end].map(|time| time.with_timezone(&Local));
+    let texts = times.map(|time| time.format(&pattern).to_string());
+    let is_shown = (fields.iter().zip(&texts))
+      .all(|(field, text)| field.text.read(cx).value() == *text);
+    if this.selection == selection && is_shown {
+      return;
+    }
+    let form = form.clone();
+    // The fields cannot change while the screen is being drawn.
+    window.defer(cx, move |window, cx| {
+      form.update(cx, |this, cx| {
+        this.selection = selection;
+        this.is_edited = false;
+        this.failure = None;
+        for ((field, time), text) in
+          [&this.start, &this.end].into_iter().zip(times).zip(texts)
+        {
+          (field.text).update(cx, |field, cx| field.set_value(text, window, cx));
+          if let Some(date) = to_calendar(time.date_naive()) {
+            (field.calendar)
+              .update(cx, |calendar, cx| calendar.set_date(date, window, cx));
+          }
+        }
+        cx.notify();
+      });
+    });
   }
 
   fn field(
@@ -126,6 +177,7 @@ impl RangeForm {
   /// The calendar opens on the date that was typed.
   fn typed(&mut self, end: End, window: &mut Window, cx: &mut Context<Self>) {
     self.failure = None;
+    self.is_edited = true;
     let field = self.at(end);
     let time = parse(&field.text.read(cx).value(), language(cx));
     if let Some(date) = time.and_then(|time| to_calendar(time.date())) {
@@ -152,9 +204,13 @@ impl RangeForm {
       text.focus_handle(cx).focus(window, cx);
     });
     self.failure = None;
+    self.is_edited = true;
   }
 
   fn apply(&mut self, cx: &mut Context<Self>) {
+    if !self.is_edited {
+      return;
+    }
     let time = |field: &Field| {
       let time = parse(&field.text.read(cx).value(), language(cx))?;
       Some(moment(time, |time| time.and_local_timezone(Local))?.with_timezone(&Utc))
@@ -164,6 +220,7 @@ impl RangeForm {
       period.map(|(start, end)| Selection::between(start, end, crate::clock::now()));
     self.failure = match result {
       Some(Ok(selection)) => {
+        self.is_edited = false;
         cx.emit(Applied(selection));
         None
       }
@@ -255,16 +312,18 @@ impl Render for RangeForm {
       .children(parts)
       .child(
         Button::new("apply-range")
-          .primary()
+          .outline()
           .small()
+          .disabled(!self.is_edited)
           .label(t(cx, Text::RangeApply))
           .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
       )
-      .child(match &self.failure {
-        Some(failure) => {
-          failure_note("range-failure", failure.clone(), cx).into_any_element()
-        }
-        None => note(message::range_time_zone(cx, zone), cx).into_any_element(),
+      .children(if let Some(failure) = &self.failure {
+        Some(failure_note("range-failure", failure.clone(), cx).into_any_element())
+      } else {
+        // Only of use while entering a time, and a line more in a narrow window.
+        (self.is_edited)
+          .then(|| note(message::range_time_zone(cx, zone), cx).into_any_element())
       })
   }
 }
