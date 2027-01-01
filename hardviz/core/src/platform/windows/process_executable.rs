@@ -21,9 +21,6 @@ use windows::core::{PCWSTR, PWSTR};
 
 use crate::platform::process_executable::IconPixels;
 
-/// Twice the largest size the UI draws, so the icon stays sharp at 200 %.
-const ICON_SIZE: u32 = 48;
-
 /// The longest path Win32 returns, in UTF-16 units.
 const MAX_PATH_UNITS: usize = 32_768;
 
@@ -47,36 +44,29 @@ pub(crate) fn image_path(pid: u32) -> Option<String> {
   String::from_utf16(&buffer[..length as usize]).ok()
 }
 
-pub(crate) fn icon(path: &Path) -> Option<IconPixels> {
+pub(crate) fn icon(path: &Path, size: u32) -> Option<IconPixels> {
   let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
   let mut handle = HICON::default();
   // SAFETY: `wide` is NUL-terminated and outlives the call. A file without an
   // icon answers S_FALSE and leaves the handle null.
   let result = unsafe {
-    SHDefExtractIconW(
-      PCWSTR(wide.as_ptr()),
-      0,
-      0,
-      Some(&mut handle),
-      None,
-      ICON_SIZE,
-    )
+    SHDefExtractIconW(PCWSTR(wide.as_ptr()), 0, 0, Some(&mut handle), None, size)
   };
   if result.is_err() || handle.is_invalid() {
     return None;
   }
-  let pixels = icon_pixels(handle);
+  let pixels = icon_pixels(handle, size);
   // SAFETY: the handle came from the call above and is not used again.
   let _ = unsafe { DestroyIcon(handle) };
   pixels
 }
 
-fn icon_pixels(icon: HICON) -> Option<IconPixels> {
+fn icon_pixels(icon: HICON, size: u32) -> Option<IconPixels> {
   let mut info = ICONINFO::default();
   // SAFETY: `icon` is a live icon handle.
   unsafe { GetIconInfo(icon, &mut info) }.ok()?;
-  let color = bitmap_bgra(info.hbmColor);
-  let mask = bitmap_bgra(info.hbmMask);
+  let color = bitmap_bgra(info.hbmColor, size);
+  let mask = bitmap_bgra(info.hbmMask, size);
   // SAFETY: GetIconInfo gave this caller ownership of both bitmaps. A
   // monochrome icon has no color bitmap, and deleting a null handle is a no-op.
   unsafe {
@@ -84,23 +74,23 @@ fn icon_pixels(icon: HICON) -> Option<IconPixels> {
     let _ = DeleteObject(info.hbmMask.into());
   }
   Some(IconPixels {
-    width: ICON_SIZE,
-    height: ICON_SIZE,
+    width: size,
+    height: size,
     rgba: to_rgba(color?, &mask?),
   })
 }
 
-/// The top-left `ICON_SIZE` square of `bitmap` as 32-bit BGRA, top row first.
-fn bitmap_bgra(bitmap: HBITMAP) -> Option<Vec<u8>> {
+/// The top-left square of `size` pixels of `bitmap` as 32-bit BGRA, top row first.
+fn bitmap_bgra(bitmap: HBITMAP, size: u32) -> Option<Vec<u8>> {
   if bitmap.is_invalid() {
     return None;
   }
   let mut info = BITMAPINFO {
     bmiHeader: BITMAPINFOHEADER {
       biSize: size_of::<BITMAPINFOHEADER>() as u32,
-      biWidth: ICON_SIZE as i32,
+      biWidth: size as i32,
       // Negative asks for the top row first.
-      biHeight: -(ICON_SIZE as i32),
+      biHeight: -(size as i32),
       biPlanes: 1,
       biBitCount: 32,
       biCompression: BI_RGB.0,
@@ -108,8 +98,8 @@ fn bitmap_bgra(bitmap: HBITMAP) -> Option<Vec<u8>> {
     },
     ..Default::default()
   };
-  let mut pixels = vec![0u8; (ICON_SIZE * ICON_SIZE * 4) as usize];
-  // SAFETY: `pixels` holds the ICON_SIZE rows of 32-bit pixels `info` asks
+  let mut pixels = vec![0u8; (size * size * 4) as usize];
+  // SAFETY: `pixels` holds the `size` rows of 32-bit pixels `info` asks
   // for, and the screen device context is released before returning.
   let rows = unsafe {
     let dc = GetDC(None);
@@ -117,7 +107,7 @@ fn bitmap_bgra(bitmap: HBITMAP) -> Option<Vec<u8>> {
       dc,
       bitmap,
       0,
-      ICON_SIZE,
+      size,
       Some(pixels.as_mut_ptr().cast::<c_void>()),
       &mut info,
       DIB_RGB_COLORS,
@@ -125,7 +115,7 @@ fn bitmap_bgra(bitmap: HBITMAP) -> Option<Vec<u8>> {
     ReleaseDC(None, dc);
     rows
   };
-  (rows == ICON_SIZE as i32).then_some(pixels)
+  (rows == size as i32).then_some(pixels)
 }
 
 /// Swap BGRA to RGBA. An icon drawn without an alpha channel reads back as
@@ -163,9 +153,9 @@ mod tests {
     let explorer =
       Path::new(&std::env::var_os("SystemRoot").unwrap()).join("explorer.exe");
 
-    let icon = icon(&explorer).unwrap();
+    let icon = icon(&explorer, 32).unwrap();
 
-    assert_eq!((icon.width, icon.height), (ICON_SIZE, ICON_SIZE));
+    assert_eq!((icon.width, icon.height), (32, 32));
     let pixels = icon.rgba.as_chunks::<4>().0;
     let opaque = pixels.iter().filter(|p| p[3] == 255).count();
     let clear = pixels.iter().filter(|p| p[3] == 0).count();
@@ -175,8 +165,8 @@ mod tests {
   #[test]
   fn answers_nothing_for_a_file_without_an_icon_or_a_missing_one() {
     // A Rust test binary carries no icon resource.
-    assert_eq!(icon(&std::env::current_exe().unwrap()), None);
-    assert_eq!(icon(Path::new(r"C:\no\such\program.exe")), None);
+    assert_eq!(icon(&std::env::current_exe().unwrap(), 48), None);
+    assert_eq!(icon(Path::new(r"C:\no\such\program.exe"), 48), None);
   }
 
   #[test]

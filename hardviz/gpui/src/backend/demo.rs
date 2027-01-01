@@ -476,6 +476,7 @@ pub fn processes() -> Processes {
       let jitter = 1. + 0.2 * wave((time % 1_000) as f32, index as f32);
       ProcessInfo {
         pid: 1_204 + index as i32 * 772,
+        start_time: 0,
         name: (*name).into(),
         cpu_usage: (now.cpu * cpu * jitter * 10.).round() / 10.,
         memory_usage: *memory,
