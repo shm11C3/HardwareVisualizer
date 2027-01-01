@@ -30,8 +30,9 @@ use tokio::{
 use super::machine;
 use crate::saved::{folders::IDENTIFIER, settings::Values};
 
-/// No AI client can be set up before the app has an MCP server of its own, so until
-/// then only a build for development offers the switch and honours it.
+/// The app is its own MCP server with `--mcp`, but an update cannot end those
+/// processes yet and Settings does not say how to set up an AI client. Until then
+/// only a build for development offers the switch and honours it.
 const IS_AVAILABLE: bool = cfg!(any(test, debug_assertions));
 
 /// Only in memory.

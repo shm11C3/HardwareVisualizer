@@ -4,8 +4,9 @@ Status: decided under
 [ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md). The Phase 1 tools
 and the [transport](#transport) exist in
 [`hardviz/mcp/`](../../hardviz/mcp/README.md). The application answers them with
-its own readings once External Access is turned on. No MCP server is in a package
-yet, so only development builds offer the switch.
+its own readings once External Access is turned on, and is the MCP server with
+`--mcp`. Only development builds offer the switch until item 4 of the
+[work order](#work-order) has dealt with updates and the setup text is there.
 
 Tracks [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246), Phases 0
 to 2.
@@ -239,7 +240,9 @@ the application running. History is not available while the application is close
 
 ### Settings
 
-One section, External Access, with:
+One section, with the name MCP, because users know that name from their AI client.
+This document and the code call the setting External Access, because an interface
+for scripts may follow. It has:
 
 - one switch, marked as a preview;
 - the last query time and the name the client gave itself, kept in memory only. No
@@ -403,9 +406,11 @@ HardvizAPI, and add version negotiation and documentation then.
 
 ## Not verified yet
 
-- The application is a Windows GUI executable. It should use the pipes its parent
-  gives it, but this has not been tried, neither on Windows nor with real clients.
-  ADR 0039, decision 3 depends on it.
+- On Windows, a GUI executable answered one real AI client, the command line of
+  Codex ([#3340](https://github.com/shm11C3/HardwareVisualizer/issues/3340)). That
+  settled the condition in ADR 0039, decision 3. Claude Code and desktop clients,
+  and whether a console window appears for a moment, must be tried before a release
+  offers the switch.
 - Sandboxed AI clients, such as Flatpak or macOS App Sandbox builds, may be unable
   to start the adapter or reach the socket.
 - Whether Windows Installer closes adapters by itself when an MSI is run by hand.

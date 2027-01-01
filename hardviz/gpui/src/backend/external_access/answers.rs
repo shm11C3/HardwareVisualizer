@@ -193,6 +193,12 @@ fn readings(
   gpu_ids: &mut Vec<String>,
 ) -> Vec<MetricReading> {
   let power = &snapshot.power_draw;
+  // Apart from the CPU's, Core reads these only on macOS (#2978).
+  let missing_power = if cfg!(target_os = "macos") {
+    Reading::Unknown
+  } else {
+    Reading::Unsupported
+  };
   let machine = |reading| vec![MetricReading::new(metric, Subject::Machine, reading)];
   let mut gpus = |read: fn(&GpuMetric) -> Reading| {
     if snapshot.gpus.is_empty() {
@@ -217,16 +223,9 @@ fn readings(
       let missing = missing(snapshot.cpu_power_support);
       machine(number(power.cpu_watts, missing))
     }
-    Metric::GpuPower => machine(number(power.gpu_watts, Reading::Unknown)),
-    Metric::AnePower => {
-      let missing = if cfg!(target_os = "macos") {
-        Reading::Unknown
-      } else {
-        Reading::Unsupported
-      };
-      machine(number(power.ane_watts, missing))
-    }
-    Metric::PackagePower => machine(number(power.package_watts, Reading::Unknown)),
+    Metric::GpuPower => machine(number(power.gpu_watts, missing_power)),
+    Metric::AnePower => machine(number(power.ane_watts, missing_power)),
+    Metric::PackagePower => machine(number(power.package_watts, missing_power)),
     Metric::GpuUsage => gpus(|gpu| number(gpu.gpu_usage, Reading::Unknown)),
     Metric::GpuTemperature => gpus(|gpu| number(gpu.gpu_temperature, Reading::Unknown)),
     Metric::GpuMemoryDedicated => gpus(|gpu| {
@@ -488,7 +487,9 @@ pub mod tests {
     assert_eq!(of(Metric::CpuPower), Support::Supported);
     assert_eq!(of(Metric::CpuTemperature), Support::Unknown);
     if !cfg!(target_os = "macos") {
-      assert_eq!(of(Metric::AnePower), Support::Unsupported);
+      for metric in [Metric::GpuPower, Metric::AnePower, Metric::PackagePower] {
+        assert_eq!(of(metric), Support::Unsupported, "{metric:?}");
+      }
     }
   }
 

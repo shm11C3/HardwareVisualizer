@@ -109,11 +109,15 @@ otherwise skip the days they had reported. `--demo` does not ask, and forgets th
 
 ## External Access
 
-Lets AI clients read what the app knows through [`hardviz-mcp`](../mcp/README.md)
+Settings calls it MCP. Lets AI clients read what the app knows through [`hardviz-mcp`](../mcp/README.md)
 ([ADR 0039](../../docs/adr/0039-hardviz-api-and-local-mcp-server.md)). Off until the user has read what
-it allows and agreed. Only a development build offers it, because no package has an MCP server yet
-(`IS_AVAILABLE` in `src/backend/external_access.rs`).
+it allows and agreed. Only a development build offers it, until an update ends the MCP servers that
+keep the executable in use and Settings explains how to set up an AI client (`IS_AVAILABLE` in
+`src/backend/external_access.rs`).
 
+- `--mcp` as the first argument makes the app the MCP server of an AI client instead of opening a
+  window (`src/startup/mcp.rs`). It runs before everything else in `main`, reads no file and writes
+  nothing but MCP to standard output. It asks the running app for each answer.
 - While it is off there is no endpoint, no subscription to the snapshots and no stored one.
 - `src/backend/external_access/answers.rs` names every field that leaves the app. Before you add one, read
   "What is never returned" in the [design](../../docs/design/hardviz-api.md).
