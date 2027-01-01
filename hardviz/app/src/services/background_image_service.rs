@@ -1,6 +1,6 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use std::io::Cursor;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
@@ -145,6 +145,11 @@ fn decode_upright(bytes: &[u8]) -> image::ImageResult<DynamicImage> {
   let mut decoder = ImageReader::new(Cursor::new(bytes))
     .with_guessed_format()?
     .into_decoder()?;
+  // Unlike `ImageReader::decode`, this path does not check the size of the result,
+  // which a small file can claim to be many gigabytes.
+  let mut limits = Limits::default();
+  limits.reserve(decoder.total_bytes())?;
+  decoder.set_limits(limits)?;
   let orientation = decoder.orientation()?;
   let mut image = DynamicImage::from_decoder(decoder)?;
   image.apply_orientation(orientation);
@@ -167,9 +172,9 @@ pub async fn delete_background_image(file_id: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-  use super::{STANDARD, encode_as_png, validate_file_id};
+  use super::{STANDARD, decode_upright, encode_as_png, validate_file_id};
   use base64::Engine;
-  use image::ImageFormat;
+  use image::{ImageError, ImageFormat};
 
   /// A 3x2 solid-color JPEG: a generated PNG converted on macOS with
   /// `sips -s format jpeg in.png --out out.jpg` (sips-316), then `base64`.
@@ -223,6 +228,19 @@ AQACEQMRAD8A8Dooor+Tz/SQ/9k=";
 
     let decoded = image::load_from_memory(&png).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (2, 3));
+  }
+
+  #[test]
+  fn a_small_file_that_claims_a_huge_size_is_refused() {
+    let mut jpeg = STANDARD.decode(JPEG_BASE64.replace('\n', "")).unwrap();
+    // The start of the frame header: marker, length, precision, height, width.
+    let header = [0xff, 0xc0, 0, 0x11, 8, 0, 2, 0, 3];
+    let at = jpeg
+      .windows(header.len())
+      .position(|bytes| bytes == header)
+      .unwrap();
+    jpeg[at + 5..at + 9].copy_from_slice(&[0xea, 0x60, 0xea, 0x60]);
+    assert!(matches!(decode_upright(&jpeg), Err(ImageError::Limits(_))));
   }
 
   #[test]
