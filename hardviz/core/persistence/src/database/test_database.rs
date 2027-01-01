@@ -3,19 +3,100 @@
 
 use std::ops::Deref;
 
-use chrono::{Duration, NaiveDate};
+use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 use tempfile::TempDir;
 
 #[cfg(target_os = "linux")]
 use super::dispatch;
 use super::native_database::{
   AuthorityPaths, NativeCancellation, NativeDatabase, NativeDatabaseError,
-  NativeDatabaseOptions, create_empty_native_database,
+  NativeDatabaseOptions, ambient_archive, cooling_rollup, create_empty_native_database,
+  data_archive,
 };
 use super::native_schema::{NATIVE_SCHEMA_VERSION, get_native_schema};
+use crate::archive_data::{AmbientData, HardwareArchiveRow, HardwareData};
 use crate::cooling_baseline::{
   COOLING_BASELINE_QUALIFYING_IDLE_MINUTES, COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS,
 };
+use crate::cooling_rollup::DayRollup;
+
+pub(crate) const NO_READING: HardwareData = HardwareData {
+  avg: None,
+  max: None,
+  min: None,
+};
+
+/// A minute's reading that did not change.
+pub(crate) fn steady(value: f32) -> HardwareData {
+  HardwareData {
+    avg: Some(value),
+    max: Some(value),
+    min: Some(value),
+  }
+}
+
+/// A minute without readings, to fill in with the ones a test needs.
+pub(crate) fn empty_minute() -> HardwareArchiveRow {
+  HardwareArchiveRow {
+    cpu: NO_READING,
+    memory: NO_READING,
+    cpu_temperature: NO_READING,
+    cpu_power: NO_READING,
+    gpu_power: NO_READING,
+    ane_power: NO_READING,
+    package_power: NO_READING,
+  }
+}
+
+pub(crate) fn utc(text: &str) -> DateTime<Utc> {
+  text.parse().unwrap()
+}
+
+pub(crate) fn day(text: &str) -> NaiveDate {
+  text.parse().unwrap()
+}
+
+/// The dates around a Retention Period that is over, for a cleanup that keeps
+/// `days` and the window from `window_start` to `window_end`.
+pub(crate) struct RetentionEdges {
+  pub before_window: NaiveDate,
+  pub window_start: NaiveDate,
+  pub window_end: NaiveDate,
+  pub expired: NaiveDate,
+  pub oldest_kept: NaiveDate,
+}
+
+impl RetentionEdges {
+  pub(crate) fn of(days: u32) -> Self {
+    let oldest_kept = Local::now().date_naive() - Duration::days(days.into());
+    let window_start = oldest_kept - Duration::days(100);
+    Self {
+      before_window: window_start - Duration::days(1),
+      window_start,
+      window_end: window_start + Duration::days(6),
+      expired: oldest_kept - Duration::days(1),
+      oldest_kept,
+    }
+  }
+
+  pub(crate) fn all(&self) -> [NaiveDate; 5] {
+    [
+      self.before_window,
+      self.window_start,
+      self.window_end,
+      self.expired,
+      self.oldest_kept,
+    ]
+  }
+
+  pub(crate) fn kept(&self) -> [NaiveDate; 3] {
+    [self.window_start, self.window_end, self.oldest_kept]
+  }
+
+  pub(crate) fn window(&self) -> (NaiveDate, NaiveDate) {
+    (self.window_start, self.window_end)
+  }
+}
 
 pub(crate) struct TestDatabase {
   // Dropped before the folder it is in.
@@ -92,6 +173,44 @@ impl TestDatabase {
       })
       .await
       .unwrap()
+  }
+
+  pub(crate) async fn insert_minute(&self, at: DateTime<Utc>, row: HardwareArchiveRow) {
+    data_archive::insert(self, NativeCancellation::new(), row, at)
+      .await
+      .unwrap();
+  }
+
+  /// An idle minute at this CPU temperature.
+  pub(crate) async fn insert_idle_minute(&self, at: DateTime<Utc>, temperature: f32) {
+    let row = HardwareArchiveRow {
+      cpu: steady(5.0),
+      cpu_temperature: steady(temperature),
+      ..empty_minute()
+    };
+    self.insert_minute(at, row).await;
+  }
+
+  pub(crate) async fn insert_ambient(
+    &self,
+    at: DateTime<Utc>,
+    source: &str,
+    temperature: f32,
+  ) {
+    let row = AmbientData {
+      source: source.to_owned(),
+      temperature,
+      humidity: None,
+    };
+    ambient_archive::insert(self, NativeCancellation::new(), vec![row], at)
+      .await
+      .unwrap();
+  }
+
+  pub(crate) async fn roll_up(&self, rollup: DayRollup) {
+    cooling_rollup::persist_day_rollup(self, NativeCancellation::new(), rollup)
+      .await
+      .unwrap();
   }
 
   /// A rolled-up day whose idle band has a temperature.

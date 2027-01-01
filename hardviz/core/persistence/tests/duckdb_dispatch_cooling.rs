@@ -1,6 +1,6 @@
 //! Cooling through the dispatch boundary (#2134): the six rolled-up projections,
-//! written as one transaction, and both pinned baselines. `duckdb_cooling.rs` has
-//! the rules of each projection.
+//! written as one transaction, and both pinned baselines. The modules of the
+//! projections test the rules of each one.
 
 mod selected_database;
 
