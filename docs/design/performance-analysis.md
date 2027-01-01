@@ -414,28 +414,35 @@ This section covers the Analysis Goal for an application that is slow while the 
 looks idle. Nothing here is implemented. It uses the same judgements and certainty
 levels as the frame rate goal. The differences are below.
 
-The evidence so far comes from [one test program on one PC](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8270890289).
-It made its window wait about 0.2 seconds for one known reason at a time.
+The evidence so far comes from [a test program](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8270890289) and
+[two real applications](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8271729577), DB Browser for SQLite and Microsoft Edge,
+on one PC. Each was made slow for one known reason at a time.
 
 ### Finding the slow interval
 
 - **A window that does not respond can be measured from outside.** The app sends the
-  window an empty message every 10 ms and times the reply. In the test, this found
-  every operation that blocked the window, and its times were up to about 10 ms
-  too short. It needs no administrator rights.
+  window an empty message every 10 ms and times the reply. In the test program, this
+  found every operation that blocked the window, and its times were up to about 10 ms
+  too short. It also found every stall of DB Browser. It needs no administrator rights.
 - This is the response time of the window, not the duration of an operation. The
   result says so.
 - **Slow work behind a responsive window cannot be found this way.** The user then
   marks the delay, and the result shows it as marked by the user, without a measured
   duration.
+- **A responsive window does not show that the application responded.** In Edge, the
+  window and the page belong to different processes. The window kept answering in every
+  test in which the page was blocked.
 
 ### From the interval to the reasons
 
-1. Start with the thread that owns the window. Split the interval into running, ready
-   and waiting.
+1. When the window did not respond, start with the thread that owns it. Split the
+   interval into running, ready and waiting. When the user marked the delay, look at the
+   threads of every process of the application instead, and show those that were active
+   for a clear part of the interval. This found the page process of Edge.
 2. When a storage request or a page read of that thread ended just before the wait did,
    name that request as a possible reason, next to "reason unknown". The timing does not
-   prove a link: a read in the background can end just before a timer does.
+   prove a link. In the test program, a read in the background was counted as the reason for about a
+   fifth of a wait on a timer, even when the two had to end within 0.05 ms.
 3. When another thread ended the wait, continue with what that thread did during the
    wait. Repeat for the threads that it waited for. The test followed up to four threads.
 4. When an interrupt ended the wait and no request explains it, the wait has no
@@ -446,6 +453,7 @@ It made its window wait about 0.2 seconds for one known reason at a time.
 | ------------------------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | The window's thread, or one it waits for, runs   | The application computes                                                        | Useful work. A thread that checks in a loop for a result also runs        |
 | The window's thread, or one it waits for, sleeps | The application paused itself                                                   | That the pause is the cause. A loop can sleep while it waits for a result |
+| The same thread sleeps many times                | The application may be checking again and again for something                   | What it waits for                                                         |
 | A thread in the chain is ready but not running   | It waited for a processor                                                       | Which program should be closed                                            |
 | A storage request or a page read                 | The application may have waited for data from a drive                           | That the wait was for this request, or that the drive is slow             |
 | A thread of another program runs                 | The application waited for that program. A program of another user is not named | Why that program took so long                                             |
@@ -461,8 +469,13 @@ It made its window wait about 0.2 seconds for one known reason at a time.
   waited this way for a read looked as if it computed or paused. Another thread of the same
   program was active the whole time. When that is the case, the answer names
   both, and neither is ruled out.
-- **For now, one recording gives at most "possible".** Real applications have not been
-  measured, and the sign above has not been tested in them.
+- **Many short pauses are not one intended pause.** DB Browser slept 25 to 28 times in
+  two seconds while another program held a lock on its database. No other thread of it
+  was active, so nothing in the record named the lock.
+- **A thread is identified by its number and the time.** Windows reuses the numbers. In one
+  recording of 73 seconds, 468 of about 7,900 belonged to more than one process.
+- **For now, one recording gives at most "possible".** Only two real applications have
+  been measured.
 - **An intended wait is not a fault.** A pause is described as a pause, without
   advice to fix it.
 
@@ -477,16 +490,19 @@ It made its window wait about 0.2 seconds for one known reason at a time.
 
 ### Open questions for latency
 
-- Whether the rules hold in real applications, which have more threads, several windows
-  or a user interface in another process
+- Whether the rules hold in other real applications, and in ones with several windows
+- How to measure the response of an application whose window belongs to another process
+- How waiting for a processor looks in a real application. Busy processors did not slow
+  DB Browser while it was in front
+- How many pauses in one interval count as repeated. The analysis used five
 - Whether the window of an application that runs as administrator can be measured the
   same way, and what the empty messages cost the application
 - How long a delay must be before it is shown
 - How far back to look from the moment when the user marks a delay
 - How to tell a timer from a delayed answer over the network
-- What links a wait to a storage request. Windows also records a kind for each wait, and
-  in the test it differed between direct reads and timers. Reads in the
-  background have not been tested
+- What links a wait to a storage request. The kind that Windows records for each wait
+  does not: it was the same for a timer and for a thread that waited for a read it had
+  started in the background
 - Waits for the GPU and low memory, which have not been measured
 - How to reduce the events while recording. The test kept every event of the PC,
   about seven million in a minute, and analyzed them afterwards
