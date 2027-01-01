@@ -23,7 +23,7 @@ because only a setup run needs `reqwest`, `rustls` and `zip`.
   on this one; `hardviz-sensor-service` does not, so the service binary does
   not contain the download code ADR 0029 forbids it to run.
 
-The [`hardviz/core/AGENTS.md`](../AGENTS.md) rules apply here too: no
+The [`app/core/AGENTS.md`](../AGENTS.md) rules apply here too: no
 dependency on GPUI or another interface toolkit.
 
 ## Design rules
@@ -48,7 +48,7 @@ of `src/windows.rs` and in
 ## Module layout
 
 ```text
-hardviz/core/component-setup/src/
+app/core/component-setup/src/
 ├── lib.rs       ← status / run / refresh; Windows only, unsupported elsewhere
 ├── steps.rs     ← artifact verification, installer exit codes, archive entries
 └── windows.rs   ← registry and file detection, download, install, refresh

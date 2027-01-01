@@ -1,5 +1,5 @@
 //! The Core crates stay Tauri-independent (ADR 0033): no crate under
-//! `hardviz/core/` declares a `tauri*` or `specta*` dependency. Cargo accepts
+//! `app/core/` declares a `tauri*` or `specta*` dependency. Cargo accepts
 //! such a dependency without complaint, so this test is what rejects it.
 //!
 //! It reads the direct dependencies each Core manifest declares, where adding
@@ -19,7 +19,7 @@ fn is_tauri_dependency(name: &str) -> bool {
 fn core_dir() -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR"))
     .canonicalize()
-    .expect("hardviz/core exists")
+    .expect("app/core exists")
 }
 
 #[test]

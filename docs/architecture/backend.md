@@ -5,50 +5,50 @@ crate and the Core crates, which know no interface. The Tauri App of 1.x is
 described in [the same document on
 `v1.x`](https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/architecture/backend.md).
 
-- `hardviz/core/` (`hardviz-core`): hardware collection, platform
+- `app/core/` (`hardviz-core`): hardware collection, platform
   access, settings consumed by Core, and shared data models. It is the base
   crate and depends on no other workspace crate.
-- `hardviz/core/persistence/` (`hardviz-persistence`): the DuckDB
+- `app/core/persistence/` (`hardviz-persistence`): the DuckDB
   history database, its dispatch boundary, and the persistence workers. It depends on `hardviz-core`.
-- `hardviz/core/component-setup/` (`hardviz-component-setup`): External
+- `app/core/component-setup/` (`hardviz-component-setup`): External
   Component Setup status, download, installation and refresh. It depends on
   `hardviz-core`, and only the App depends on it.
-- `hardviz/core/product-analytics/` (`hardviz-product-analytics`): Product
+- `app/core/product-analytics/` (`hardviz-product-analytics`): Product
   Analytics consent, counters, State Flags, batches and upload. It depends on
   `hardviz-core`, and only the App depends on it.
-- `hardviz/mcp/` (`hardviz-mcp`): the local MCP server and the HardvizAPI query
+- `app/mcp/` (`hardviz-mcp`): the local MCP server and the HardvizAPI query
   types ([ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md)). It depends
   on no other workspace crate. Only `hardviz-gpui` depends on it, and maps Core's
   data to its query types.
-- `hardviz/gpui/` (`hardviz-gpui`): the App: screens, App-owned settings,
+- `app/gpui/` (`hardviz-gpui`): the App: screens, App-owned settings,
   lifecycle, tray and updates, built with GPUI
   ([ADR 0038](../adr/0038-replace-tauri-and-react-with-gpui.md)). It calls the
   Core crates directly, in the same process.
 
 [ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md) splits a part
-of Core into a feature crate at `hardviz/core/<name>/` only when its
+of Core into a feature crate at `app/core/<name>/` only when its
 dependencies, privilege or process differ from the rest. "Core" names every
-crate under `hardviz/core/`.
+crate under `app/core/`.
 
 Use this document together with:
 
-- [`hardviz/core/README.md`](../../hardviz/core/README.md)
-- [`hardviz/core/persistence/README.md`](../../hardviz/core/persistence/README.md)
-- [`hardviz/core/component-setup/README.md`](../../hardviz/core/component-setup/README.md)
-- [`hardviz/core/product-analytics/README.md`](../../hardviz/core/product-analytics/README.md)
-- [`hardviz/mcp/README.md`](../../hardviz/mcp/README.md)
-- [`hardviz/gpui/README.md`](../../hardviz/gpui/README.md)
+- [`app/core/README.md`](../../app/core/README.md)
+- [`app/core/persistence/README.md`](../../app/core/persistence/README.md)
+- [`app/core/component-setup/README.md`](../../app/core/component-setup/README.md)
+- [`app/core/product-analytics/README.md`](../../app/core/product-analytics/README.md)
+- [`app/mcp/README.md`](../../app/mcp/README.md)
+- [`app/gpui/README.md`](../../app/gpui/README.md)
 
 ## High-Level Flow
 
 The main dependency direction is:
 
 ```text
-Screens (`hardviz/gpui/src/views`)
-  -> `Backend` (`hardviz/gpui/src/backend`)
+Screens (`app/gpui/src/views`)
+  -> `Backend` (`app/gpui/src/backend`)
   -> Core APIs (`hardviz_core::*`, `hardviz_persistence::*`)
-  -> Core collector / platform (`hardviz/core/src/*`) and persistence
-     (`hardviz/core/persistence/src/*`)
+  -> Core collector / platform (`app/core/src/*`) and persistence
+     (`app/core/persistence/src/*`)
   -> Core's database dispatch boundary (`database/dispatch.rs`)
   -> OS APIs, system providers, and the DuckDB database
 ```
@@ -58,14 +58,14 @@ Realtime sensor updates use a separate event flow:
 ```text
 Core collector
   -> `hardviz_core::event_bus::EventBus`
-  -> `Live`, the current readings of the App (`hardviz/gpui/src/monitoring/live.rs`)
+  -> `Live`, the current readings of the App (`app/gpui/src/monitoring/live.rs`)
   -> the screens and the tray, which observe it
 ```
 
 ## Workspace Layout
 
 ```text
-hardviz/core/src/
+app/core/src/
 ├── collector/             # Sampling loop, history store, monitor controller
 ├── enums/                 # Core-level error, hardware, and settings enums
 ├── event_bus.rs           # In-process broadcast bus for MetricsSnapshot
@@ -77,7 +77,7 @@ hardviz/core/src/
 ├── storage_health.rs      # Storage Health device identity and SMART values
 └── utils/                 # Core helpers and logging macros
 
-hardviz/core/persistence/src/
+app/core/persistence/src/
 ├── database/              # Dispatch boundary and DuckDB access
 └── *.rs                   # Archive, cleanup, storage health and
                            # cooling rollup workers and queries
@@ -85,7 +85,7 @@ hardviz/core/persistence/src/
 
 ## Crate Responsibilities
 
-### `hardviz-core` (`hardviz/core/`)
+### `hardviz-core` (`app/core/`)
 
 Core owns code that does not need an interface:
 
@@ -98,16 +98,16 @@ Core owns code that does not need an interface:
   document the App writes.
 
 Core must not depend on GPUI or another interface toolkit: adding one to
-`hardviz/core/Cargo.toml` is a design violation. It must not depend on a feature
-crate under `hardviz/core/` either.
+`app/core/Cargo.toml` is a design violation. It must not depend on a feature
+crate under `app/core/` either.
 
-### `hardviz-persistence` (`hardviz/core/persistence/`)
+### `hardviz-persistence` (`app/core/persistence/`)
 
 Persistence owns the code that stores and reads history: the DuckDB
 runtime, its schema and upgrades, the dispatch boundary, and the Hardware Archive, Storage Health Record and cooling rollup workers and queries.
 The same rule about interface toolkits applies to its manifest.
 
-### `hardviz-component-setup` (`hardviz/core/component-setup/`)
+### `hardviz-component-setup` (`app/core/component-setup/`)
 
 External Component Setup ([ADR 0024](../adr/0024-external-component-setup.md))
 reads the installed state of a component and, in an elevated process, downloads
@@ -117,7 +117,7 @@ in `hardviz-core`, because the PawnIO provider checks module files against the
 same catalog. Only the App depends on this crate, so the download stack
 (`reqwest`, `rustls`, `zip`) stays out of the sensor service.
 
-### `hardviz-product-analytics` (`hardviz/core/product-analytics/`)
+### `hardviz-product-analytics` (`app/core/product-analytics/`)
 
 Product Analytics ([ADR 0028](../adr/0028-opt-in-product-analytics.md)) records
 nothing without consent. This crate holds the consent rules, the vocabulary of
@@ -126,10 +126,10 @@ upload. The App supplies its settings and hardware facts through the ports of
 `AnalyticsService`. The upload stack (`reqwest`, `rustls`) stays out of the
 sensor service.
 
-### `hardviz-gpui` (`hardviz/gpui/`)
+### `hardviz-gpui` (`app/gpui/`)
 
 The App crate owns what the user sees and how the process lives. Its
-[README](../../hardviz/gpui/README.md) describes each screen and lists its
+[README](../../app/gpui/README.md) describes each screen and lists its
 folders. It is responsible for:
 
 - starting Core, holding its controllers, and ending them at shutdown;
@@ -166,19 +166,19 @@ exits. The resident App listens and opens its window, as the Open item of the
 tray does. This early check keeps a second process out of the database startup
 path and permits a normal-integrity launcher to reopen an elevated resident
 without another UAC prompt. macOS and Linux do the same with a socket and a name
-on the session bus (`hardviz/gpui/src/startup/instance/`). See
+on the session bus (`app/gpui/src/startup/instance/`). See
 [ADR 0007](../adr/0007-elevated-startup-mode.md).
 
 ## Layer Responsibilities
 
-### Screens (`hardviz/gpui/src/views/`)
+### Screens (`app/gpui/src/views/`)
 
 Screens read and change what the user sees. They ask `Backend` for data and
 never call a provider, a database or an OS API for hardware themselves. A read
 runs on the Tokio runtime and returns a `Fetch`. Reads that ask for it also end
 when the screen drops the `Fetch`; the others run to their end.
 
-### `Backend` (`hardviz/gpui/src/backend/`)
+### `Backend` (`app/gpui/src/backend/`)
 
 `Backend` is the one place where the App calls Core:
 
@@ -191,7 +191,7 @@ when the screen drops the `Fetch`; the others run to their end.
 
 It contains no sensor collection and no schema decisions.
 
-### Core Collector (`hardviz/core/src/collector/`)
+### Core Collector (`app/core/src/collector/`)
 
 The collector owns realtime sampling and history.
 
@@ -204,7 +204,7 @@ Responsibilities:
 
 The collector knows nothing of the screens that show its snapshots.
 
-### Core Platform (`hardviz/core/src/platform/`)
+### Core Platform (`app/core/src/platform/`)
 
 The platform layer abstracts OS-specific hardware access.
 
@@ -217,20 +217,20 @@ Responsibilities:
 
 Current platform traits include memory, GPU, network, and motherboard access.
 
-### Core Providers (`hardviz/core/src/providers/`)
+### Core Providers (`app/core/src/providers/`)
 
 Providers are the lower-level OS, vendor, and system data access used by Core.
-See [`hardviz/core/README.md`](../../hardviz/core/README.md) for provider
+See [`app/core/README.md`](../../app/core/README.md) for provider
 details.
 
 Database access lives in the persistence crate under
-`hardviz/core/persistence/src/database/`.
+`app/core/persistence/src/database/`.
 
 Windows sensor providers that depend on external runtime components, such as
 PawnIO and its CPU-specific module blobs, are documented in
 [`windows-sensor-external-components.md`](windows-sensor-external-components.md).
 
-### Persistence (`hardviz/core/persistence/`)
+### Persistence (`app/core/persistence/`)
 
 History is stored in one DuckDB database, `hv-database.duckdb`.
 [ADR 0019](../adr/0019-lossless-chunked-hardware-archive.md) records the
@@ -254,7 +254,7 @@ documents still say "native" for the DuckDB database where 1.x had both.
   marker file beside it records the same. The database is written first and the
   marker second, so the only crash window is repairable rather than ambiguous.
 - Core owns the schema definition
-  (`hardviz/core/persistence/src/database/native_schema.rs`):
+  (`app/core/persistence/src/database/native_schema.rs`):
   `NATIVE_SCHEMA_VERSION`, the version 1 baseline DDL and the ordered upgrade
   steps after it. Fresh creation runs the baseline and then every step, and an
   upgrade runs the missing steps, so both produce one schema.
@@ -263,7 +263,7 @@ documents still say "native" for the DuckDB database where 1.x had both.
   schema version must mean the same step on both branches: cherry-pick the step
   with its number, in order, and never use a number for something else.
 
-Startup flow (`hardviz/gpui/src/backend/database.rs`):
+Startup flow (`app/gpui/src/backend/database.rs`):
 
 1. If the data folder holds a history that 1.x has not converted, the app says so,
    names v1.15.0 and writes nothing, not even settings (`is_unconverted`).
@@ -283,7 +283,7 @@ Startup flow (`hardviz/gpui/src/backend/database.rs`):
 5. The dispatch boundary opens the database, and the workers start.
 
 The SQLite database that a conversion left behind has the suffix `.retired`. Only
-the user removes it, from Settings (`hardviz/gpui/src/backend/old_copy.rs`).
+the user removes it, from Settings (`app/gpui/src/backend/old_copy.rs`).
 
 After a daily expiry pass deletes rows past the Hardware Archive Retention
 Period, Core issues one explicit checkpoint; this keeps the write-ahead
@@ -309,7 +309,7 @@ Ambient Temperature Readings are archived beside those rows in
 `AMBIENT_ARCHIVE`, one row per ambient Sensor Source Label per minute, so more
 than one environmental sensor can contribute to the same minute. Core owns the
 `EnvironmentalSensorProvider` abstraction
-(`hardviz/core/src/providers/environmental.rs`) and knows nothing about
+(`app/core/src/providers/environmental.rs`) and knows nothing about
 any vendor or transport: a provider caches whatever its transport last
 delivered, and the archive tick polls that cache without blocking. The Ambient
 Reading Freshness Window is five minutes
@@ -373,7 +373,7 @@ Transport-specific causes such as an unavailable radio or a stopped scan stay
 inside the concrete provider and surface only as readings that stop arriving.
 
 The first concrete provider is the SwitchBot Meter
-(`hardviz/core/src/providers/switchbot_meter/`). It is split so only the
+(`app/core/src/providers/switchbot_meter/`). It is split so only the
 radio is platform-gated: `advertisement` decodes service-data bytes into a
 reading, `provider` caches the newest one and answers the polling contract, and
 both are portable and unit-tested from fixed byte strings on every platform.
@@ -413,7 +413,7 @@ a visibly separate archive series instead of continuing an existing one.
 Turning the setting off clears the choice.
 
 The ambient registry is built once, when the App starts Core
-(`hardviz/gpui/src/backend/machine.rs`), and only while the archive is on: ambient
+(`app/gpui/src/backend/machine.rs`), and only while the archive is on: ambient
 readings ride the archive's one-minute tick, so with the archive off there is
 nowhere for a reading to go. Registration is gated on the Core-owned
 `environmentalSensors.switchbotMeterEnabled` preference, which defaults to
@@ -665,7 +665,7 @@ Hardware Archive. Dashboard display can use the latest record and recent
 changes, while future historical views can keep following long-term storage
 health even if short-window utilization archive settings are reduced.
 
-The cooling daily rollup (`hardviz/core/persistence/src/cooling_rollup.rs`) derives one
+The cooling daily rollup (`app/core/persistence/src/cooling_rollup.rs`) derives one
 `cooling_daily_summary` row per completed local day from the one-minute
 Hardware Archive rows: CPU temperature avg/min/max per CPU-load band
 (idle/low/mid/high) plus per-band sample-minute counts, the day's CPU package
@@ -685,7 +685,7 @@ site as the Hardware Archive cleanup (see ADR 0018).
 The same pass folds the ambient-normalized thermal delta
 (`ΔT = CPU package temperature − ambient temperature`) per CPU-load band into
 `cooling_thermal_delta_daily_summary`
-(`hardviz/core/persistence/src/cooling_thermal_delta_rollup.rs`): one row per ambient
+(`app/core/persistence/src/cooling_thermal_delta_rollup.rs`): one row per ambient
 Sensor Source Label per completed day, keyed by `(date, source)` exactly like
 the fan rollup, each carrying that source's per-band ΔT and how many archived
 minutes it paired with. **The pairing rule is normative: samples are paired
@@ -892,7 +892,7 @@ The archive worker writes one `FAN_ARCHIVE` row per fan per interval, stamped
 with the write cycle's single tick instant so a fan reading and the hardware
 row folded from the same snapshots cannot land in adjacent buckets. The same
 rollup pass folds a completed day into one `cooling_fan_daily_summary` row per
-fan (`hardviz/core/persistence/src/cooling_fan_rollup.rs`). Both are row-per-fan
+fan (`app/core/persistence/src/cooling_fan_rollup.rs`). Both are row-per-fan
 because how many fans a machine exposes is configuration-dependent. The
 one-minute fan archive follows `hardwareArchive.retentionDays`; the daily fan
 summary follows the separate cooling daily rollup retention window. The three
@@ -911,7 +911,7 @@ again on the first day of collection. The archive answers that, because it
 holds a reading from the first collected minute.
 
 The same pass also folds the day's paired co-variates
-(`hardviz/core/persistence/src/cooling_covariate_rollup.rs`, #2068), so Cooling
+(`app/core/persistence/src/cooling_covariate_rollup.rs`, #2068), so Cooling
 Insight can say which of package power, fan speed, ambient temperature and
 load mix moved with a Thermal Delta change and which did not. Per ambient
 source and CPU-load band, `cooling_covariate_daily_summary` keeps the
@@ -962,7 +962,7 @@ Settings are split by consumer:
 - Settings writes must merge into the existing JSON object so the writer does
   not drop keys owned by the other crate.
 - The App is the only writer of `settings.json`
-  (`hardviz/gpui/src/saved/settings.rs`). Core exposes its merge rules as pure
+  (`app/gpui/src/saved/settings.rs`). Core exposes its merge rules as pure
   functions on the JSON object and never writes the file, so one lock covers
   both owners' writes (#2538).
 
@@ -971,11 +971,11 @@ When adding a setting:
 1. Decide whether Core or App consumes the value.
 2. Persist user-facing preferences in `settings.json`. What the user did not
    choose as a setting, such as the open screen, goes to `store.json`
-   (`hardviz/gpui/src/saved/view_state.rs`).
+   (`app/gpui/src/saved/view_state.rs`).
 
 ## Design Rules
 
-1. **Core has no interface dependency.** No crate under `hardviz/core/` depends
+1. **Core has no interface dependency.** No crate under `app/core/` depends
    on GPUI, `tauri` or `specta`.
 2. **Screens stay thin.** Put what needs no window into functions of its own, or
    into Core.
@@ -985,13 +985,13 @@ When adding a setting:
    implementations directly from the App.
 5. **Presentation stays in App.** Core stores raw values; UI-specific conversion
    happens at the App boundary.
-6. **One owner of Core in the App.** Only `hardviz/gpui/src/backend/` starts Core
+6. **One owner of Core in the App.** Only `app/gpui/src/backend/` starts Core
    and reads from it.
 7. **Respect settings ownership.** Core-owned and App-owned settings may share
    the same file, but each side should preserve the other side's keys.
 8. **One sampling owner per stateful fact.** A reading computed as a delta
    between two refreshes of the same source, such as sysinfo CPU usage or
-   per-process GPU usage, has one owner in `hardviz/core/src/collector/`. An on-demand
+   per-process GPU usage, has one owner in `app/core/src/collector/`. An on-demand
    view may read that owner directly. A background consumer, such as the
    Hardware Archive needing a fact a live view already samples, receives it
    through `EventBus` snapshots, extending the owner and the snapshot when the
@@ -1005,7 +1005,7 @@ When adding a setting:
 
 ### Add a Read for a Screen
 
-1. Add a method to `Backend` in `hardviz/gpui/src/backend/mod.rs`.
+1. Add a method to `Backend` in `app/gpui/src/backend/mod.rs`.
 2. Read from Core in `machine.rs` or `database.rs`.
 3. Return generated data for it in `demo.rs`, so that `--demo` and the tests of
    the screens have it too.
@@ -1013,8 +1013,8 @@ When adding a setting:
 ### Add a New Hardware Data Source
 
 1. Add or update the relevant Core platform trait if the capability is shared.
-2. Implement OS-specific behavior under `hardviz/core/src/platform/{windows,linux,macos}`.
-3. Add provider code under `hardviz/core/src/providers/` if low-level OS
+2. Implement OS-specific behavior under `app/core/src/platform/{windows,linux,macos}`.
+3. Add provider code under `app/core/src/providers/` if low-level OS
    or vendor access is needed.
 4. Surface the data through Core models and collector snapshots if it is
    realtime, or if a background consumer needs a fact the collector samples
@@ -1069,7 +1069,7 @@ fallback collection provides the user-visible data, so no guidance candidate is
 produced.
 
 Sensor candidates travel with each `MetricsSnapshot`, and Performance shows them
-in one notice (`hardviz/gpui/src/views/banners.rs`). Recovery sends an empty
+in one notice (`app/gpui/src/views/banners.rs`). Recovery sends an empty
 candidate list, which removes the notice. Core withholds the candidate for the
 first 90 seconds of a failure on a path that has already answered, because a
 lost bus wait or a dropped service connection recovers by itself; a path that
@@ -1086,7 +1086,7 @@ Hiding it for good records the unchanged guidance key.
 
 ### Add or Change Persisted Data
 
-1. Keep persistence code in `hardviz/core/persistence/src/`, with database access
+1. Keep persistence code in `app/core/persistence/src/`, with database access
    under its `database/` module.
 2. For a schema change, append one step to `UPGRADES` in `native_schema.rs` and
    raise `NATIVE_SCHEMA_VERSION` to the step's `to`. List a new table in
@@ -1120,7 +1120,7 @@ README for when a pull request runs it. The `cargo ws-test` alias uses nextest
 too. Plain `cargo test -p <crate>` runs the tests of each binary inside one
 shared process, so it is slower for the DuckDB binaries and does not give the
 per-test process isolation CI relies on; use nextest for results that match CI.
-See [`hardviz/core/persistence/README.md`](../../hardviz/core/persistence/README.md#build--test).
+See [`app/core/persistence/README.md`](../../app/core/persistence/README.md#build--test).
 
 Scripts, workflows and Markdown are checked from the repository root:
 
@@ -1132,4 +1132,4 @@ Test placement follows the ownership boundary:
 
 - Core pure/helper tests should live near the Core module they exercise.
 - Rules of the App that need no window have a test beside them. What the user
-  does on a screen is tested in `hardviz/gpui/src/views/tests/`.
+  does on a screen is tested in `app/gpui/src/views/tests/`.

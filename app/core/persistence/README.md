@@ -18,7 +18,7 @@ feature crate split out of [`hardviz-core`](../README.md) under
 - No other workspace crate. The App is the only workspace crate that depends
   on this one; `hardviz-sensor-service` does not.
 
-The [`hardviz/core/AGENTS.md`](../AGENTS.md) rules apply here too: no
+The [`app/core/AGENTS.md`](../AGENTS.md) rules apply here too: no
 dependency on GPUI or another interface toolkit, raw facts only.
 
 ## Design rules
@@ -43,7 +43,7 @@ dispatch boundary and lifecycle detail.
 ## Module layout
 
 ```text
-hardviz/core/persistence/src/
+app/core/persistence/src/
 ├── lib.rs
 ├── archive.rs             ← Hardware Archive writer and cleanup
 ├── archive_data.rs        ← archive row mapping helpers

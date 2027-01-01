@@ -4,7 +4,7 @@
 # Core integration tests rely on (`db::init`'s `OnceLock` path and the
 # per-binary `OnceCell` fixtures) is private to each test instead of shared
 # across a binary. That is what lets the DuckDB integration binaries under
-# `hardviz/core/persistence/tests/` run in parallel; each test already writes
+# `app/core/persistence/tests/` run in parallel; each test already writes
 # into its own `tempfile::tempdir()`.
 #
 # Local: `cargo ws-test` (workspace), or `cargo nextest run -p <crate>`

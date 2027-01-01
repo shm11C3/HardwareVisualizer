@@ -6,7 +6,7 @@ The core crate of HardwareVisualizer, without an interface.
 in-process event bus, and Core-consumed settings. It is the lower half of
 the Core / App split introduced by [#1402][issue-1402]: everything that does
 not need an interface lives here or in a feature crate in a subdirectory
-of `hardviz/core/`, and the app crate ([`hardviz/gpui/`](../gpui/README.md))
+of `app/core/`, and the app crate ([`app/gpui/`](../gpui/README.md))
 depends on them via path dependencies.
 
 [ADR 0033](../../docs/adr/0033-split-core-into-base-and-feature-crates.md)
@@ -35,14 +35,14 @@ execution in [`hardviz-component-setup`](component-setup/README.md).
 
 These rules are enforced by structure, not by review:
 
-1. **No interface dependency.** No crate under `hardviz/core/` depends on GPUI or
+1. **No interface dependency.** No crate under `app/core/` depends on GPUI or
    lists a `tauri*` or `specta*` dependency.
    [`tests/tauri_independence.rs`](tests/tauri_independence.rs) rejects the
    last two, which Cargo itself would accept.
 2. **Core does not know who listens.** It publishes `MetricsSnapshot` to
    `EventBus`. Showing a snapshot is the concern of the App
-   (`hardviz/gpui/src/monitoring/live.rs`).
-3. **No dependency on a feature crate.** `hardviz/core/Cargo.toml` lists no
+   (`app/gpui/src/monitoring/live.rs`).
+3. **No dependency on a feature crate.** `app/core/Cargo.toml` lists no
    other workspace crate, so a feature crate can depend on Core without a
    cycle. Persistence's own rules, including that it never shares state with
    the collector, live in its [README](persistence/README.md).
@@ -59,7 +59,7 @@ These rules are enforced by structure, not by review:
 ## Module layout
 
 ```text
-hardviz/core/src/
+app/core/src/
 ├── lib.rs
 ├── event_bus.rs           ← tokio broadcast<MetricsSnapshot> fan-out
 ├── storage_health.rs      ← Storage Health device identity and SMART values
@@ -86,10 +86,10 @@ hardviz/core/src/
 
 Feature crates sit beside `src/` in this directory. Persistence workers, the
 `dispatch` boundary and the native database runtime live in
-[`hardviz-persistence`](persistence/README.md) at `hardviz/core/persistence/`.
+[`hardviz-persistence`](persistence/README.md) at `app/core/persistence/`.
 The setup download, installation and refresh live in
 [`hardviz-component-setup`](component-setup/README.md) at
-`hardviz/core/component-setup/`.
+`app/core/component-setup/`.
 
 ## Windows Sensor Service
 
@@ -101,7 +101,7 @@ starts an app-local PawnIO provider or a second archive owner.
 
 ## Provider inventory
 
-`hardviz/core/src/providers/` contains lower-level data access helpers
+`app/core/src/providers/` contains lower-level data access helpers
 used by the platform layer and Core services.
 
 Cross-platform providers:
@@ -192,7 +192,7 @@ hardviz-core (this crate)
     │  ├─ exposes HistoryStore read API
     │  └─ exposes SystemMonitorController
     ▼
-hardviz/gpui/ (App)
+app/gpui/ (App)
     ├─ backend::machine   ─ starts Core, reads from it, ends it at shutdown
     ├─ monitoring::live   ─ subscribes to EventBus, holds the current readings
     └─ views, tray        ─ show them
@@ -203,4 +203,4 @@ hardviz/gpui/ (App)
 - Epic: [#1402 — split backend into Tauri-independent Core and thin App
 adapters][issue-1402]
 - Architecture: [`docs/architecture/backend.md`](../../docs/architecture/backend.md)
-- App crate: [`hardviz/gpui/README.md`](../gpui/README.md)
+- App crate: [`app/gpui/README.md`](../gpui/README.md)
