@@ -22,6 +22,12 @@ pub(crate) mod nzxt_kraken_elite;
   any(target_os = "windows", target_os = "linux", test)
 ))]
 pub(crate) mod nvml_clock_limits;
+// How NVML's fan queries become one speed, shared in the same way.
+#[cfg(all(
+  feature = "full",
+  any(target_os = "windows", target_os = "linux", test)
+))]
+pub(crate) mod nvml_fan;
 // The unit and plausible range of NVML power, shared in the same way.
 #[cfg(all(
   feature = "full",

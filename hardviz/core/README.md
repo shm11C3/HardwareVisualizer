@@ -119,10 +119,11 @@ Windows providers:
 - `windows/wmi_provider.rs` reads Windows WMI data for memory, motherboard, and
   network-related facts.
 - `windows/nvapi_provider.rs` reads NVIDIA GPU data through NVAPI.
-- `windows/nvml_provider.rs` reads why an NVIDIA GPU is limiting its clocks and
-  the power it draws from the driver's NVML library, with a bounded wait.
-  `nvml_clock_limits.rs` holds the meaning of the reason bits and `nvml_power.rs`
-  the unit and range of the power for the Windows and Linux providers.
+- `windows/nvml_provider.rs` reads why an NVIDIA GPU is limiting its clocks,
+  the power it draws and its fan speed from the driver's NVML library, with a
+  bounded wait. `nvml_clock_limits.rs` holds the meaning of the reason bits,
+  `nvml_power.rs` the unit and range of the power, and `nvml_fan.rs` the choice of
+  the fan for the Windows and Linux providers.
 - `windows/adl_provider.rs` reads AMD GPU sensors through AMD ADL.
 - `windows/pdh_provider.rs` reads GPU engine utilization and the live
   CPU clock through PDH.
