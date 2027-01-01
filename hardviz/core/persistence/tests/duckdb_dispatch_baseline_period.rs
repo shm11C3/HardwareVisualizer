@@ -7,7 +7,7 @@
 //! One sequential test, like `duckdb_dispatch.rs`, because the boundary's
 //! state is process-wide and each step builds on the one before it.
 
-mod native_support;
+mod selected_database;
 
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, Utc};
 use hardviz_persistence::archive;
@@ -22,19 +22,14 @@ use hardviz_persistence::cooling_covariate_rollup::CovariateDaySummary;
 use hardviz_persistence::cooling_rollup::{
   BandSummary, DailyCoolingSummary, PowerSummary,
 };
-use hardviz_persistence::database::db;
 use hardviz_persistence::database::dispatch;
-use hardviz_persistence::database::native_database::{
-  AuthorityState, select_native_database,
-};
-use hardviz_persistence::database::native_schema;
 use hardviz_persistence::hardware_change::{
   self, HardwareChange, HardwareChangePart, HardwareChangeParts,
 };
 use hardviz_persistence::hardware_change_comparison::{
   ChangeComparisonState, load_hardware_change_comparisons,
 };
-use native_support::NativeFixture;
+use selected_database::SelectedDatabase;
 
 fn band(avg: f32, minutes: u32) -> BandSummary {
   BandSummary {
@@ -147,21 +142,7 @@ fn established_temperature(baseline: &CoolingBaseline) -> Option<f32> {
 
 #[tokio::test]
 async fn a_hardware_change_starts_the_cooling_baseline_over() {
-  let fixture = NativeFixture::new();
-  assert!(db::init(fixture.source.clone()));
-  fixture.migrated_pool().await.close().await;
-  fixture.finalize().await;
-  let (_, verified) = fixture.try_reconcile().await.unwrap();
-  let paths = fixture.authority_paths();
-  assert!(dispatch::init(
-    paths.clone(),
-    native_schema::NATIVE_SCHEMA_VERSION
-  ));
-  select_native_database(paths, verified).await.unwrap();
-  assert_eq!(
-    dispatch::reobserve_authority().await.unwrap(),
-    AuthorityState::NativeSelected
-  );
+  let _database = SelectedDatabase::open().await;
 
   let today = chrono::Local::now().date_naive();
   let change_date = today - Duration::days(20);
