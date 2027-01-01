@@ -10,9 +10,9 @@ and signed release-artifact verification remain release gates. This amends the
 service deferral in ADRs 0007 and 0024; existing explicit elevated-startup
 preferences and older-resident activation compatibility remain supported.
 
-[ADR 0036](0036-performance-capture-in-the-sensor-service.md) proposes extending
-this service with user-started performance capture. Until it is accepted, the
-scope below is unchanged.
+[ADR 0036](0036-performance-capture-in-the-sensor-service.md) extends this
+service with user-started performance capture, which includes data about the
+caller's processes. The scope below still applies to sensor readings.
 
 ## Context
 

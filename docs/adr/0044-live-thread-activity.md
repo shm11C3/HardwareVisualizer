@@ -3,8 +3,8 @@
 Status: proposed
 
 Nothing described here is implemented. It depends on
-[ADR 0036](0036-performance-capture-in-the-sensor-service.md), which is also
-proposed, and must not be accepted before it.
+[ADR 0036](0036-performance-capture-in-the-sensor-service.md), which is accepted
+but not released.
 
 ## Context
 
@@ -85,7 +85,6 @@ On Linux and macOS the entry is not shown.
 
 ## Before acceptance
 
-- ADR 0036 is accepted.
 - On Windows, the time per processor agrees with a test program that fixes its
   threads to known processors, and with one whose threads move.
 - The cost in the service and for the target is measured with the processor kept.
