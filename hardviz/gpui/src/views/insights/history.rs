@@ -232,6 +232,8 @@ impl HistoryView {
     self.rest = Some(cx.spawn(async move |this, cx| {
       cx.background_executor().timer(REST).await;
       let _ = this.update(cx, |this, cx| {
+        // While a button is held, its release ends the run.
+        this.rest = None;
         if this.hold.is_none() {
           this.end_passing(cx);
         }
@@ -309,7 +311,7 @@ impl HistoryView {
   }
 
   fn release(&mut self, cx: &mut Context<Self>) {
-    if self.hold.take().is_some() && self.has_glided {
+    if self.hold.take().is_some() && (self.has_glided || self.rest.is_none()) {
       self.end_passing(cx);
     }
   }
