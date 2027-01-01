@@ -218,7 +218,8 @@ impl Selection {
     let length = range.end.timestamp_millis() - start;
     // A longer period that the user entered may stay, but not grow.
     let longest = length.max(Period::Year.length().num_milliseconds());
-    let scaled = ((length as f64 * factor) as i64).clamp(SHORTEST_MS, longest);
+    let scaled = (length + (length as f64 * steps::share_of(factor - 1., length)) as i64)
+      .clamp(SHORTEST_MS, longest);
     if scaled == length {
       return self;
     }
@@ -249,7 +250,8 @@ impl Selection {
       bucket_ms,
     } = self.resolve(now);
     let length = end.timestamp_millis() - start.timestamp_millis();
-    let buckets = (length as f64 * steps::MOVE / bucket_ms as f64)
+    let buckets = (length as f64 * steps::share_of(steps::MOVE, length)
+      / bucket_ms as f64)
       .round()
       .max(1.);
     let step = buckets as i64 * bucket_ms;

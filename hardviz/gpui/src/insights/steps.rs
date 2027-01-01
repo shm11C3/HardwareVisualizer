@@ -17,6 +17,9 @@ pub const TOUCHPAD_MOVE: f64 = 1.;
 pub const ZOOM: f64 = 0.05;
 /// The same for one notch of a mouse wheel, or as long a way on a touchpad.
 pub const NOTCH_ZOOM: f64 = 0.05;
+/// A period shorter than this changes by as much time as one of this length. A share of
+/// ten minutes would hardly be seen.
+pub const SHORT: Duration = Duration::from_secs(30 * 60);
 /// A button that is held this long goes on until it is released.
 pub const HOLD: Duration = Duration::from_millis(300);
 /// The pause between two steps of a held button.
@@ -28,9 +31,23 @@ pub fn factor(zoom: f64, times: f64) -> f64 {
   (1. - zoom).powf(times)
 }
 
+/// The share of a period of this length that takes as much time as `share` does of one
+/// that is not [`SHORT`].
+pub fn share_of(share: f64, length_ms: i64) -> f64 {
+  share * (SHORT.as_millis() as f64 / length_ms as f64).max(1.)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_short_period_changes_by_as_much_time_as_half_an_hour() {
+    let minutes = |length: i64| share_of(0.1, length * 60_000) * length as f64;
+    for (length, expected) in [(10, 3.), (20, 3.), (30, 3.), (60, 6.)] {
+      assert!((minutes(length) - expected).abs() < 1e-9, "{length}");
+    }
+  }
 
   #[test]
   fn zooming_out_undoes_zooming_in() {

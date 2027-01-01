@@ -468,7 +468,11 @@ impl HistoryView {
       }
       ChartEvent::Pan(turned) => {
         let share = match turned {
-          Turned::Notches(notches) => f64::from(notches) * steps::NOTCH_MOVE,
+          Turned::Notches(notches) => {
+            let Range { start, end, .. } = self.selection.resolve(crate::clock::now());
+            let length = (end - start).num_milliseconds();
+            steps::share_of(f64::from(notches) * steps::NOTCH_MOVE, length)
+          }
           Turned::Share(share) => f64::from(share) * steps::TOUCHPAD_MOVE,
         };
         let moved = self.selection.moved(crate::clock::now(), share);
