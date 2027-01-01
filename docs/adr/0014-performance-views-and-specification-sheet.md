@@ -279,7 +279,8 @@ Decision:
   from column to column.
 - The controls of the edit mode are in the heading of every panel at the same height. 1.x
   put them above the list of processes, which then began lower than the panel beside it.
-  Where there is no room for them, the controls of the list are below its heading.
+  They take the place of the search, the grouping and the button that enlarges the list,
+  which come back with "Done".
 - The menu could restore the default layout. 1.x has no such control, so it goes away.
 
 ## Revision: Monitor shows the values and holds its options in v2.0.0

@@ -201,9 +201,12 @@ fn another_screen_ends_the_edit_mode(cx: &mut TestAppContext) {
     app.settle();
   }
   app.get("Button", "Hide Sensors");
+  // The controls of the process list make room for those of the edit mode.
+  assert!(app.find("Tab", "Apps").is_none());
   app.press("secondary-2");
   app.press("secondary-1");
   app.get("Button", "Edit panels");
+  app.get("Tab", "Apps");
   assert!(app.find("Button", "Hide Sensors").is_none());
 }
 
