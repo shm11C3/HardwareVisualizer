@@ -107,7 +107,7 @@ removes the files, the shortcuts and the entry in "Installed apps" of the former
 and lets the system start the new one, if it started the former one. Turned off in Task
 Manager, it stays off. An installation that fails changes nothing. What cannot be
 removed is tried again at the next start. See `replace-setup.wxs` and
-`hardviz/gpui/src/former_setup.rs`.
+`hardviz/gpui/src/startup/former_setup.rs`.
 
 Installing on macOS is not checked.
 
