@@ -368,6 +368,49 @@ async fn a_cancellation_may_be_attached_to_only_one_request() {
   database.close().await.unwrap();
 }
 
+/// The running one would take minutes, and the waiting one is behind it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_read_ends_whether_it_runs_or_waits() {
+  let fixture = seeded_native().await;
+  let database = fixture.open().await;
+  let (started, mut started_rx) = tokio::sync::mpsc::channel::<()>(1);
+  let (waited, mut waited_rx) = tokio::sync::mpsc::channel::<()>(1);
+  let running = database.request_read(NativeCancellation::new(), move |context| {
+    started.blocking_send(()).unwrap();
+    context
+      .connection()
+      .query_row(
+        "SELECT max(hash(range)) FROM range(0, 500000000000)",
+        [],
+        |row| row.get::<_, u64>(0),
+      )
+      .map_err(|error| NativeDatabaseError::Worker {
+        message: error.to_string(),
+      })
+  });
+  let waiting = database.request_read(NativeCancellation::new(), move |_| {
+    waited.blocking_send(()).unwrap();
+    Ok(())
+  });
+  tokio::select! {
+    biased;
+    _ = running => panic!("it is too long to finish"),
+    _ = waiting => panic!("it has to wait"),
+    () = async {
+      started_rx.recv().await.unwrap();
+      tokio::time::sleep(Duration::from_millis(100)).await;
+    } => {}
+  }
+
+  let next = database.request_read(NativeCancellation::new(), |_| Ok(()));
+  tokio::time::timeout(Duration::from_secs(60), next)
+    .await
+    .expect("the dropped reads must not hold the lane")
+    .unwrap();
+  assert!(waited_rx.recv().await.is_none(), "it must not start");
+  database.close().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancellation_interrupts_a_read_and_the_owner_keeps_serving() {
   let fixture = seeded_native().await;

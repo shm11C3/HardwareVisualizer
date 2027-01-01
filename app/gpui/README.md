@@ -119,7 +119,7 @@ keep the executable in use and Settings explains how to set up an AI client (`IS
   window (`src/startup/mcp.rs`). It runs before everything else in `main`, reads no file and writes
   nothing but MCP to standard output. It asks the running app for each answer.
 - While it is off there is no endpoint, no subscription to the snapshots and no stored one.
-- `src/backend/external_access/answers.rs` names every field that leaves the app. Before you add one, read
+- `answers.rs` and `archive.rs` in `src/backend/external_access/` name every field that leaves the app. Before you add one, read
   "What is never returned" in the [design](../../docs/design/hardviz-api.md).
 - When the text the user agrees to names something new, raise `CURRENT_VERSION` in
   `ExternalAccessSettings`, so that they are asked again.

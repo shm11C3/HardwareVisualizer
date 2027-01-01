@@ -365,6 +365,27 @@ mod tests {
   }
 
   #[tokio::test]
+  async fn a_minute_counts_once_however_often_it_was_recorded() {
+    let database = TestDatabase::open().await;
+    let without_usage = GpuData {
+      usage_avg: None,
+      ..numbered("GPU", 1)
+    };
+    for (at, data) in [
+      ("2026-06-08T00:00:10Z", numbered("GPU", 40)),
+      ("2026-06-08T00:00:10Z", numbered("GPU", 70)),
+      ("2026-06-08T00:01:10Z", numbered("GPU", 10)),
+      ("2026-06-08T00:01:30Z", numbered("GPU", 10)),
+      ("2026-06-08T00:02:10Z", without_usage),
+    ] {
+      database.insert_gpu(at, data).await;
+    }
+
+    let found = database.gpu_bucket(GpuArchiveColumn::UsageAvg, "GPU").await;
+    assert_eq!(found.minute_count, 2);
+  }
+
+  #[tokio::test]
   async fn a_nan_does_not_hide_the_reading_beside_it() {
     let database = TestDatabase::open().await;
     let nan = GpuData {
@@ -384,12 +405,12 @@ mod tests {
     database
       .insert_gpu("2026-06-08T00:01:10Z", numbered("GPU", 30))
       .await;
-    for (column, expected) in [
-      (GpuArchiveColumn::UsageAvg, 30.0),
-      (GpuArchiveColumn::TemperatureMax, 34.0),
+    for (column, expected, minutes) in [
+      (GpuArchiveColumn::UsageAvg, 30.0, 1),
+      (GpuArchiveColumn::TemperatureMax, 34.0, 0),
     ] {
       let found = database.gpu_bucket(column, "GPU").await;
-      assert_eq!((found.value, found.value_count), (Some(expected), 1));
+      assert_eq!((found.value, found.minute_count), (Some(expected), minutes));
     }
   }
 

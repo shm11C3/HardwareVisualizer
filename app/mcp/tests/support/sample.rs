@@ -1,17 +1,19 @@
 //! Generated data in place of the application, for the tests and the trial
 //! executable. It has every reading state at least once.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use hardviz_mcp::query::{
   Capabilities, ClockLimitReason, Cpu, Current, CurrentQuery, Drive, DriveKind, Gpu,
-  Inventory, Memory, Metric, MetricCapability, MetricReading, Motherboard, Name,
-  Platform, QueryError, QueryService, Reading, Subject, Support, Value,
+  History, HistoryCapability, HistoryQuery, HistorySubject, Inventory, Memory, Metric,
+  MetricCapability, MetricReading, Motherboard, Name, Platform, Point, QueryError,
+  QueryService, Reading, Series, Subject, Support, Value,
 };
 
 pub struct Sample;
 
 const GPU_NAME: &str = "Sample Graphics 9000";
 const TAKEN_AT: DateTime<Utc> = DateTime::from_timestamp(1_798_761_600, 0).unwrap();
+const OLDEST_RECORD: DateTime<Utc> = DateTime::from_timestamp(1_798_758_000, 0).unwrap();
 
 fn support(metric: Metric) -> Support {
   match metric {
@@ -74,6 +76,13 @@ impl QueryService for Sample {
       metrics: Metric::ALL
         .map(|metric| MetricCapability::new(metric, support(metric)))
         .into(),
+      history: HistoryCapability {
+        available: true,
+        recording: true,
+        oldest_record: Some(OLDEST_RECORD),
+        max_points: HistoryQuery::MAX_POINTS,
+        max_series: HistoryQuery::MAX_SERIES as u32,
+      },
     })
   }
 
@@ -116,5 +125,58 @@ impl QueryService for Sample {
       .map(|metric| MetricReading::new(metric, subject(metric), reading(metric)))
       .collect();
     Ok(Current::new(TAKEN_AT, 400, readings))
+  }
+
+  /// Three points of the whole range. The second is a gap, and so is every one
+  /// before the oldest record.
+  async fn metric_history(&self, query: HistoryQuery) -> Result<History, QueryError> {
+    let (start, end) = (query.start.to_utc(), query.end.to_utc());
+    let minutes = ((end - start).num_minutes() / 3).max(1);
+    let start_of = |place: i32| start + TimeDelta::minutes(minutes) * place;
+    let is_recorded = |metric: &Metric| {
+      support(*metric) == Support::Supported && start_of(2) >= OLDEST_RECORD
+    };
+    let (recorded, without): (Vec<_>, Vec<_>) =
+      query.metrics.into_iter().partition(is_recorded);
+    let point = |place: i32, average: Option<f64>| {
+      let start = start_of(place);
+      let average = average.filter(|_| start >= OLDEST_RECORD);
+      Point {
+        start,
+        average,
+        minimum: average.map(|value| value - 2.5),
+        maximum: average.map(|value| value + 10.0),
+        recorded_minutes: if average.is_some() { minutes as u32 } else { 0 },
+      }
+    };
+    let series = recorded.into_iter().map(|metric| {
+      let mut points = vec![point(0, Some(20.0)), point(1, None), point(2, Some(30.5))];
+      let subject = match subject(metric) {
+        Subject::Machine => HistorySubject::Machine,
+        Subject::Gpu { name, .. } => HistorySubject::Gpu { name },
+        Subject::Sensor { name, .. } => {
+          for point in &mut points {
+            (point.minimum, point.maximum) = (None, None);
+          }
+          HistorySubject::Fan { name }
+        }
+      };
+      Series {
+        metric,
+        unit: metric.unit(),
+        subject,
+        points,
+      }
+    });
+    Ok(History {
+      start,
+      end,
+      minutes_per_point: minutes as u32,
+      recording: true,
+      oldest_record: Some(OLDEST_RECORD),
+      starts_before_oldest_record: start < OLDEST_RECORD,
+      series: series.collect(),
+      metrics_without_records: without,
+    })
   }
 }
