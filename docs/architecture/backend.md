@@ -8,9 +8,8 @@ described in [the same document on
 - `hardviz/core/` (`hardviz-core`): hardware collection, platform
   access, settings consumed by Core, and shared data models. It is the base
   crate and depends on no other workspace crate.
-- `hardviz/core/persistence/` (`hardviz-persistence`): SQLite and native
-  DuckDB persistence, the database dispatch boundary, and the persistence
-  workers. It depends on `hardviz-core`.
+- `hardviz/core/persistence/` (`hardviz-persistence`): the DuckDB
+  history database, its dispatch boundary, and the persistence workers. It depends on `hardviz-core`.
 - `hardviz/core/component-setup/` (`hardviz-component-setup`): External
   Component Setup status, download, installation and refresh. It depends on
   `hardviz-core`, and only the App depends on it.
@@ -50,7 +49,7 @@ Screens (`hardviz/gpui/src/views`)
   -> Core collector / platform (`hardviz/core/src/*`) and persistence
      (`hardviz/core/persistence/src/*`)
   -> Core's database dispatch boundary (`database/dispatch.rs`)
-  -> OS APIs, system providers, and SQLite or a native DuckDB database
+  -> OS APIs, system providers, and the DuckDB database
 ```
 
 Realtime sensor updates use a separate event flow:
@@ -78,8 +77,8 @@ hardviz/core/src/
 └── utils/                 # Core helpers and logging macros
 
 hardviz/core/persistence/src/
-├── database/              # Dispatch boundary, SQLite and native DuckDB access
-└── *.rs                   # Archive, preflight, cleanup, storage health and
+├── database/              # Dispatch boundary and DuckDB access
+└── *.rs                   # Archive, cleanup, storage health and
                            # cooling rollup workers and queries
 ```
 
@@ -103,9 +102,8 @@ crate under `hardviz/core/` either.
 
 ### `hardviz-persistence` (`hardviz/core/persistence/`)
 
-Persistence owns the code that stores and reads history: the SQLite pool and
-migration execution, the native DuckDB runtime, the dispatch boundary, and the
-Hardware Archive, Storage Health Record and cooling rollup workers and queries.
+Persistence owns the code that stores and reads history: the DuckDB
+runtime, its schema and upgrades, the dispatch boundary, and the Hardware Archive, Storage Health Record and cooling rollup workers and queries.
 The same rule about interface toolkits applies to its manifest.
 
 ### `hardviz-component-setup` (`hardviz/core/component-setup/`)
@@ -233,138 +231,61 @@ PawnIO and its CPU-specific module blobs, are documented in
 
 ### Persistence (`hardviz/core/persistence/`)
 
-This section describes the current persistence implementation, which now runs
-against one of two engines behind a single dispatch boundary.
+History is stored in one DuckDB database, `hv-database.duckdb`.
 [ADR 0019](../adr/0019-lossless-chunked-hardware-archive.md) records the
-accepted lossless-history, retention, and recovery constraints that both
-engines still have to satisfy. [ADR 0021](../adr/0021-hardware-archive-migration-lifecycle.md)
-and the [storage design](../development/hardware-archive-storage-design.md)
-record the earlier, superseded SQLite chunk migration proposal.
-[ADR 0022](../adr/0022-prioritize-native-duckdb-archive-qualification.md)
-selects one authoritative native DuckDB database after a verified conversion
-as the accepted direction, the [DuckDB Design Doc](../design/hardware-archive-duckdb.md)
-explains the structure and experiments behind it, and
-[ADR 0025](../adr/0025-retire-sqlite-conversion-path-in-v2.md) records when the
-SQLite backend and the conversion path are removed in a future major version.
-[ADR 0030](../adr/0030-native-only-persistence-for-new-families.md) limits the
-two-engine requirement to existing families: a persisted family added after it
-is implemented on the native database only. While that database is not open, a
-dispatch function returns an error instead of empty data.
+accepted lossless-history, retention, and recovery constraints,
+[ADR 0022](../adr/0022-prioritize-native-duckdb-archive-qualification.md) the
+choice of DuckDB, and the [DuckDB Design Doc](../design/hardware-archive-duckdb.md)
+the structure and the experiments behind it. Up to 1.10 the history was a SQLite
+database. 1.x converts it, and v1.15.0 is the last version that can
+([ADR 0025](../adr/0025-retire-sqlite-conversion-path-in-v2.md)). Code and
+documents still say "native" for the DuckDB database where 1.x had both.
 
-Persistence is split:
-
-- Core (`hardviz-persistence`) owns persistence workers and DB operations
-  that are independent of Tauri, and the `dispatch` boundary every one of
-  those consumers calls through instead of reaching either engine directly.
-  Its `database/` module holds database initialization, `dispatch` and `native_database` (the native DuckDB
-  schema, conversion primitives, and the single-owner runtime).
-- A durable selection record, not a per-call flag, decides which engine
-  `dispatch` answers from. The record is written to the native database's own
-  metadata first and a marker file beside it second, so the only crash window
-  it leaves is repairable rather than ambiguous. `dispatch` re-reads that
-  record only at App startup and whenever the App-owned lifecycle records a
-  new selection; between those calls every consumer sees one consistent
-  answer instead of racing a filesystem check.
-- Exactly one process-local owner may hold the native database file open at a
+- Core (`hardviz-persistence`) owns the workers, the queries and the `dispatch`
+  boundary that every consumer calls through. The boundary opens the database
+  once, answers an error while none is open, and opens it again after DuckDB
+  invalidated it.
+- Exactly one process-local owner may hold the database file open at a
   time. Opening it a second time in the same process is refused; this is
   enforced in-process because the OS file lock alone does not stop a second
   same-process opener on every platform.
-- App owns the ordered migration definitions, resolves the source (SQLite)
-  path, the native database path, and the marker path, and passes them to
-  Core during startup.
-- Core owns the database pool and executes the App-supplied migration set
-  through `hardviz_persistence::database::migrate` when SQLite is
-  still authoritative.
-- Core owns the native schema definition
-  (`hardviz/core/persistence/src/database/native_schema.rs`), so that every
-  interface that opens the database uses one definition:
-  `NATIVE_SCHEMA_VERSION`, the version 1 baseline DDL, the SQLite-sourced
-  tables, the native-only tables (ADR 0030) and the ordered upgrade steps
-  after the baseline. `native_database` executes it: fresh creation
-  and conversion run the baseline and then every step, so all three paths
-  produce one schema, and conversion creates native-only tables empty and
-  leaves them out of the copy, the reconciliation and the row counts.
-- The `v1.x` branch has its own copy of the native schema definition, which a
+- The database records in its own metadata that it is the selected history, and a
+  marker file beside it records the same. The database is written first and the
+  marker second, so the only crash window is repairable rather than ambiguous.
+- Core owns the schema definition
+  (`hardviz/core/persistence/src/database/native_schema.rs`):
+  `NATIVE_SCHEMA_VERSION`, the version 1 baseline DDL and the ordered upgrade
+  steps after it. Fresh creation runs the baseline and then every step, and an
+  upgrade runs the missing steps, so both produce one schema.
+- The `v1.x` branch has its own copy of the schema definition, which a
   change on `main` does not update. Both versions open the same database, so a
   schema version must mean the same step on both branches: cherry-pick the step
   with its number, in order, and never use a number for something else.
 
-Startup flow:
+Startup flow (`hardviz/gpui/src/backend/database.rs`):
 
-1. App resolves the source, native database, and marker paths. If the
-   selected native database records an older schema version than this
-   build, App upgrades it first
-   (`native_lifecycle::prepare_native_startup`). It takes the file's
-   in-process open claim before reading anything, then plans from the
-   version the database records, as long as that version is on this build's
-   upgrade chain and the marker agrees with the database or is behind or
-   missing in the ways the marker repair closes; a marker ahead of the
-   database or disagreeing on the source facts is left to inspection. One
-   DuckDB transaction runs the missing steps, adds the native-only identity
-   rows and records the new version, then the file is checkpointed and the
-   marker rewritten for the final version. The database is written before
-   the marker, as in selection; an interruption between them leaves a marker
-   behind the database, which inspection reports as repairable and the
-   startup marker repair closes, or which a later build's upgrade continues
-   from. The upgrade runs before the Hardware Archive Retention Period
-   default is derived, because an unupgraded database reads as a version
-   mismatch, which would take the SQLite default; once an upgrade was
-   planned, the native default applies even if it failed. A failed upgrade
-   rolls back and is reported as action required. The upgrade is one-way: a
-   build that predates it stops on the upgraded database with the existing
-   version-mismatch report, and the data is kept. If an earlier
-   build finished a conversion file but never selected it, and this build has
-   raised the schema version since, App moves that file to a
-   `hardwarevisualizer-native-backup-*` folder, so SQLite is authoritative
-   again and the conversion starts over. App then inspects the durable
-   selection record.
-2. On a genuinely fresh install (no source, native database, or marker file
-   exists yet), App creates and durably selects a native database directly;
-   a fresh install never starts on SQLite.
-3. Otherwise, when SQLite is still authoritative, App initializes Core's DB
-   location, checks schema compatibility through Core preflight, and supplies
-   the ordered migration definitions to Core's migrator when the DB is
-   compatible.
-4. App tells Core's dispatch boundary which engine is authoritative
-   (`dispatch::init` then `dispatch::adopt_startup_native_selected`), so every
-   consumer answers consistently from that point on. The same decision is
-   managed on the App's lifecycle owner before Tauri creates a window, so a
-   command never reports an engine startup did not decide (#3316).
-5. DB-dependent Core workers start only when startup preflight (SQLite path)
-   or the dispatch boundary (native path) allows it. When SQLite preflight
-   fails and the user continues anyway, those workers stay stopped and
-   conversion is refused for the rest of that session, since it would copy
-   from a schema this build could not verify (#2269).
-6. On a later boot that finds the native database already authoritative and
-   verified, App retires the SQLite source in place (renamed with a
-   `.retired` suffix) rather than deleting it. Only the user removes that
-   copy, from Settings, and App refuses unless the native database is selected
-   and still answers.
+1. If the data folder holds a history that 1.x has not converted, the app says so,
+   names v1.15.0 and writes nothing, not even settings (`is_unconverted`).
+2. Without any database file, the app creates an empty database and selects it.
+3. Otherwise, if the database records an older schema version than this build, it
+   is upgraded first, after a backup of the history. The upgrade takes the file's
+   in-process open claim before reading anything, then plans from the version the
+   database records, as long as that version is on this build's upgrade chain and
+   the marker agrees with the database or is behind or missing in the ways the
+   marker repair closes. One DuckDB transaction runs the missing steps, adds the
+   identity rows of new tables and records the new version, then the file is
+   checkpointed and the marker rewritten. A failed upgrade rolls back. The upgrade
+   is one-way: a build that predates it stops on the upgraded database with a
+   version mismatch, and the data is kept.
+4. A marker that is missing or behind the database is rewritten from the database.
+   Every other disagreement is reported, and nothing is repaired by guessing.
+5. The dispatch boundary opens the database, and the workers start.
 
-### Converting an existing SQLite archive to native
-
-Converting an existing SQLite-backed install to the native database is driven
-by an App-owned lifecycle owner of 1.x (`hardviz/app/src/app/native_conversion.rs`
-on `v1.x`) and is never started automatically; it begins only when the user
-starts it through its Tauri commands (#2136). While SQLite is authoritative, a
-dialog after each app update, and a week after the last answer, announces that a
-later 1.x release will require the conversion and states the free space it needs
-([ADR 0025](../adr/0025-retire-sqlite-conversion-path-in-v2.md)).
-Settings offers the same action at any time. The lifecycle owner tracks one
-of five states while a conversion is in flight: SQLite still authoritative,
-a previous attempt left recoverable state, a conversion actively running
-(itself stepping through preflight, candidate build, finalize, pause writers,
-reconcile, select, and resume writers), the native database authoritative, or
-action required because the owner refused to guess at an inconsistency. SQLite
-writers are paused only around the final reconciliation and selection, so rows
-written to SQLite after that reconciliation captured its candidate are never
-silently dropped. Selecting the native database is the one step that cannot be
-undone by deleting a file: from that point the native database, not SQLite,
-holds the rows the application writes.
+The SQLite database that a conversion left behind has the suffix `.retired`. Only
+the user removes it, from Settings (`hardviz/gpui/src/backend/old_copy.rs`).
 
 After a daily expiry pass deletes rows past the Hardware Archive Retention
-Period, Core issues one explicit checkpoint on the native database if it is
-the currently selected backend (a no-op on SQLite); this keeps the write-ahead
+Period, Core issues one explicit checkpoint; this keeps the write-ahead
 log small without paying the cost of the engine's own threshold checkpoint
 landing mid-write.
 
@@ -674,7 +595,7 @@ to now, so a record never points at a day no Cooling Insight period can
 show. The rows are user-entered, so no retention cleanup removes them.
 
 Baseline Periods (#2544, [ADR 0034](../adr/0034-baseline-periods-after-hardware-changes.md))
-are native-only too, added by native schema version 7. Each Hardware Change
+were added by native schema version 7. Each Hardware Change
 starts a period, and the cooling baseline and the Thermal Delta Baseline
 establish again from what follows it by the same rule. Every loader that
 reads a baseline first filters its rows to the current period
@@ -692,8 +613,6 @@ keeps its rows, because only the current period derives baselines;
 deleting a change deletes its rows, and the period before takes over the
 present with the baselines it pinned. The retention cleanup exempts every
 period's pinned windows and every period's per-source first qualifying days.
-While SQLite is authoritative there are no Hardware Changes, so every day
-belongs to the first period.
 
 The two parts of a change day are not stored. `change_day.rs` folds them from
 the one-minute archive on every read, with the fold that writes the daily rows
@@ -732,16 +651,13 @@ with its minute count so several days combine. A minute's band is its own CPU
 usage reading, and a fan reading counts beside the archive minute it was
 stamped in. They are folded in the same pass and written in the same native
 transaction as the other cooling projections of a day, and expire with them
-after `COOLING_DAILY_SUMMARY_RETENTION_DAYS`. While SQLite is authoritative the
-rollup writes nothing for them. On the native database a separate backfill
+after `COOLING_DAILY_SUMMARY_RETENTION_DAYS`. A separate backfill
 pass, decided before the shared catch-up runs, folds and writes only these
 tables for the days after the latest one they cover, whenever the archive
 holds a later completed minute the fold can file: CPU usage plus package power
 or a fan reading stamped in the same minute. It never rewinds the shared
 cursor, because re-rolling those days in full would overwrite the other
-projections with whatever part of the oldest day the archive still holds. A
-database a conversion just selected backfills them from the one-minute
-archive this way.
+projections with whatever part of the oldest day the archive still holds.
 
 Storage Health Records are intentionally retained separately from the
 Hardware Archive. Dashboard display can use the latest record and recent
@@ -1169,17 +1085,14 @@ Hiding it for good records the unchanged guidance key.
 
 ### Add or Change Persisted Data
 
-1. Do not add a SQLite migration. SQLite belongs to 1.x.
-2. Keep persistence code in `hardviz/core/persistence/src/`, with database access
+1. Keep persistence code in `hardviz/core/persistence/src/`, with database access
    under its `database/` module.
-3. Update startup compatibility checks if schema compatibility changes.
-4. Add tests for migration or preflight behavior where practical.
-5. A new family is native-only (ADR 0030): append one step to `UPGRADES` in
-   `native_schema.rs` that creates its table, raise
-   `NATIVE_SCHEMA_VERSION` to the step's `to`, list the table in
-   `NATIVE_ONLY_TABLES` (and a `NativeIdentityMode::NativeOnly` identity if it
-   allocates ids), and add its dispatch functions, which return an error while
-   the database is not open. Never edit the baseline DDL or a released step.
+2. For a schema change, append one step to `UPGRADES` in `native_schema.rs` and
+   raise `NATIVE_SCHEMA_VERSION` to the step's `to`. List a new table in
+   `NATIVE_ONLY_TABLES`, with a `NativeIdentityMode::NativeOnly` identity if it
+   allocates ids. Never edit the baseline DDL or a released step.
+3. Answer its reads and writes from a family in `dispatch.rs`.
+4. Add a test that upgrades a database of the previous version where practical.
 
 ## Testing
 

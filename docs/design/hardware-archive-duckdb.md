@@ -11,6 +11,9 @@ explicit user-started conversion trigger. See
 [`docs/architecture/backend.md`](../architecture/backend.md) for
 the current persistence behaviour. The experiments and open trade-offs below
 are otherwise unchanged.
+Status update (2027-01-01): the SQLite backend and the conversion described here
+are in v1.15.0 and on `v1.x` only
+([ADR 0025](../adr/0025-retire-sqlite-conversion-path-in-v2.md)).
 Decision investigation: [#2052](https://github.com/shm11C3/HardwareVisualizer/issues/2052) (closed).
 Implementation: [#2088](https://github.com/shm11C3/HardwareVisualizer/issues/2088),
 [#2089](https://github.com/shm11C3/HardwareVisualizer/issues/2089), and

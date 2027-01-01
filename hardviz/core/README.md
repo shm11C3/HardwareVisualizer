@@ -12,7 +12,7 @@ depends on them via path dependencies.
 [ADR 0033](../../docs/adr/0033-split-core-into-base-and-feature-crates.md)
 makes this crate the base that the feature crates depend on. It must not
 depend on any of them. A part moves out only when its dependencies, privilege
-or process differ from the rest of Core: SQLite and DuckDB persistence lives in
+or process differ from the rest of Core: DuckDB persistence lives in
 [`hardviz-persistence`](persistence/README.md), and External Component Setup
 execution in [`hardviz-component-setup`](component-setup/README.md).
 

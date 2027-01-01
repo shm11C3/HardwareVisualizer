@@ -74,6 +74,22 @@ analytics that SQLite is no longer observed in use. The bridge release moves up 
 December 31, 2026 or January 1, 2027, before v2.0.0-alpha.1, so that it runs on real
 machines before the first 2.x does.
 
+Status update (2027-01-01): implemented on `main` after v1.15.0 was published.
+v1.15.0 is the bridge release. Three points differ from the removal list below:
+
+- The dispatch boundary stays. It no longer chooses an engine, but it still opens
+  the database once for every consumer and opens it again after DuckDB invalidated
+  it.
+- The code that selects a database stays for a fresh install, which creates and
+  selects an empty one.
+- The SQLite epoch oracle is replaced too, so the dependency is gone as well. A key
+  is now the nearest millisecond within the second, in Rust. For an instant exactly
+  on a half millisecond, SQLite's binary arithmetic sometimes rounded down, so such
+  a key can be one millisecond higher than the one 1.x would store. Stored texts are
+  the same.
+
+`v1.x` keeps the whole conversion.
+
 Tracking issue: [#2090](https://github.com/shm11C3/HardwareVisualizer/issues/2090).
 
 This records when the SQLite backend and the SQLite-to-DuckDB conversion are

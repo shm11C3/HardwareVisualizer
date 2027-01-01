@@ -75,7 +75,6 @@ struct MemoryBudgetReport {
 #[derive(Debug, Serialize)]
 struct MemoryBreakdownReport {
   parent: MemoryComponentReport,
-  webview: MemoryComponentReport,
   other: MemoryComponentReport,
 }
 
@@ -90,7 +89,6 @@ struct MemoryComponentReport {
 #[derive(Debug, Serialize)]
 struct ProcessCountReport {
   max_total: usize,
-  max_webview: usize,
 }
 
 /// One measured phase checked against its thresholds.
@@ -272,7 +270,7 @@ fn phase_text_report(phase: &PhaseCheck<'_>) -> String {
     status_label(check.app_mem_growth_ok)
   );
   let _ = writeln!(report);
-  let _ = writeln!(report, "Memory (RSS, process tree incl. WebView):");
+  let _ = writeln!(report, "Memory (RSS, process tree):");
   let _ = writeln!(
     report,
     "  Average: {:>7.1} MB  (threshold: {:>6.1} MB)  {}",
@@ -294,11 +292,7 @@ fn phase_text_report(phase: &PhaseCheck<'_>) -> String {
     thresholds.max_memory_growth_mb,
     status_label(check.tree_mem_growth_ok)
   );
-  let _ = writeln!(
-    report,
-    "  Processes: total max {}, WebView max {}",
-    result.max_process_count, result.max_webview_process_count
-  );
+  let _ = writeln!(report, "  Processes: max {}", result.max_process_count);
   let _ = writeln!(report, "  Breakdown:");
   let _ = writeln!(
     report,
@@ -306,13 +300,6 @@ fn phase_text_report(phase: &PhaseCheck<'_>) -> String {
     result.parent_memory.avg_mb,
     result.parent_memory.p95_mb,
     result.parent_memory.growth_mb
-  );
-  let _ = writeln!(
-    report,
-    "    WebView: avg {:>7.1} MB, p95 {:>7.1} MB, growth {:>7.1} MB",
-    result.webview_memory.avg_mb,
-    result.webview_memory.p95_mb,
-    result.webview_memory.growth_mb
   );
   let _ = writeln!(
     report,
@@ -399,12 +386,6 @@ fn phase_json_report(phase: &PhaseCheck<'_>) -> PhaseReport {
           p95_mb: result.parent_memory.p95_mb,
           growth_mb: result.parent_memory.growth_mb,
         },
-        webview: MemoryComponentReport {
-          avg_mb: result.webview_memory.avg_mb,
-          max_mb: result.webview_memory.max_mb,
-          p95_mb: result.webview_memory.p95_mb,
-          growth_mb: result.webview_memory.growth_mb,
-        },
         other: MemoryComponentReport {
           avg_mb: result.other_process_memory.avg_mb,
           max_mb: result.other_process_memory.max_mb,
@@ -414,7 +395,6 @@ fn phase_json_report(phase: &PhaseCheck<'_>) -> PhaseReport {
       },
       process_count: ProcessCountReport {
         max_total: result.max_process_count,
-        max_webview: result.max_webview_process_count,
       },
     },
     passed: check.all_passed,
@@ -428,7 +408,7 @@ mod tests {
 
   #[test]
   fn text_report_contains_threshold_status_and_memory_breakdown() {
-    let result = monitor_result(1.0, 50.0, 200.0, 5);
+    let result = monitor_result(1.0, 50.0, 225.0, 5);
     let thresholds = thresholds();
     let desktop = PhaseCheck::new(Phase::Desktop, &result, &thresholds);
 
@@ -440,17 +420,17 @@ mod tests {
     assert!(report.contains("Average:    1.0%  (threshold:   5.0%)  PASS"));
     assert!(report.contains("Memory (RSS, app process):"));
     assert!(report.contains("Average:    50.0 MB  (threshold:  100.0 MB)  PASS"));
-    assert!(report.contains("Memory (RSS, process tree incl. WebView):"));
+    assert!(report.contains("Memory (RSS, process tree):"));
     assert!(report.contains("Average:   275.0 MB  (threshold:  450.0 MB)  PASS"));
-    assert!(report.contains("Processes: total max 3, WebView max 1"));
+    assert!(report.contains("Processes: max 3"));
     assert!(report.contains("Parent:  avg    50.0 MB"));
-    assert!(report.contains("WebView: avg   200.0 MB"));
+    assert!(report.contains("Other:   avg   225.0 MB"));
     assert!(report.contains("Phase result: PASS"));
   }
 
   #[test]
   fn text_report_marks_an_unsupported_background_phase_as_not_measured() {
-    let result = monitor_result(1.0, 50.0, 200.0, 5);
+    let result = monitor_result(1.0, 50.0, 225.0, 5);
     let thresholds = thresholds();
     let desktop = PhaseCheck::new(Phase::Desktop, &result, &thresholds);
 
@@ -463,8 +443,8 @@ mod tests {
 
   #[test]
   fn background_phase_reports_its_own_thresholds_and_settling_time() {
-    let desktop_result = monitor_result(1.0, 50.0, 200.0, 5);
-    let background_result = monitor_result(0.5, 50.0, 80.0, 12);
+    let desktop_result = monitor_result(1.0, 50.0, 225.0, 5);
+    let background_result = monitor_result(0.5, 50.0, 105.0, 12);
     let desktop_thresholds = thresholds();
     let background_thresholds = Thresholds {
       max_avg_memory_mb: 150.0,
@@ -496,8 +476,8 @@ mod tests {
 
   #[test]
   fn json_report_keeps_each_phase_check_separate() {
-    let desktop_result = monitor_result(1.0, 50.0, 200.0, 5);
-    let background_result = monitor_result(7.0, 50.0, 80.0, 12);
+    let desktop_result = monitor_result(1.0, 50.0, 225.0, 5);
+    let background_result = monitor_result(7.0, 50.0, 105.0, 12);
     let thresholds = thresholds();
     let desktop = PhaseCheck::new(Phase::Desktop, &desktop_result, &thresholds);
     let background = PhaseCheck::new(Phase::Background, &background_result, &thresholds);
@@ -514,20 +494,17 @@ mod tests {
   fn monitor_result(
     cpu: f32,
     parent_mb: f64,
-    webview_mb: f64,
+    other_mb: f64,
     warmup_seconds: u64,
   ) -> MonitorResult {
-    let other_mb = 25.0;
-    let total_mb = parent_mb + webview_mb + other_mb;
+    let total_mb = parent_mb + other_mb;
     MonitorResult {
       samples: vec![ProcessMetrics {
         cpu_usage: cpu,
         memory_rss_mb: total_mb,
         parent_memory_rss_mb: parent_mb,
-        webview_memory_rss_mb: webview_mb,
         other_process_memory_rss_mb: other_mb,
         process_count: 3,
-        webview_process_count: 1,
       }],
       avg_cpu: cpu,
       max_cpu: cpu,
@@ -537,10 +514,8 @@ mod tests {
       p95_memory_mb: total_mb,
       memory_growth_mb: 0.0,
       parent_memory: memory_stats(parent_mb),
-      webview_memory: memory_stats(webview_mb),
       other_process_memory: memory_stats(other_mb),
       max_process_count: 3,
-      max_webview_process_count: 1,
       duration_seconds: 10,
       warmup_seconds,
     }

@@ -1,4 +1,4 @@
-//! The `cooling_delta_baseline` single pinned row against a finalized native
+//! The `cooling_delta_baseline` single pinned row in the native
 //! database.
 //!
 //! Its own table rather than columns on `cooling_baseline`, because two

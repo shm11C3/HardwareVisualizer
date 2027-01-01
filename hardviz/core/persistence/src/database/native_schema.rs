@@ -270,7 +270,7 @@ CREATE TABLE cooling_band_fan_daily_summary (
 /// keyed by the change's local date, with the columns and the write-once rule
 /// of `cooling_baseline` and `cooling_delta_baseline`. Those single-row
 /// SQLite-sourced tables stay the baselines of the period before the first
-/// change, so these are separate native-only tables rather than a key column
+/// change, so these are separate tables rather than a key column
 /// on them (ADR 0030 decision 3). The Hardware Change writes remove a
 /// change's rows when it moves or is deleted. Neither table has an `id`, so
 /// neither needs an identity.
@@ -683,8 +683,8 @@ mod tests {
   }
 
   /// ADR 0030: the baseline DDL stays version 1, every later version is one
-  /// ordered step, and a native-only table is created by exactly one step and
-  /// never shares a name with a SQLite-sourced table.
+  /// ordered step, and a table of a later version is created by exactly one step
+  /// and never shares a name with a table of version 1.
   #[test]
   fn upgrade_steps_end_at_the_schema_version_and_create_native_only_tables() {
     assert_eq!(

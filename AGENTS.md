@@ -79,7 +79,7 @@ code. See
 ```text
 App (`hardviz/gpui/`)         -> screens, view state, settings, lifecycle, tray, updates
 Core (`hardviz/core/` crates) -> collector, EventBus, platform, providers, persistence
-OS / vendor APIs, and one authoritative database engine (SQLite or native DuckDB)
+OS / vendor APIs, and the DuckDB history database
 ```
 
 - Core does not depend on GPUI and owns hardware facts. The App owns

@@ -1,4 +1,4 @@
-//! The native-only families through the process-wide dispatch boundary (#2134),
+//! Several families through the process-wide dispatch boundary (#2134),
 //! written to and read from the production tables.
 //!
 //! One sequential test, because the boundary's state is process-wide.

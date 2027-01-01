@@ -734,8 +734,7 @@ pub(crate) async fn load_cooling_band_comparison_from(
   ))
 }
 
-/// [`load_cooling_band_comparison_from`], routed through the dispatch
-/// boundary (#2134) instead of Core's process-wide SQLite database, over the
+/// [`load_cooling_band_comparison_from`] with the history database, over the
 /// current Baseline Period's days (#2544): both sides of the comparison
 /// stay after the latest Hardware Change.
 pub async fn load_cooling_band_comparison()

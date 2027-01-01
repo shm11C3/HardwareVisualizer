@@ -702,7 +702,7 @@ fn ambient_rollup_resume(progress: RollupProgress) -> Option<NaiveDate> {
   }
 }
 
-/// Where the native-only per-band power and fan backfill starts (#2543
+/// Where the per-band power and fan backfill starts (#2543
 /// slice 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectionBackfill {
@@ -718,9 +718,8 @@ pub enum ProjectionBackfill {
 /// archive holds a minute it could file a row from
 /// (`max_classifiable_archive_timestamp_before`).
 ///
-/// The projection arrives on a native database that has summarized through
-/// yesterday, and on every database a conversion selects (native-only
-/// tables start empty), so without a backfill the comparison would have no
+/// The projection arrives on a database that has summarized through yesterday,
+/// and its tables start empty, so without a backfill the comparison would have no
 /// power or fan rows for any day the one-minute archive still holds. It is a
 /// pass of its own rather than a rewind of the shared cursor: re-rolling
 /// those days in full would overwrite the other projections with whatever
@@ -1015,7 +1014,7 @@ pub struct DayRollup {
   pub fans: Vec<crate::cooling_fan_rollup::FanDailySummary>,
   pub thermal_deltas: Vec<crate::cooling_thermal_delta_rollup::ThermalDeltaDailySummary>,
   pub covariates: crate::cooling_covariate_rollup::CovariateDaySummary,
-  /// Native-only (#2543 slice 3).
+  /// Since #2543 slice 3.
   pub band_power_fans: crate::cooling_band_power_fan_rollup::BandPowerFanDaySummary,
 }
 
@@ -1349,7 +1348,7 @@ pub async fn cleanup_old_data() {
     );
   }
 
-  // The native-only per-band power and fan rows (#2543 slice 3): the same
+  // The per-band power and fan rows (#2543 slice 3): the same
   // retention, and no exemption, for the same reason as the fan rollup.
   if let Err(e) = dispatch::cooling_band_power_fan_daily_summary::delete_old_data(
     COOLING_DAILY_SUMMARY_RETENTION_DAYS,

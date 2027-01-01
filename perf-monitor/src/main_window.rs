@@ -3,27 +3,26 @@
 //! The background phase measures the app the way a user leaves it after
 //! closing the main window to the tray. Sending the close request to the
 //! real window, rather than starting the app hidden, exercises the same
-//! close handler, window hide, and WebView suspension a user triggers. The
+//! close handler and window hide a user triggers. The
 //! monitor launches the app with `HARDVIZ_CLOSE_TO_BACKGROUND=1`, so the
 //! close hides the window regardless of the runner's persisted preference.
 //!
 //! Only Windows is implemented: it is the only platform the performance
-//! workflow runs on, and the only one where the app suspends hidden WebViews.
+//! workflow runs on.
 
 /// The app's test override that turns a window close into close-to-tray.
 pub const CLOSE_TO_BACKGROUND_ENV: &str = "HARDVIZ_CLOSE_TO_BACKGROUND";
 
-/// The Win32 classes that tauri-runtime-wry and GPUI give every window of the
-/// app. The app process also owns top-level windows that report themselves
-/// visible but are not app windows (the single-instance plugin's and tao's
-/// event target), so visibility alone neither finds the window to close nor
-/// tells when it hid.
+/// The Win32 class that GPUI gives every window of the app. The process can
+/// also own top-level windows that report themselves visible but are not app
+/// windows, so visibility alone neither finds the window to close nor tells
+/// when it hid.
 #[cfg(any(test, target_os = "windows"))]
-const APP_WINDOW_CLASSES: [&str; 2] = ["Tauri Window", "Zed::Window"];
+const APP_WINDOW_CLASS: &str = "Zed::Window";
 
 #[cfg(any(test, target_os = "windows"))]
 fn is_visible_app_window(class_name: &str, visible: bool) -> bool {
-  visible && APP_WINDOW_CLASSES.contains(&class_name)
+  visible && class_name == APP_WINDOW_CLASS
 }
 
 #[cfg(target_os = "windows")]
@@ -133,11 +132,8 @@ mod tests {
 
   #[test]
   fn only_visible_windows_of_the_app_are_app_windows() {
-    for class_name in APP_WINDOW_CLASSES {
-      assert!(is_visible_app_window(class_name, true));
-      assert!(!is_visible_app_window(class_name, false));
-    }
+    assert!(is_visible_app_window(APP_WINDOW_CLASS, true));
+    assert!(!is_visible_app_window(APP_WINDOW_CLASS, false));
     assert!(!is_visible_app_window("HardwareVisualizer-sic", true));
-    assert!(!is_visible_app_window("Tao Thread Event Target", true));
   }
 }

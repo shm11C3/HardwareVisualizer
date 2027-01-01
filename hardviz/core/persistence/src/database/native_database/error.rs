@@ -10,7 +10,7 @@ pub enum NativeDatabaseError {
   InvalidRequestCapacity,
   #[error("native database is already open in this process: {path}")]
   AlreadyOpen { path: PathBuf },
-  #[error("native database is not finalized")]
+  #[error("the file is not a selected native database")]
   Unfinalized,
   #[error(
     "native database schema version {actual} is incompatible with expected version {expected}"
@@ -40,7 +40,7 @@ pub enum NativeDatabaseError {
     #[source]
     source: duckdb::Error,
   },
-  #[error("candidate table {table} does not match the supplied native schema: {detail}")]
+  #[error("table {table} does not match the native schema: {detail}")]
   SchemaMismatch { table: String, detail: String },
   #[error("{table}.{column} is NOT NULL and the reading is NaN")]
   NotANumberInRequiredColumn {

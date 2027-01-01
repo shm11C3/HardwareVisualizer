@@ -1,4 +1,4 @@
-# Limits for the app without Tauri and WebView (`hardviz-gpui`). It is one process,
+# Limits for the app (`hardviz-gpui`). It is one process,
 # so the limits of the app and of the process tree are the same.
 #
 # From three runs on a hosted Windows runner (Actions run 52927258893, 2026-12-31),
