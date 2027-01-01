@@ -96,5 +96,5 @@ changes; the `persistence` filter in `.github/workflows/ci.yml` lists them.
 Modules those imports use in turn are not listed, so a change there is tested
 only on the push to `main`. When this crate starts importing another
 `hardviz-core` module, add it to the filter:
-`.github/scripts/ci/test-e2e-ci-policy.mjs` fails until it is listed.
+`.github/scripts/ci/test-ci-policy.mjs` fails until it is listed.
 `lint-core` still compiles this crate on every Core change.

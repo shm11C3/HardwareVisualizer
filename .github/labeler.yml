@@ -1,28 +1,7 @@
-"area:frontend":
-  - changed-files:
-      - any-glob-to-any-file:
-          - "hardviz/frontend/src/**"
-          - "hardviz/frontend/index.html"
-          - "package.json"
-          - "package-lock.json"
-          - "hardviz/frontend/vite.config.*"
-          - "hardviz/frontend/vitest.config.*"
-          - "e2e/playwright*.config.*"
-          - "hardviz/frontend/tsconfig*.json"
-
 "area:core":
   - changed-files:
       - any-glob-to-any-file:
           - "hardviz/core/**"
-          - "Cargo.toml"
-          - "Cargo.lock"
-          - "rust-toolchain.toml"
-          - ".cargo/**"
-
-"area:tauri":
-  - changed-files:
-      - any-glob-to-any-file:
-          - "hardviz/app/**"
           - "Cargo.toml"
           - "Cargo.lock"
           - "rust-toolchain.toml"
@@ -46,23 +25,12 @@
       - any-glob-to-any-file:
           - "package.json"
           - "package-lock.json"
-          - "hardviz/frontend/src/**"
-          - "hardviz/frontend/vite.config.*"
-          - "hardviz/frontend/vitest.config.*"
-          - "e2e/playwright*.config.*"
-          - "hardviz/frontend/tsconfig*.json"
 
 "area:config":
   - changed-files:
       - any-glob-to-any-file:
-          - "hardviz/frontend/tsconfig*.json"
-          - "hardviz/frontend/vite.config.*"
-          - "hardviz/frontend/vitest.config.*"
-          - "e2e/playwright*.config.*"
           - "Cargo.toml"
           - "**/Cargo.toml"
-          - "*.conf.json"
-          - "hardviz/app/*.conf.json"
           - ".cargo/**"
 
 "change:deps":
@@ -78,13 +46,8 @@
 "change:config":
   - changed-files:
       - any-glob-to-any-file:
-          - "hardviz/frontend/tsconfig*.json"
-          - "hardviz/frontend/vite.config.*"
-          - "hardviz/frontend/vitest.config.*"
-          - "e2e/playwright*.config.*"
           - "Cargo.toml"
           - "**/Cargo.toml"
-          - "*.conf.json"
 
 "change:docs":
   - changed-files:
@@ -102,10 +65,4 @@
 "change:test":
   - changed-files:
       - any-glob-to-any-file:
-          - "**/*.test.*"
-          - "hardviz/frontend/src/setupVitest.ts"
-          - "hardviz/frontend/src/e2e/**"
-          - "e2e/**"
-          - "e2e-native/**"
-          - "e2e/playwright*.config.*"
-          - "hardviz/frontend/vitest.config.*"
+          - "**/tests/**"

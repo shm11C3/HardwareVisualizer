@@ -93,7 +93,7 @@ inputs:
   wrap-rustc:
     description: >-
       Whether to export RUSTC_WRAPPER=sccache. Pass "false" on Windows in
-      jobs that compile the App library (hardware_monitor_lib): its rustc
+      jobs that compile the app (hardviz-gpui): its rustc
       command line carries one `-L dependency=` per dependency and exceeds
       Windows' 32,767-character limit, so Cargo hands it to the wrapper as an
       argfile, and sccache spawns rustc with the expanded arguments and fails

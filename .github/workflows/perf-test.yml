@@ -9,103 +9,6 @@ permissions: read-all
 
 jobs:
   perf-test:
-    strategy:
-      fail-fast: false
-      matrix:
-        platform:
-          - windows-latest
-
-    runs-on: ${{ matrix.platform }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-
-      - name: Setup Linux dependencies
-        if: runner.os == 'Linux'
-        uses: $/.github/actions/setup-linux-deps
-        with:
-          extra-packages: xvfb
-
-      - name: Setup Node.js
-        uses: $/.github/actions/setup-node
-
-      - name: Setup Rust
-        uses: $/.github/actions/setup-rust
-        with:
-          components: ""
-          cache-key: perf-test
-
-      - name: Cache perf-monitor target
-        uses: actions/cache@v6.1.0
-        with:
-          path: perf-monitor/target
-          key: perf-monitor-${{ runner.os }}-${{ hashFiles('perf-monitor/Cargo.toml') }}
-          restore-keys: |
-            perf-monitor-${{ runner.os }}-
-
-      - name: Build perf-monitor
-        run: cargo build --release --manifest-path perf-monitor/Cargo.toml
-
-      - name: Build Tauri app (macOS)
-        if: runner.os == 'macOS'
-        uses: tauri-apps/tauri-action@v1.0.1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: --bundles app -- --profile ci
-
-      - name: Build Tauri app
-        if: runner.os != 'macOS'
-        uses: tauri-apps/tauri-action@v1.0.1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: --no-bundle -- --profile ci
-
-      - name: Run performance test (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          xvfb-run --auto-servernum \
-            ./perf-monitor/target/release/perf-monitor \
-              --binary target/ci/hardware-visualizer \
-              --config perf-monitor/perf-thresholds.toml \
-              --output json \
-            > perf-results.json
-
-      - name: Run performance test (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          ./perf-monitor/target/release/perf-monitor \
-            --binary "target/ci/bundle/macos/HardwareVisualizer.app/Contents/MacOS/hardware-visualizer" \
-            --config perf-monitor/perf-thresholds.toml \
-            --output json \
-          > perf-results.json
-
-      - name: Run performance test (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          ./perf-monitor/target/release/perf-monitor.exe \
-            --binary target/ci/hardware-visualizer.exe \
-            --config perf-monitor/perf-thresholds.toml \
-            --output json \
-          > perf-results.json
-
-      - name: Show results
-        if: always()
-        shell: bash
-        run: cat perf-results.json 2>/dev/null || echo "No results file"
-
-      - name: Upload results
-        if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: perf-results-${{ matrix.platform }}
-          path: perf-results.json
-
-  # The app without Tauri and WebView. It takes over from `perf-test`, which goes
-  # together with the Tauri app.
-  perf-test-gpui:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -115,7 +18,7 @@ jobs:
         uses: $/.github/actions/setup-rust
         with:
           components: ""
-          cache-key: perf-test-gpui
+          cache-key: perf-test
 
       - name: Build perf-monitor
         run: cargo build --release --manifest-path perf-monitor/Cargo.toml
@@ -138,11 +41,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: perf-results-gpui-windows-latest
+          name: perf-results-windows-latest
           path: perf-results.json
 
   notify:
-    needs: [perf-test, perf-test-gpui]
+    needs: perf-test
     if: failure()
     runs-on: ubuntu-slim
     permissions:
