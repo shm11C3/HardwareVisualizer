@@ -142,16 +142,16 @@ availability indication matter as much as the value.
 
 The initial Windows x64 qualification scope proposed in
 [#3215](https://github.com/shm11C3/HardwareVisualizer/issues/3215) is a
-research target, not a support guarantee. ETW and PresentMon are candidates for
-the needed thread, I/O and frame evidence. Neither is a selected implementation
-or a substitute for the existing collectors. The CPU/GPU provider paths,
-memory-residency attribution, timing correctness, permission and packaging
-choices, licenses and anti-cheat compatibility remain to be qualified.
+research target, not a support guarantee. ETW and PresentMon supply the thread,
+I/O and frame evidence. They do not replace the existing collectors. The CPU/GPU
+provider paths, memory-residency attribution, timing correctness, permissions,
+packaging, licenses and anti-cheat compatibility still have to be qualified
+before the release.
 Linux and macOS monitoring are unaffected; analysis capability and parity
 must follow verified evidence, not the presence of a UI.
 
-[ADR 0036](../adr/0036-performance-capture-in-the-sensor-service.md) selects the
-Windows sensor service as the capture owner, with PresentMon as its child
+[ADR 0036](../adr/0036-performance-capture-in-the-sensor-service.md) selects them,
+with the Windows sensor service as the capture owner and PresentMon as its child
 process for frame events. [Windows capture](#windows-capture-proposed) holds the
 details.
 
