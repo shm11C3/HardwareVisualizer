@@ -305,6 +305,31 @@ fn small_steps_show_at_once_and_are_one_way_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_touchpad_zooms_more_than_a_wheel(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  let zoom = app.window.update(|_, cx| Modifiers::secondary_key(cx));
+  let mut hours = |delta| {
+    app.activate("Tab", "24h");
+    app.pause(pause);
+    app.scroll(zoom, "cpu", delta);
+    app.pause(pause);
+    let [from, to] = ["From", "To"].map(|name| {
+      let field = app.get("TextInput", name);
+      let text = field.aria["value"].as_str().unwrap_or_default().to_owned();
+      chrono::NaiveDateTime::parse_from_str(&text, "%Y-%m-%d %H:%M").unwrap()
+    });
+    (to - from).num_minutes() as f32 / 60.
+  };
+  // As far as one notch.
+  let wheel = hours(ScrollDelta::Lines(point(0., 3.)));
+  let touchpad = hours(ScrollDelta::Pixels(point(px(0.), px(60.))));
+  assert!((wheel - 22.8).abs() < 0.1, "{wheel}");
+  assert!((touchpad - 18.96).abs() < 0.1, "{touchpad}");
+}
+
+#[gpui::test]
 fn a_hold_that_slips_off_the_button_does_not_end_in_a_click(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.press("secondary-3");
