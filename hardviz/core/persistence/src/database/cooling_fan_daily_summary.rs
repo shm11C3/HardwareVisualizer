@@ -86,8 +86,8 @@ pub(crate) async fn select_all_fan_daily_summaries_from_pool(
 }
 
 /// Upsert one fan-day against any executor, so a day's daily, hourly and
-/// fan writes share one transaction (see
-/// `cooling_rollup::persist_day_rollup_from_pool`).
+/// fan writes share one transaction.
+#[cfg(test)]
 pub(crate) async fn upsert_with<'e, E>(
   executor: E,
   summary: &FanDailySummary,

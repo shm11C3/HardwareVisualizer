@@ -352,8 +352,7 @@ async fn upsert_from_pool(
 }
 
 /// [`upsert`] against any executor, so the daily and hourly writes for one
-/// rolled-up day can share a transaction (see
-/// `cooling_rollup::persist_day_rollup_from_pool`). A half-written day -
+/// rolled-up day can share a transaction. A half-written day -
 /// daily present, hourly missing - would otherwise be invisible to the
 /// catch-up cursor's consistency check.
 pub(crate) async fn upsert_with<'e, E>(

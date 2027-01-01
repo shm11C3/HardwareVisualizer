@@ -195,15 +195,6 @@ pub(crate) const COOLING_DELTA_BASELINE_DDL: &str =
   established_at TEXT NOT NULL
 )";
 
-/// The per-hour `(load, temperature)` projection (migration 13).
-pub(crate) const COOLING_HOURLY_SUMMARY_DDL: &str =
-  "CREATE TABLE cooling_hourly_summary (
-  hour_start TEXT PRIMARY KEY,
-  cpu_usage_avg REAL,
-  cpu_temperature_avg REAL,
-  sample_minutes INTEGER NOT NULL
-)";
-
 /// Create each of `tables` on `pool`.
 pub(crate) async fn create_tables(pool: &sqlx::SqlitePool, tables: &[&'static str]) {
   for ddl in tables {

@@ -336,8 +336,8 @@ pub(crate) async fn select_all_thermal_delta_daily_summaries_from_pool(
 }
 
 /// Upsert one source-day against any executor, so a day's daily, hourly,
-/// fan and Thermal Delta writes share one transaction (see
-/// `cooling_rollup::persist_day_rollup_from_pool`).
+/// fan and Thermal Delta writes share one transaction.
+#[cfg(test)]
 pub(crate) async fn upsert_with<'e, E>(
   executor: E,
   summary: &ThermalDeltaDailySummary,
