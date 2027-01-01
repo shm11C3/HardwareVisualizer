@@ -1028,7 +1028,6 @@ fn period(range: Range, cx: &App) -> Div {
   .text_color(Palette::get(cx).muted_foreground)
 }
 
-/// The key that makes the wheel zoom.
 /// Tells what the mouse does on the charts.
 fn how_to(cx: &App) -> Popover {
   Popover::new("how-to")
@@ -1050,6 +1049,7 @@ fn how_to(cx: &App) -> Popover {
     })
 }
 
+/// The key that makes the wheel zoom.
 fn zoom_key(cx: &App) -> &'static str {
   if cx.platform_info().is_mac() {
     "⌘"
