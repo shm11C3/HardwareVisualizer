@@ -8,13 +8,19 @@ use tokio::net::windows::named_pipe::NamedPipeServer;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use super::{
-  MAX_CLIENTS, core_temperatures::CoreTemperatures, providers::Providers, security,
+  MAX_CLIENTS,
+  capture::{self, Capture, CaptureSlot},
+  core_temperatures::CoreTemperatures,
+  providers::Providers,
+  security,
 };
 use crate::sensor_service::protocol::*;
 
 static INVALIDATE: AtomicBool = AtomicBool::new(false);
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
 const PROVIDER_GATE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Within the time the service asks Windows for when it stops.
+const CAPTURE_STOP_TIMEOUT: Duration = Duration::from_secs(7);
 
 pub(super) fn invalidate() {
   INVALIDATE.store(true, Ordering::Release);
@@ -70,6 +76,8 @@ pub(super) async fn serve(
   let providers_gate = Arc::new(Semaphore::new(1));
   let core_temperatures = Arc::new(CoreTemperatures::default());
   let clients = Arc::new(Semaphore::new(MAX_CLIENTS));
+  let captures = Arc::new(CaptureSlot::new());
+  capture::remove_leftover_session();
   let mut pipe = security::server_pipe(true)?;
   // Only report SERVICE_RUNNING after the initial named pipe exists.
   on_ready();
@@ -125,6 +133,7 @@ pub(super) async fn serve(
         let providers = Arc::clone(&providers);
         let providers_gate = Arc::clone(&providers_gate);
         let core_temperatures = Arc::clone(&core_temperatures);
+        let captures = Arc::clone(&captures);
         let client_stop = stop.clone();
         tokio::spawn(async move {
           let _permit = permit;
@@ -135,6 +144,7 @@ pub(super) async fn serve(
             providers,
             providers_gate,
             core_temperatures,
+            captures,
             client_stop,
           )
           .await
@@ -151,7 +161,24 @@ pub(super) async fn serve(
     }
   }
 
+  captures.wait_until_free(CAPTURE_STOP_TIMEOUT).await;
   Ok(())
+}
+
+async fn start_capture(
+  captures: &CaptureSlot,
+  pipe: &NamedPipeServer,
+  executable: &str,
+) -> Result<Capture, CaptureRefusal> {
+  let caller = capture::caller(pipe).map_err(|error| {
+    crate::log_warn!(
+      "capture_caller_unknown",
+      "sensor_service::start_capture",
+      Some(error)
+    );
+    CaptureRefusal::CallerUnknown
+  })?;
+  captures.start(caller, executable).await
 }
 
 async fn backoff_or_stop(stop: &mut watch::Receiver<bool>, duration: Duration) {
@@ -200,6 +227,7 @@ async fn connection(
   providers: Arc<Mutex<Providers>>,
   providers_gate: Arc<Semaphore>,
   core_temperatures: Arc<CoreTemperatures>,
+  captures: Arc<CaptureSlot>,
   mut stop: watch::Receiver<bool>,
 ) -> Result<(), String> {
   let Some(hello_result) = wait_or_stop(
@@ -234,6 +262,9 @@ async fn connection(
   };
   write_result.map_err(|_| "Sensor handshake write timed out")??;
 
+  // Ends with the connection, however that ends.
+  let mut capture: Option<Capture> = None;
+
   loop {
     let Some(request_result) = wait_or_stop(
       &mut stop,
@@ -255,7 +286,36 @@ async fn connection(
         };
         Payload::CpuCoreTemperatures(reading)
       }
-      Operation::Sample | Operation::Diagnostics | Operation::CpuCcdTemperatures => {
+      Operation::StartCapture { executable } => {
+        let start = start_capture(&captures, &pipe, &executable);
+        let Some(started) = wait_or_stop(&mut stop, start).await else {
+          return Ok(());
+        };
+        Payload::CaptureStarted(started.map(|started| capture = Some(started)))
+      }
+      Operation::ExplainThread {
+        thread_id,
+        intervals,
+      } => Payload::Threads(match &capture {
+        Some(capture) => Some(Box::new(capture.explain(thread_id, intervals).await?)),
+        None => None,
+      }),
+      Operation::ListActiveThreads { interval } => Payload::Threads(match &capture {
+        Some(capture) => Some(Box::new(capture.active_threads(interval).await?)),
+        None => None,
+      }),
+      Operation::StopCapture => Payload::CaptureEnded(match &mut capture {
+        Some(capture) => {
+          let Some(end) = wait_or_stop(&mut stop, capture.stop()).await else {
+            return Ok(());
+          };
+          Some(end)
+        }
+        None => None,
+      }),
+      operation @ (Operation::Sample
+      | Operation::Diagnostics
+      | Operation::CpuCcdTemperatures) => {
         let Some(gate_result) = wait_or_stop(
           &mut stop,
           tokio::time::timeout(
@@ -284,13 +344,13 @@ async fn connection(
             providers.reset();
           }
 
-          Ok::<_, String>(match request.operation {
+          Ok::<_, String>(match operation {
             Operation::Sample => Payload::Snapshot(Box::new(providers.sample())),
             Operation::Diagnostics => Payload::Diagnostics(providers.diagnostics()),
             Operation::CpuCcdTemperatures => {
               Payload::CpuCcdTemperatures(providers.cpu_ccd_temperatures())
             }
-            Operation::Hello | Operation::CpuCoreTemperatures => unreachable!(),
+            _ => unreachable!("handled without the provider gate"),
           })
         })
         .await
