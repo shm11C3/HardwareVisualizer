@@ -431,10 +431,10 @@ mod tests {
       database.insert_minute(utc(at), row).await;
     }
 
-    for (column, expected) in [
-      (DataArchiveColumn::CpuAvg, 20.25),
-      (DataArchiveColumn::CpuMax, 90.5),
-      (DataArchiveColumn::CpuMin, 5.0),
+    for (column, expected, minutes) in [
+      (DataArchiveColumn::CpuAvg, 20.25, 2),
+      (DataArchiveColumn::CpuMax, 90.5, 0),
+      (DataArchiveColumn::CpuMin, 5.0, 0),
     ] {
       let range = ("2026-06-08T00:00:00Z", "2026-06-08T00:04:59Z");
       let series = database
@@ -442,7 +442,7 @@ mod tests {
         .await;
       assert_eq!(series.len(), 1);
       assert_eq!(series[0].value, Some(expected), "{}", column.sql());
-      assert_eq!(series[0].minute_count, 2);
+      assert_eq!(series[0].minute_count, minutes);
     }
   }
 

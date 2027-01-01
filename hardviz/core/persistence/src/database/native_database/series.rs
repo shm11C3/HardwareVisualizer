@@ -95,7 +95,7 @@ impl NativeSeriesQuery {
     let sql = format!(
       "SELECT {bucket} AS bucket,
               {aggregation}({value}) AS value,
-              COUNT(DISTINCT {minute}) FILTER ({value} IS NOT NULL) AS minute_count
+              {minutes} AS minute_count
        FROM {table}
        WHERE {predicate}
        GROUP BY 1
@@ -103,7 +103,7 @@ impl NativeSeriesQuery {
       bucket = self.bucket_expression(),
       aggregation = self.aggregation.sql(),
       value = self.value_expression,
-      minute = minute_key(&quote_identifier(EPOCH_COLUMN)),
+      minutes = self.minutes_expression(),
       table = quote_identifier(self.table),
       predicate = self.predicate,
     );
@@ -139,6 +139,15 @@ impl NativeSeriesQuery {
       });
     }
     Ok(buckets)
+  }
+
+  fn minutes_expression(&self) -> String {
+    if self.aggregation != ArchiveAggregation::Avg {
+      return "0::BIGINT".to_owned();
+    }
+    let minute = minute_key(&quote_identifier(EPOCH_COLUMN));
+    let value = &self.value_expression;
+    format!("COUNT(DISTINCT {minute}) FILTER ({value} IS NOT NULL)")
   }
 
   /// The bucket grid, computed from the epoch key.

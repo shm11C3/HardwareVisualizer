@@ -34,7 +34,8 @@ pub struct ArchiveSeriesPoint {
   pub value: Option<f64>,
   /// The recorded minutes behind the value. One minute can have several readings:
   /// one more when the app quits, and one for each GPU of the same name in old
-  /// records.
+  /// records. Always 0 beside a minimum or maximum: counting takes most of the
+  /// time of a read over a year.
   pub minute_count: i64,
 }
 
@@ -402,7 +403,7 @@ pub(crate) fn fill_archive_series(
     let should_include = match bounds.bucket_timestamp {
       ArchiveBucketTimestamp::Start => true,
       ArchiveBucketTimestamp::End => {
-        timestamp <= bounds.end || row.as_ref().is_some_and(|row| row.minute_count > 0)
+        timestamp <= bounds.end || row.as_ref().is_some_and(|row| row.value.is_some())
       }
     };
 

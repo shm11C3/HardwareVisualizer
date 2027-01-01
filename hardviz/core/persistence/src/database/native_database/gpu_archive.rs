@@ -405,12 +405,12 @@ mod tests {
     database
       .insert_gpu("2026-06-08T00:01:10Z", numbered("GPU", 30))
       .await;
-    for (column, expected) in [
-      (GpuArchiveColumn::UsageAvg, 30.0),
-      (GpuArchiveColumn::TemperatureMax, 34.0),
+    for (column, expected, minutes) in [
+      (GpuArchiveColumn::UsageAvg, 30.0, 1),
+      (GpuArchiveColumn::TemperatureMax, 34.0, 0),
     ] {
       let found = database.gpu_bucket(column, "GPU").await;
-      assert_eq!((found.value, found.minute_count), (Some(expected), 1));
+      assert_eq!((found.value, found.minute_count), (Some(expected), minutes));
     }
   }
 
