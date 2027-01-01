@@ -715,19 +715,23 @@ service on one PC and explained 79 of 80 imposed delays as expected.
 - These events cover every program, more than 100,000 per second in ordinary use. The service keeps only what each thread did in about the last 10 seconds.
 - The application asks questions instead of receiving events:
   - What one thread did in an interval. The answer splits the interval into parts such as
-    running, ready and waiting for a read, and names the thread behind each part.
+    running, ready and waiting for a read, and names the thread behind each part. It
+    also says how often those threads paused themselves and, for ready parts, how much
+    processor time other programs used.
   - Which threads of the target were active in an interval.
-  - Which threads of the target were running at given times. The thread that presents runs
-    at every `Present` call, so this finds it.
+  - Which threads of the target were running at given times. The application needs this to
+    [find the render thread](#evidence-that-a-run-must-keep), which can stay unknown.
 - **The answer contains facts only.** Several possible reasons, the certainty level and
   the wording belong to the application.
 - A question contains times and, when it is about one thread, that thread. Nothing else
   can be asked for. Time that the history does not
   cover is answered as "not recorded", never as waiting.
-- Only threads of the target are explained. When the target waited for another program,
-  the answer names that program if it has the same user and Windows session as the
-  caller. Any other program is reported as "another program", without a name. What a
-  named program did is not explained either. The prototype names none yet.
+- Only threads of the target are explained. Another program appears in an answer only when
+  the target waited for it, or when it used the processors while the target was ready.
+- Another program is named if it has the same user and Windows session as the caller. All
+  others are one total without a name.
+- The prototype does not name other programs yet, and does not return the processor time
+  that they used.
 - Events arrive up to about a second late. Questions therefore follow the frames or the
   delay by a second or two, while the recording runs. The application keeps the
   answers, because the service cannot give them again later.
