@@ -38,8 +38,9 @@ pub struct HistoryQuery {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   #[schemars(range(min = 1, max = 1000))]
   pub points: Option<u32>,
-  /// Return only the GPUs and fans with this name. Metrics of the whole PC are
-  /// not affected.
+  /// Return only the GPUs and fans with exactly this name, and leave out the
+  /// metrics that are only recorded for others. Metrics of the whole PC are not
+  /// affected.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub device: Option<Name>,
 }

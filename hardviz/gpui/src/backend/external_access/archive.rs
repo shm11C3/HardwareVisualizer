@@ -83,14 +83,19 @@ impl Archive {
     let mut series = Vec::new();
     let mut metrics_without_records = Vec::new();
     let mut gpu_names = None;
+    let mut is_device_known = query.device.is_none();
+    let mut other_devices = Vec::new();
     for &metric in &query.metrics {
       let found = match source(metric)? {
         Source::Machine(columns) => {
           let points = window.machine(columns).await?;
-          points
-            .map(|points| (HistorySubject::Machine, points))
-            .into_iter()
-            .collect()
+          Recorded {
+            series: points
+              .map(|points| (HistorySubject::Machine, points))
+              .into_iter()
+              .collect(),
+            ..Default::default()
+          }
         }
         Source::Gpu(columns, factor) => {
           let names = match &mut gpu_names {
@@ -105,9 +110,16 @@ impl Archive {
         }
         Source::Fans => window.fans(query).await?,
       };
-      if found.is_empty() {
+      is_device_known |= found.has_device;
+      if found.series.is_empty() && (found.has_device || found.others.is_empty()) {
         metrics_without_records.push(metric);
       }
+      for name in found.others {
+        if !other_devices.contains(&name) {
+          other_devices.push(name);
+        }
+      }
+      let found = found.series;
       if series.len() + found.len() > HistoryQuery::MAX_SERIES {
         return Err(too_many_series(&found));
       }
@@ -117,6 +129,9 @@ impl Archive {
         subject,
         points,
       }));
+    }
+    if !is_device_known && !other_devices.is_empty() {
+      return Err(unknown_device(&other_devices));
     }
     Ok(History {
       start: window.start,
@@ -136,6 +151,17 @@ impl Archive {
 fn unavailable(error: DispatchError) -> QueryError {
   tracing::warn!(%error, "the history could not be read for another program");
   QueryError::HistoryUnavailable
+}
+
+fn unknown_device(others: &[Name]) -> QueryError {
+  let names = others.iter().map(|name| format!("{:?}", name.as_str()));
+  let names: Vec<_> = names.collect();
+  QueryError::InvalidQuery {
+    detail: format!(
+      "no GPU or fan with the name in `device` has records in this range. Others that were recorded: {}",
+      names.join(", ")
+    ),
+  }
 }
 
 fn too_many_series(found: &[(HistorySubject, Vec<Point>)]) -> QueryError {
@@ -218,7 +244,14 @@ fn source(metric: Metric) -> Result<Source, QueryError> {
   })
 }
 
-type Recorded = Vec<(HistorySubject, Vec<Point>)>;
+#[derive(Default)]
+struct Recorded {
+  series: Vec<(HistorySubject, Vec<Point>)>,
+  /// Whether the GPU or fan that the query names is among the recorded ones.
+  has_device: bool,
+  /// The recorded GPUs or fans that the query does not ask for.
+  others: Vec<Name>,
+}
 
 struct Window {
   start: DateTime<Utc>,
@@ -287,12 +320,14 @@ impl Window {
     factor: f64,
     query: &HistoryQuery,
   ) -> Result<Recorded, QueryError> {
-    let mut found = Vec::new();
+    let mut found = Recorded::default();
     for recorded_name in names {
       let name = Name::new(recorded_name);
       if !query.wants_device(&name) {
+        found.others.push(name);
         continue;
       }
+      found.has_device = true;
       let read = async |column| {
         dispatch::gpu_archive::select_gpu_archive_series(
           column,
@@ -312,7 +347,9 @@ impl Window {
       }
       let range = Some((read(minimum).await?, read(maximum).await?));
       let subject = HistorySubject::Gpu { name };
-      found.push((subject, self.points(average, range, factor)));
+      found
+        .series
+        .push((subject, self.points(average, range, factor)));
     }
     Ok(found)
   }
@@ -326,13 +363,18 @@ impl Window {
     )
     .await
     .map_err(unavailable)?;
-    let fans = fans.into_iter().filter_map(|fan| {
+    let mut found = Recorded::default();
+    for fan in fans.into_iter().filter(|fan| !is_empty(&fan.points)) {
       let name = Name::new(&fan.source);
-      let is_wanted = query.wants_device(&name) && !is_empty(&fan.points);
-      let subject = HistorySubject::Fan { name };
-      is_wanted.then(|| (subject, self.points(fan.points, None, 1.)))
-    });
-    Ok(fans.collect())
+      if query.wants_device(&name) {
+        found.has_device = true;
+        let points = self.points(fan.points, None, 1.);
+        found.series.push((HistorySubject::Fan { name }, points));
+      } else {
+        found.others.push(name);
+      }
+    }
+    Ok(found)
   }
 
   /// All series of one window have the same places in time.
@@ -587,6 +629,28 @@ mod tests {
       name: Name::new("Fan 1"),
     };
     assert_eq!(subjects.collect::<Vec<_>>(), [HistorySubject::Machine, fan]);
+    // The GPUs have records, only not under this name.
+    assert_eq!(one.metrics_without_records, [Metric::CpuTemperature]);
+
+    let partial = HistoryQuery {
+      device: Some(Name::new("twi")),
+      ..query(&metrics, 60, 6)
+    };
+    let Err(QueryError::InvalidQuery { detail }) = ask(&partial).await else {
+      panic!("there is no such device");
+    };
+    assert!(
+      detail.ends_with(r#""one", "twin", "Fan 0", "Fan 1""#),
+      "{detail}"
+    );
+
+    let before = HistoryQuery {
+      end: minutes_ago(40).into(),
+      device: Some(Name::new("twin")),
+      ..query(&[Metric::GpuUsage], 60, 6)
+    };
+    let before = ask(&before).await.unwrap();
+    assert_eq!(before.metrics_without_records, [Metric::GpuUsage]);
 
     dispatch::fan_archive::insert(fans(9), minutes_ago(1))
       .await

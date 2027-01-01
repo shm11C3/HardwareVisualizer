@@ -9,7 +9,7 @@
     "additionalProperties": false,
     "properties": {
       "device": {
-        "description": "Return only the GPUs and fans with this name. Metrics of the whole PC are\nnot affected.",
+        "description": "Return only the GPUs and fans with exactly this name, and leave out the\nmetrics that are only recorded for others. Metrics of the whole PC are not\naffected.",
         "maxLength": 128,
         "type": ["string", "null"]
       },
