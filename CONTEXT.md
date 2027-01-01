@@ -42,6 +42,12 @@ _Avoid_: Display Target, insight tab, graph target
 The Hardware Dashboard table that shows currently observed processes and their current resource usage.
 _Avoid_: Process Insight, process history, process table
 
+**Live Thread Activity**:
+The planned detail view of one process in the Live Process Table. It shows on
+which logical processors the threads of that process ran in the last moments. See
+[ADR 0044](docs/adr/0044-live-thread-activity.md).
+_Avoid_: CPU Scheduling Analysis, Performance Analysis, thread allocation, affinity view
+
 **Hardware Report**:
 An export of the hardware configuration information currently available to the app.
 _Avoid_: Hardware Dashboard, Hardware Archive, utilization report, debug log
