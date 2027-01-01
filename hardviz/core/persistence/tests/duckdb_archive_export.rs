@@ -15,7 +15,7 @@ use hardviz_persistence::archive_data::{
   ProcessGpuStatData, ProcessStatData,
 };
 use hardviz_persistence::archive_export::{ArchiveExportKind, export_csv};
-use hardviz_persistence::database::dispatch::{self, NativeOnly};
+use hardviz_persistence::database::dispatch;
 use selected_database::SelectedDatabase;
 
 const NONE: HardwareData = HardwareData {
@@ -82,9 +82,9 @@ async fn a_period_is_exported_as_it_was_recorded() {
   let file = directory.path().join("export.csv");
   let start = at("2026-12-01T00:00:00Z");
   let end = at("2026-12-11T00:00:00Z");
-  let export = async |kind| match export_csv(kind, start, end, &file).await.unwrap() {
-    NativeOnly::Available(export) => (export.rows, utc_lines(&file)),
-    NativeOnly::NeedsNativeDatabase => panic!("the native database is selected"),
+  let export = async |kind| {
+    let export = export_csv(kind, start, end, &file).await.unwrap();
+    (export.rows, utc_lines(&file))
   };
 
   // --- Before the database is open, no file appears. ---

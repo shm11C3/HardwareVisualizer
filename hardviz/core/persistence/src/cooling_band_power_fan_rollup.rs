@@ -23,8 +23,6 @@
 //! band. Rows store a sample-minute count beside the mean, so the means of
 //! several days combine into the mean over every minute in them, the same
 //! weighting the per-band temperature uses.
-//!
-//! Native-only (ADR 0030): while SQLite is authoritative nothing is written.
 
 use std::collections::BTreeMap;
 

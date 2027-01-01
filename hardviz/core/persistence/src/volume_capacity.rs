@@ -3,7 +3,7 @@
 //! The Storage Health worker samples every fixed local volume once per
 //! [`VOLUME_CAPACITY_SAMPLE_INTERVAL`], and Storage Device Refresh samples
 //! once more on demand. Each pass writes one Volume Capacity Sample per volume
-//! through the native-only dispatch family, which also keeps the daily
+//! through the dispatch family, which also keeps the daily
 //! records current, and then expires old rows.
 //!
 //! The read is a filesystem statistics call with no SMART access, so it also
@@ -146,13 +146,6 @@ pub async fn record_volume_capacity(
   record_retention_days: u32,
   identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
 ) -> Result<(), String> {
-  if !dispatch::volume_capacity::available()
-    .await
-    .map_err(|e| format!("Failed to resolve the volume capacity database: {e}"))?
-  {
-    return Ok(());
-  }
-
   let volumes = tokio::task::spawn_blocking(read_fixed_volume_capacities)
     .await
     .map_err(|e| format!("Failed to join the volume capacity read: {e}"))??;

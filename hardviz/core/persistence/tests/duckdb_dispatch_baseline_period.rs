@@ -158,12 +158,9 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
 
   // --- A change starts a new period: no comparison against the old
   // configuration while the new baseline establishes. ---
-  assert_eq!(
-    hardware_change::record(cooler_change(change_date))
-      .await
-      .unwrap(),
-    dispatch::NativeOnly::Available(())
-  );
+  hardware_change::record(cooler_change(change_date))
+    .await
+    .unwrap();
   let establishing = load_cooling_baseline().await.unwrap();
   assert_eq!(
     baseline_period::load_current().await.unwrap(),
@@ -197,7 +194,7 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
   assert_eq!(window_start_date, change_date + Duration::days(1));
   assert!(after.recent.window_start_date > change_date);
   assert_eq!(after.recent.idle_temperature_avg, Some(32.0));
-  let dispatch::NativeOnly::Available(Some(pinned)) =
+  let Some(pinned) =
     dispatch::cooling_period_baseline::select_established_baseline(change_date)
       .await
       .unwrap()
@@ -265,10 +262,7 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
   hardware_change::update(moved_to, timed.clone())
     .await
     .unwrap();
-  assert_eq!(
-    hardware_change::list().await.unwrap(),
-    dispatch::NativeOnly::Available(vec![timed])
-  );
+  assert_eq!(hardware_change::list().await.unwrap(), vec![timed]);
   let divided = load_cooling_baseline().await.unwrap();
   assert_eq!(
     divided.state,
@@ -277,11 +271,7 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
       required_days: COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS,
     }
   );
-  let dispatch::NativeOnly::Available(comparisons) =
-    load_hardware_change_comparisons().await.unwrap()
-  else {
-    panic!("the selected native database answers the comparison");
-  };
+  let comparisons = load_hardware_change_comparisons().await.unwrap();
   let ChangeComparisonState::Collecting { before, after, .. } = comparisons[0].state
   else {
     panic!("four whole days and a part are fewer than a full window");

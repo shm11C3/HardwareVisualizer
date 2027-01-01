@@ -26,7 +26,7 @@ use crate::cooling_band_comparison::{
 };
 use crate::cooling_rollup::{CpuLoadBand, DailyCoolingSummary, oldest_kept_date};
 use crate::cooling_thermal_delta_rollup::ThermalDeltaDailySummary;
-use crate::database::dispatch::{self, DispatchError, NativeOnly};
+use crate::database::dispatch::{self, DispatchError};
 
 const BANDS: [CpuLoadBand; 4] = [
   CpuLoadBand::Idle,
@@ -164,26 +164,22 @@ fn above_ambient(
     })
 }
 
-/// [`derive_period_temperatures`] over the recorded history. Native-only,
-/// because the Hardware Change records that divide it are (ADR 0030).
-pub async fn load_period_temperatures()
--> Result<NativeOnly<PeriodTemperatures>, DispatchError> {
-  let NativeOnly::Available(changes) = crate::hardware_change::list().await? else {
-    return Ok(NativeOnly::NeedsNativeDatabase);
-  };
+/// [`derive_period_temperatures`] over the recorded history.
+pub async fn load_period_temperatures() -> Result<PeriodTemperatures, DispatchError> {
+  let changes = crate::hardware_change::list().await?;
   let days =
     dispatch::cooling_daily_summary::select_all_daily_cooling_summaries().await?;
   let delta_days =
     dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
       .await?;
   let today = chrono::Local::now().date_naive();
-  Ok(NativeOnly::Available(derive_period_temperatures(
+  Ok(derive_period_temperatures(
     &days,
     &delta_days,
     changes.iter().map(|change| change.date),
     oldest_kept_date(today),
     today,
-  )))
+  ))
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use hardviz_persistence::cooling_covariate_rollup::CovariateDaySummary;
 use hardviz_persistence::cooling_rollup::{
   BandSummary, COOLING_DAILY_SUMMARY_RETENTION_DAYS, DailyCoolingSummary, PowerSummary,
 };
-use hardviz_persistence::database::dispatch::{self, NativeOnly};
+use hardviz_persistence::database::dispatch;
 use selected_database::SelectedDatabase;
 
 fn whole_day(date: NaiveDate) -> DailyCoolingSummary {
@@ -119,7 +119,7 @@ async fn the_minutes_of_an_old_change_day_do_not_rewind_the_rollup() {
     dispatch::cooling_band_power_fan_daily_summary::max_summarized_date()
       .await
       .unwrap(),
-    NativeOnly::Available(None)
+    None
   );
 
   dispatch::shutdown().await.unwrap();

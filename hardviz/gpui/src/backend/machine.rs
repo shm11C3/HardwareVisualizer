@@ -642,7 +642,7 @@ impl Machine {
     async move {
       archive?;
       let made = backup::create_backup(label, &destination).await;
-      database::native(made.map_err(|e| e.to_string())?)
+      made.map_err(|e| e.to_string())
     }
   }
 
@@ -674,7 +674,7 @@ impl Machine {
         return database::restore_unopenable(&directory, &file).await;
       }
       let restored = backup::restore_backup(&file, current).await;
-      let restored = database::native(restored.map_err(|e| e.to_string())?)?;
+      let restored = restored.map_err(|e| e.to_string())?;
       tracing::info!(previous = %restored.previous.display(), "restored a backup");
       Ok(RestoreEnd::Restored(restored.contents.label))
     }

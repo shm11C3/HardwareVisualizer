@@ -23,10 +23,7 @@ async fn start(cpu: &str, now: NaiveDateTime) {
 }
 
 async fn suggested() -> Vec<DetectedChange> {
-  match detected_hardware::detected_changes().await.unwrap() {
-    dispatch::NativeOnly::Available(changes) => changes,
-    dispatch::NativeOnly::NeedsNativeDatabase => unreachable!(),
-  }
+  detected_hardware::detected_changes().await.unwrap()
 }
 
 #[tokio::test]

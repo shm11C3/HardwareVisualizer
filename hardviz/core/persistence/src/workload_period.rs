@@ -27,14 +27,10 @@
 //! and infers no process lifetime. The archive also keeps only the largest
 //! processes of each minute's top names, so a summed usage can be lower than
 //! what the machine really used. Both limits are the caller's to show.
-//!
-//! The family is native-only (ADR 0030): it reads `PROCESS_GPU_STATS`, which
-//! has no SQLite counterpart, so while SQLite is authoritative the answer is
-//! [`NativeOnly::NeedsNativeDatabase`].
 
 use chrono::{DateTime, Utc};
 
-use crate::database::dispatch::{self, DispatchError, NativeOnly};
+use crate::database::dispatch::{self, DispatchError};
 
 /// The share of one logical processor's time, summed over every archived
 /// process of one name, that makes a minute count. Just under a whole one,
@@ -204,7 +200,7 @@ pub async fn workload_periods(
   start: String,
   end: String,
   logical_processors: usize,
-) -> Result<NativeOnly<WorkloadPeriods>, DispatchError> {
+) -> Result<WorkloadPeriods, DispatchError> {
   dispatch::workload_period::select_workload_periods(start, end, logical_processors).await
 }
 

@@ -545,23 +545,16 @@ pub(crate) async fn resolve_delta_baseline_state(
 async fn select_pinned_delta_baseline(
   period: BaselinePeriod,
 ) -> Result<Option<EstablishedDeltaBaseline>, crate::database::dispatch::DispatchError> {
-  use crate::database::dispatch::{self, NativeOnly};
+  use crate::database::dispatch;
 
   match period {
     BaselinePeriod::FromHistoryStart => {
       dispatch::cooling_delta_baseline::select_established_delta_baseline().await
     }
-    BaselinePeriod::AfterChange(change_date) => Ok(
-      match dispatch::cooling_period_baseline::select_established_delta_baseline(
-        change_date,
-      )
-      .await?
-      {
-        NativeOnly::Available(pinned) => pinned,
-        // A period after a change exists only on the native database.
-        NativeOnly::NeedsNativeDatabase => None,
-      },
-    ),
+    BaselinePeriod::AfterChange(change_date) => {
+      dispatch::cooling_period_baseline::select_established_delta_baseline(change_date)
+        .await
+    }
   }
 }
 
