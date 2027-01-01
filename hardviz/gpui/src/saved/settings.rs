@@ -306,7 +306,7 @@ impl ExternalAccessSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Values {
-  /// `None` follows the OS language.
+  /// `None` until the user chooses one: the app follows the OS language.
   #[serde(deserialize_with = "or_default")]
   pub language: Option<Language>,
   #[serde(deserialize_with = "or_default")]

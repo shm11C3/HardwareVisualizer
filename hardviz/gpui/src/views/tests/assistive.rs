@@ -286,6 +286,9 @@ fn settings_can_be_used(cx: &mut TestAppContext) {
   app.activate("Button", "Color Mode: System Default");
   check(&mut app, "the menu of the color modes");
   app.press("escape");
+  app.activate("Button", "Language: English");
+  check(&mut app, "the menu of the languages");
+  app.press("escape");
   for page in ["License", "Hardware Compatibility Report"] {
     app.activate("Button", page);
     app.wait(Duration::from_millis(300));

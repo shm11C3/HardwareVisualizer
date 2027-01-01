@@ -21,6 +21,7 @@ use crate::{
   saved::settings::{ImageOpacity, Settings},
   text::i18n::{Text, message, t},
   ui::{
+    icon::{Icon, icon},
     label::named,
     parts::{failure_note, note},
   },
@@ -113,6 +114,23 @@ fn tile(
     .on_click(move |_, _, cx| pictures::choose(chosen, cx))
 }
 
+/// Stands where the first picture goes, and asks for it.
+fn empty_tile(is_adding: bool, cx: &App) -> impl IntoElement + use<> {
+  let palette = Palette::get(cx);
+  let label = t(cx, Text::ChoosePicture);
+  Button::new("choose-picture")
+    .secondary()
+    .size(px(TILE))
+    .rounded(px(12.))
+    .border_2()
+    .border_color(palette.muted_foreground.opacity(0.3))
+    .tooltip(label)
+    .accessibility_label(label)
+    .disabled(is_adding)
+    .child(icon(Icon::Image, px(28.), palette.muted_foreground))
+    .on_click(|_, _, cx| pick(cx))
+}
+
 fn picture_tile(
   index: usize,
   picture: &Picture,
@@ -184,7 +202,12 @@ impl Render for BackgroundSettings {
     )
     .child(named(note(t(cx, Text::NoPicture), cx)));
     // The chosen picture can be gone from the folder.
-    let tiles = (chosen.is_some() || !pictures.list.is_empty()).then(|| {
+    let tiles = if chosen.is_none() && pictures.list.is_empty() {
+      div()
+        .w_full()
+        .child(empty_tile(pictures.is_adding, cx))
+        .into_any_element()
+    } else {
       let list = pictures.list.iter().enumerate();
       div()
         .id("pictures")
@@ -196,7 +219,8 @@ impl Render for BackgroundSettings {
         .gap_4()
         .child(none)
         .children(list.map(|(index, picture)| picture_tile(index, picture, chosen, cx)))
-    });
+        .into_any_element()
+    };
     let failure = pictures.failure.map(|failure| {
       let text = match failure {
         Failure::Add => Text::PictureNotAdded,
@@ -218,7 +242,7 @@ impl Render for BackgroundSettings {
           add,
           cx,
         )
-        .children(tiles)
+        .child(tiles)
         .children(failure),
       )
       .children(opacity)

@@ -20,7 +20,7 @@ use gpui::{
   Anchor, AnyView, App, Bounds, ClickEvent, Context, DismissEvent, DispatchPhase, Div,
   DragMoveEvent, Entity, EventEmitter, FocusHandle, FontWeight, IntoElement,
   ParentElement, Pixels, Render, Role, ScrollEvent, ScrollHandle, SharedString, Styled,
-  Window, canvas, div, prelude::*, px,
+  Svg, Window, canvas, div, prelude::*, px,
 };
 use gpui_base::ScrollBounce;
 use gpui_component::{
@@ -463,13 +463,61 @@ impl SettingsView {
   }
 }
 
-fn section(title: Text, cx: &App) -> Div {
+/// The icon beside a setting. Settings that belong to the one above have none.
+fn row_icon(name: Text, cx: &App) -> Option<Svg> {
+  let palette = Palette::get(cx);
+  let symbol = match name {
+    Text::ElevatedStartup => Icon::Shield,
+    Text::RoomSensor => Icon::ThermometerLine,
+    Text::ProductAnalytics => Icon::ChartBar,
+    Text::RecordHistory => {
+      let is_on = Settings::get(cx).values().core.hardware_archive.enabled;
+      return Some(if is_on {
+        icon(Icon::Good, px(20.), palette.usage)
+      } else {
+        icon(Icon::Off, px(20.), palette.muted_foreground)
+      });
+    }
+    Text::LanguageLabel => Icon::Translate,
+    Text::TemperatureUnit => Icon::ThermometerSimple,
+    Text::Autostart => Icon::Power,
+    Text::CloseToTray => Icon::Tray,
+    Text::TrayWidget => Icon::AppWindow,
+    Text::ColorMode => Icon::CircleHalf,
+    Text::ShowScreenTitles => Icon::TextT,
+    Text::BackgroundPicture => Icon::Image,
+    Text::TransparentUi => Icon::DropHalf,
+    Text::LineColor => Icon::Eyedropper,
+    Text::GraphFill => Icon::PaintBucket,
+    Text::LineStyle => Icon::Wave,
+    Text::GraphPreview => Icon::Eye,
+    Text::GraphMix => Icon::Stack,
+    Text::BurnIn => Icon::Monitor,
+    Text::Retention => Icon::Clock,
+    Text::StorageHealthRetention => Icon::HardDrives,
+    Text::Backup => Icon::Archive,
+    Text::KeptHistories => Icon::Folder,
+    Text::OldCopy => Icon::Copy,
+    Text::SensorSetup => Icon::Cpu,
+    Text::ExternalComponents => Icon::Puzzle,
+    Text::ExternalAccess => Icon::Eye,
+    Text::ShowGpuUsageSource => Icon::GraphicsCard,
+    _ => return None,
+  };
+  Some(icon(symbol, px(20.), palette.muted_foreground))
+}
+
+fn section(symbol: Icon, title: Text, cx: &App) -> Div {
   div().flex().flex_col().flex_none().child(
     div()
+      .flex()
+      .items_center()
+      .gap_2()
       .pt_6()
       .pb_1()
       .text_size(px(20.))
       .font_weight(FontWeight::BOLD)
+      .child(icon(symbol, px(22.), Palette::get(cx).foreground))
       .child(heading_label(t(cx, title), 2)),
   )
 }
@@ -535,6 +583,14 @@ fn burn_in_rows(values: &Values, cx: &App) -> Div {
     ))
 }
 
+/// The button of a menu of choices that looks like the select box it stands for.
+fn select_box(id: &'static str, cx: &App) -> Button {
+  Button::new(id)
+    .secondary()
+    .border_1()
+    .border_color(Palette::get(cx).muted_foreground.opacity(0.3))
+}
+
 fn row(label: Text, hint: Option<Text>, control: impl IntoElement, cx: &App) -> Div {
   explained_row(label, hint.map(|hint| t(cx, hint).into()), control, cx)
 }
@@ -557,11 +613,19 @@ fn explained_row(
     .child(
       div()
         .flex()
-        .flex_col()
         .flex_1()
         .min_w(px(240.))
-        .child(div().text_size(px(15.)).child(label(t(cx, name))))
-        .children(hint.map(|hint| note(hint, cx))),
+        .gap_3()
+        .children(row_icon(name, cx).map(|icon| icon.mt(px(2.))))
+        .child(
+          div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_size(px(15.)).child(label(t(cx, name))))
+            .children(hint.map(|hint| note(hint, cx))),
+        ),
     )
     .child(div().flex_none().child(control))
 }
@@ -574,23 +638,25 @@ impl Render for SettingsView {
     let settings = Settings::get(cx);
     let values = settings.values().clone();
 
-    let languages = std::iter::once(t(cx, Text::FollowSystem))
-      .chain(Language::ALL.iter().map(|language| language.native_name()))
-      .map(SharedString::from)
-      .collect::<Vec<_>>();
-    let language = values
-      .language
-      .and_then(|chosen| Language::ALL.iter().position(|l| *l == chosen))
-      .map_or(0, |index| index + 1);
-    let language = segmented("language", languages, language, |index, _, cx| {
-      let chosen = index
-        .checked_sub(1)
-        .and_then(|i| Language::ALL.get(i))
-        .copied();
-      Settings::update(cx, |values| values.language = chosen);
+    let current = settings.language();
+    let language = select_box("language", cx)
+      .label(current.native_name())
+      .accessibility_label(format!(
+        "{}: {}",
+        t(cx, Text::LanguageLabel),
+        current.native_name()
+      ));
+    let languages = Language::ALL
+      .iter()
+      .map(|language| (language.native_name().into(), *language == current))
+      .collect();
+    let language = choice_menu(language, Anchor::TopRight, languages, |index, _, cx| {
+      if let Some(chosen) = Language::ALL.get(index) {
+        Settings::update(cx, |values| values.language = Some(*chosen));
+      }
     });
 
-    let theme = Button::new("theme")
+    let theme = select_box("theme", cx)
       .label(t(cx, values.theme.label()))
       .accessibility_label(format!(
         "{}: {}",
@@ -710,7 +776,7 @@ impl Render for SettingsView {
       .lock_scroll_axis()
       .child(screen_title(Icon::Gear, Text::Settings, cx).flex_none())
       .child(
-        section(Text::General, cx)
+        section(Icon::Sliders, Text::General, cx)
           .child(row(Text::LanguageLabel, None, language, cx))
           .child(row(Text::TemperatureUnit, None, unit, cx))
           .child(row(Text::Autostart, Some(autostart_hint), autostart, cx))
@@ -731,7 +797,7 @@ impl Render for SettingsView {
           .children(tray_widget_rows),
       )
       .child(
-        section(Text::Appearance, cx)
+        section(Icon::Palette, Text::Appearance, cx)
           .child(row(Text::ColorMode, None, theme, cx))
           .child(row(Text::ShowScreenTitles, None, titles, cx))
           .child(self.background.clone())
@@ -741,7 +807,7 @@ impl Render for SettingsView {
           .children(burn_in_rows),
       )
       .child(
-        section(Text::History, cx)
+        section(Icon::ClockBack, Text::History, cx)
           .id("history-settings")
           .debug_selector(|| "history-settings".to_owned())
           .role(Role::Group)
@@ -760,7 +826,7 @@ impl Render for SettingsView {
           .child(self.old_copy.clone()),
       )
       .child(
-        section(Text::Sensors, cx)
+        section(Icon::ThermometerSimple, Text::Sensors, cx)
           .id("sensor-settings")
           .debug_selector(|| "sensor-settings".to_owned())
           .role(Role::Group)
@@ -775,10 +841,10 @@ impl Render for SettingsView {
             cx,
           )),
       )
-      .child(section(Text::Privacy, cx).child(analytics::rows(cx)))
+      .child(section(Icon::Lock, Text::Privacy, cx).child(analytics::rows(cx)))
       .child(self.external_access.clone())
       .child(
-        section(Text::About, cx)
+        section(Icon::Info, Text::About, cx)
           .id("about")
           .debug_selector(|| "about".to_owned())
           .role(Role::Group)

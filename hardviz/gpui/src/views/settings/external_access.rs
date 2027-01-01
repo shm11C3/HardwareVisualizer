@@ -15,6 +15,7 @@ use crate::{
   saved::settings::{ExternalAccessSettings, Settings},
   text::i18n::{Text, language, message, t},
   ui::{
+    icon::Icon,
     label::{heading_label, label},
     parts::{failure_note, note, pill},
   },
@@ -195,7 +196,7 @@ impl Render for ExternalAccessSetting {
       .small()
       .label(t(cx, Text::AccessExplain))
       .on_click(|_, window, cx| explain(window, cx));
-    section(Text::ExternalAccess, cx).child(
+    section(Icon::PlugsConnected, Text::ExternalAccess, cx).child(
       row(
         Text::ExternalAccess,
         Some(Text::ExternalAccessHint),
