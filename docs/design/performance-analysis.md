@@ -713,13 +713,16 @@ service on one PC and explained 79 of 80 imposed delays as expected.
 - The service reads the scheduler, drive read and page read events itself, in its own
   trace session. PresentMon is not involved.
 - These events cover every program, more than 100,000 per second in ordinary use. The service keeps only what each thread did in about the last 10 seconds.
-- The application asks questions instead of receiving events: what one thread did in an
-  interval, or which threads of the target were active in it. The answer splits the
-  interval into parts such as running, ready and waiting for a read, and names the
-  thread behind each part.
+- The application asks questions instead of receiving events:
+  - What one thread did in an interval. The answer splits the interval into parts such as
+    running, ready and waiting for a read, and names the thread behind each part.
+  - Which threads of the target were active in an interval.
+  - Which threads of the target were running at given times. The thread that presents runs
+    at every `Present` call, so this finds it.
 - **The answer contains facts only.** Several possible reasons, the certainty level and
   the wording belong to the application.
-- A question names a thread and times, nothing else. Time that the history does not
+- A question contains times and, when it is about one thread, that thread. Nothing else
+  can be asked for. Time that the history does not
   cover is answered as "not recorded", never as waiting.
 - Only threads of the target are explained. When the target waited for another program,
   the answer names that program if it has the same user and Windows session as the
