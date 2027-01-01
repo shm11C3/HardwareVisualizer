@@ -1,9 +1,8 @@
 //! The one-time startup upgrade of a selected native database to the schema
 //! version this build runs (ADR 0030 decision 7).
 //!
-//! A selected database is the authority, so it cannot be rebuilt from SQLite
-//! the way an unselected one can; a new native-only table has to be added to
-//! it in place. [`crate::database::native_schema`] defines the ordered steps
+//! A selected database is the authority and nothing else holds its rows, so a
+//! new table or column has to be added to it in place. [`crate::database::native_schema`] defines the ordered steps
 //! ([`NativeSchemaDefinition::upgrades`]); this module runs the ones a
 //! database still needs.
 //!
@@ -38,7 +37,7 @@
 //! selection whose marker never landed. Inspection at this build's version
 //! would refuse both as a version mismatch, which nothing repairs. Writing
 //! the final marker closes the lagging or missing one as well; adopting the
-//! selected file without reconciling is sound for the same reason the
+//! selected file as it is, is sound for the same reason the
 //! startup marker repair is.
 //!
 //! # What is deliberately not upgraded
@@ -46,19 +45,19 @@
 //! Anything else - an unselected file, a marker ahead of its database or
 //! disagreeing with it on the source facts, a version newer than this build
 //! or off the upgrade chain - is left untouched and reported by
-//! [`super::inspect_authority`] exactly as before: an unselected file keeps
-//! its rebuild path, and a newer file stays a version mismatch, so an older
+//! [`super::inspect_authority`] exactly as before: an unselected file is
+//! for 1.x to finish, and a newer file stays a version mismatch, so an older
 //! build never writes a database a newer one upgraded.
 
 use duckdb::{AccessMode, Connection};
 
 use super::NativeDatabaseError;
-use super::cell::quote_identifier;
 use super::compatibility::{require_storage_version_column, verify_storage_version};
-use super::finalize::{
+use super::metadata::{
   NATIVE_IDENTITY_TABLE, NATIVE_METADATA_TABLE, SELECTED, identity_maximum,
-  insert_identity, open_database_with_storage_version_under, require_no_wal,
+  insert_identity, quote_identifier,
 };
+use super::open::{open_database_with_storage_version_under, require_no_wal};
 use super::runtime::OpenClaim;
 use super::schema::{
   NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade, apply_upgrade_steps,
@@ -368,9 +367,9 @@ pub(super) fn apply_upgrade(
   Ok(())
 }
 
-/// Add the identity row of every native-only table a step created. Any other
-/// missing identity has a SQLite allocator the upgrade cannot reconstruct, so
-/// it is refused rather than started from scratch.
+/// Add the identity row of every table a step created. A table of the baseline
+/// without one is refused: starting its ids from scratch could give out an id
+/// that a deleted row had.
 fn add_missing_native_only_identities(
   connection: &Connection,
   schema: &NativeSchemaDefinition,
@@ -395,9 +394,10 @@ fn add_missing_native_only_identities(
     if identity.mode != NativeIdentityMode::NativeOnly {
       return Err(NativeDatabaseError::SchemaMismatch {
         table: identity.table.to_owned(),
-        detail: "the database records no identity for this SQLite-sourced table, and an \
-                 upgrade cannot reconstruct its SQLite allocator"
-          .to_owned(),
+        detail:
+          "the database records no identity for this table of the baseline, and an \
+                 upgrade cannot reconstruct it"
+            .to_owned(),
       });
     }
     insert_identity(
@@ -425,7 +425,7 @@ fn table_exists(
 
 #[cfg(test)]
 mod tests {
-  use super::super::finalize::open_database_with_storage_version;
+  use super::super::open::open_database;
   use super::super::selection::MarkerFacts;
   use super::super::selection::observe_authority;
   use super::*;
@@ -441,17 +441,13 @@ mod tests {
   static V1_IDENTITIES: &[NativeIdentity] = &[NativeIdentity {
     table: "archive",
     column: "id",
-    mode: NativeIdentityMode::AutoIncrement {
-      sqlite_sequence_name: "archive",
-    },
+    mode: NativeIdentityMode::AutoIncrement,
   }];
   static V2_IDENTITIES: &[NativeIdentity] = &[
     NativeIdentity {
       table: "archive",
       column: "id",
-      mode: NativeIdentityMode::AutoIncrement {
-        sqlite_sequence_name: "archive",
-      },
+      mode: NativeIdentityMode::AutoIncrement,
     },
     NativeIdentity {
       table: "native_only",
@@ -477,7 +473,6 @@ mod tests {
       sql: V1_SQL,
       tables: &["archive"],
       native_only_tables: &[],
-      timestamp_columns: &[],
       identities: V1_IDENTITIES,
       upgrades: &[],
     }
@@ -489,7 +484,6 @@ mod tests {
       sql: V1_SQL,
       tables: &["archive"],
       native_only_tables: &["native_only"],
-      timestamp_columns: &[],
       identities: V2_IDENTITIES,
       upgrades,
     }
@@ -503,9 +497,7 @@ mod tests {
     NativeIdentity {
       table: "archive",
       column: "id",
-      mode: NativeIdentityMode::AutoIncrement {
-        sqlite_sequence_name: "archive",
-      },
+      mode: NativeIdentityMode::AutoIncrement,
     },
     NativeIdentity {
       table: "native_only",
@@ -588,9 +580,9 @@ mod tests {
 
   fn read_only(
     paths: &AuthorityPaths,
-  ) -> (super::super::finalize::ClaimedConnection, tempfile::TempDir) {
+  ) -> (super::super::open::ClaimedConnection, tempfile::TempDir) {
     let spill = selection_spill().unwrap();
-    let connection = super::super::finalize::open_database(
+    let connection = super::super::open::open_database(
       &paths.native_database,
       AccessMode::ReadOnly,
       spill.path(),
@@ -850,12 +842,8 @@ mod tests {
     let directory = tempfile::tempdir().unwrap();
     let paths = selected_v1_with_rows(directory.path()).await;
     let spill = selection_spill().unwrap();
-    let connection = open_database_with_storage_version(
-      &paths.native_database,
-      AccessMode::ReadWrite,
-      spill.path(),
-    )
-    .unwrap();
+    let connection =
+      open_database(&paths.native_database, AccessMode::ReadWrite, spill.path()).unwrap();
     let planned = |source_schema_sha256: &str, source_rows| UpgradePlan {
       from: 1,
       steps: V1_TO_V2,

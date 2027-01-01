@@ -321,11 +321,14 @@ pub async fn delete_old_data(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::archive_data::{FanArchiveRow, HardwareArchiveRow};
   use crate::cooling_rollup::CpuLoadBand;
+  use crate::database::native_database::fan_archive;
   use crate::database::native_database::{
     AuthorityPaths, NativeDatabaseOptions, NativeSchemaDefinition,
     create_empty_native_database,
   };
+  use crate::database::test_database::{TestDatabase, empty_minute, steady, utc};
 
   /// The columns of the schema's version 6 step. The production DDL itself is
   /// exercised through dispatch in `tests/duckdb_dispatch.rs`.
@@ -352,7 +355,6 @@ CREATE TABLE cooling_band_fan_daily_summary (
       sql: SQL,
       tables: &[],
       native_only_tables: &[POWER_TABLE, FAN_TABLE],
-      timestamp_columns: &[],
       identities: &[],
       upgrades: &[],
     }
@@ -450,6 +452,57 @@ CREATE TABLE cooling_band_fan_daily_summary (
         .unwrap(),
       Some(day("2026-10-25"))
     );
+  }
+
+  /// The backfill would look for the day of any other minute on every pass,
+  /// because the fold makes no row from it.
+  #[tokio::test]
+  async fn the_archive_cursor_sees_only_minutes_the_fold_can_file() {
+    let database = TestDatabase::open().await;
+    let latest = async || {
+      max_classifiable_archive_timestamp_before(
+        &database,
+        NativeCancellation::new(),
+        &utc("2026-09-02T00:00:00Z"),
+      )
+      .await
+      .unwrap()
+    };
+    let fan = async |at: &str| {
+      let row = FanArchiveRow {
+        source: "cpu_fan".to_owned(),
+        rpm: 900,
+      };
+      fan_archive::insert(&database, NativeCancellation::new(), vec![row], utc(at))
+        .await
+        .unwrap();
+    };
+    let without_load = HardwareArchiveRow {
+      cpu_power: steady(20.0),
+      ..empty_minute()
+    };
+    let powered = HardwareArchiveRow {
+      cpu: steady(5.0),
+      ..without_load.clone()
+    };
+    database
+      .insert_minute(utc("2026-09-02T00:00:00Z"), powered.clone())
+      .await;
+    database
+      .insert_minute(utc("2026-09-01T12:00:00Z"), without_load)
+      .await;
+    fan("2026-09-01T11:00:00Z").await;
+    assert_eq!(latest().await, None);
+
+    let powered_at = utc("2026-09-01T09:00:00Z");
+    database.insert_minute(powered_at, powered).await;
+    assert_eq!(latest().await, Some(powered_at));
+
+    let with_fan = utc("2026-09-01T10:00:00Z");
+    database.insert_idle_minute(with_fan, 40.0).await;
+    assert_eq!(latest().await, Some(powered_at));
+    fan("2026-09-01T10:00:30Z").await;
+    assert_eq!(latest().await, Some(with_fan));
   }
 
   #[tokio::test]

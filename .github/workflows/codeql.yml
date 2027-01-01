@@ -207,10 +207,8 @@ jobs:
       # Go and C#: see the `codeql_dependency_caching_languages` variable in
       # github/docs), so reuse this repo's own Rust cache actions instead, the
       # same way ci.yml's lint-core and test-core jobs do. The Rust
-      # extractor enables all Cargo features of the workspace crates by default
-      # (its `cargo_features` option: "By default all features are enabled"), and
-      # duckdb-archive is among them, so this also triggers the DuckDB C++ build
-      # cache-sccache was written for;
+      # extractor builds the workspace crates, hardviz-persistence among them, so
+      # this also triggers the DuckDB C++ build cache-sccache was written for;
       # the same sccache/RUSTC_WRAPPER mechanism caches both that and ordinary
       # rustc invocations for every other dependency and proc-macro crate. Uses its own
       # cache-key ("codeql-rust") because this job's cargo invocations (driven by

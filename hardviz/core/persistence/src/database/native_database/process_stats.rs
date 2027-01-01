@@ -1,11 +1,4 @@
-//! The Process Stats family against a finalized native database.
-//!
-//! These run *beside* [`crate::database::process_stats`] and
-//! [`crate::database::archive_queries::select_process_stats`],
-//! not instead of them. SQLite stays authoritative and keeps serving the
-//! application; choosing between the two backends is a separate change. Keeping
-//! both callable is what lets a test put the same fixture through each path and
-//! compare the results bit for bit.
+//! The Process Stats table: one row per listed process and write cycle.
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use duckdb::params;
@@ -18,20 +11,19 @@ use crate::database::archive_queries::ProcessStatRecord;
 
 const TABLE: &str = "PROCESS_STATS";
 
-/// Render an instant the way the SQLite writers store it.
+/// Render an instant the way every timestamp in the database is stored: with
+/// `+00:00` rather than `Z`, and sub-second digits only when the instant has
+/// them. A 1.x database that was converted holds the same spelling, because its
+/// writer used the same rule.
 ///
-/// The writers bind a `chrono::DateTime<Utc>`, and sqlx's SQLite encoder writes
-/// `to_rfc3339_opts(SecondsFormat::AutoSi, false)` - so `+00:00` rather than
-/// `Z`, and sub-second digits only when the instant has them. Every timestamp
-/// comparison in this family is a byte-wise string comparison, so the native
-/// writer has to produce the same bytes rather than an equivalent instant.
+/// Every timestamp comparison in this table is a byte-wise string comparison, so
+/// a writer has to produce these bytes rather than an equivalent instant.
 pub fn sqlite_timestamp_text(timestamp: &DateTime<Utc>) -> String {
   timestamp.to_rfc3339_opts(SecondsFormat::AutoSi, false)
 }
 
 /// Insert one write cycle's process rows, all stamped with the cycle's own
-/// `timestamp`, in a single transaction - the same boundary and the same shared
-/// instant as the SQLite writer.
+/// `timestamp`, in a single transaction.
 pub async fn insert(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -81,14 +73,7 @@ pub async fn insert(
 
 /// Delete rows older than the Retention Period, returning how many went.
 ///
-/// SQLite evaluates `timestamp < $1` between a `DATETIME` column - which has
-/// NUMERIC affinity - and a bound parameter, which has none, so it applies
-/// NUMERIC affinity to the parameter. The rendered ISO-8601 text is not a
-/// well-formed number, so it stays TEXT and the comparison runs under the
-/// BINARY collation: byte-wise, not chronological. DuckDB compares VARCHAR by
-/// the same byte order, and the candidate admits only valid UTF-8, so binding
-/// the identically rendered text reproduces the rule exactly instead of
-/// approximating it with an instant comparison.
+/// The comparison is byte-wise on the stored text, not chronological.
 pub async fn delete_old_data(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -114,37 +99,28 @@ pub async fn delete_old_data(
     .await
 }
 
-/// SQLite's `avg()` over an INTEGER column that never overflowed: the exact
-/// `i64` sum converted to binary64, divided by the count converted to binary64.
+/// The average of integers: the exact `i64` sum converted to binary64, divided by
+/// the count converted to binary64.
 ///
 /// DuckDB's own `AVG(BIGINT)` is not used for `memory_usage` because it divides
 /// the exact sum as a `long double`, whose width depends on the platform
 /// (80-bit on x86_64 Linux, 64-bit on aarch64 macOS and MSVC), so its last bit
-/// differs between operating systems. Reproducing SQLite's two conversions and
-/// one IEEE division here gives the same bits everywhere.
-pub fn sqlite_integer_average(sum: i64, count: i64) -> f64 {
+/// differs between operating systems. Two conversions and one IEEE division give
+/// the same bits everywhere.
+fn integer_average(sum: i64, count: i64) -> f64 {
   sum as f64 / count as f64
 }
 
-/// The native form of
-/// [`crate::database::archive_queries::select_process_stats`].
+/// What each process used between `start` and `end`.
 ///
-/// `BETWEEN` keeps the SQLite endpoint semantics: both bounds are inclusive and
-/// compared as text, so a caller's rendering of an instant selects exactly the
-/// stored spellings it would have selected in SQLite. Grouping stays on the
-/// recorded `(pid, process_name)` tuple - the Process identity ADR 0019 defines
-/// - rather than on the row id.
+/// Both bounds are inclusive and compared as text, as they are stored. A process
+/// is its recorded `(pid, process_name)` (ADR 0019).
 ///
-/// `avg_cpu_usage` comes from DuckDB's `AVG(DOUBLE)`, which is the binary64
-/// sum divided by the count, the same arithmetic as SQLite's `avg()` over REAL
-/// short of its compensation term (see `duckdb_avg_compatibility.rs` for the
-/// measured boundary). `avg_memory_usage` is rebuilt from DuckDB's exact
-/// 128-bit `SUM` and the count by [`sqlite_integer_average`]. A sum beyond
-/// `i64` is refused with [`NativeDatabaseError::IntegerSumOverflow`] instead
-/// of becoming a silently different number: that is where SQLite itself
-/// abandons exact integer summation for an order-dependent approximation, and
-/// `memory_usage` is written from an `i32`, so no archive within a Retention
-/// Period reaches it.
+/// `avg_memory_usage` is rebuilt from DuckDB's exact 128-bit `SUM` and the count
+/// by [`integer_average`]. A sum beyond `i64` is refused with
+/// [`NativeDatabaseError::IntegerSumOverflow`] instead of losing precision
+/// silently: `memory_usage` is written from an `i32`, so no archive within a
+/// Retention Period reaches it.
 pub async fn select_process_stats(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -218,7 +194,7 @@ pub async fn select_process_stats(
               pid,
               process_name,
               avg_cpu_usage,
-              avg_memory_usage: sqlite_integer_average(memory_sum, memory_count),
+              avg_memory_usage: integer_average(memory_sum, memory_count),
               total_execution_sec,
               latest_timestamp,
             })
@@ -232,13 +208,10 @@ pub async fn select_process_stats(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::database::test_database::{TestDatabase, utc};
 
-  /// The exact bytes sqlx stores are pinned by
-  /// `the_native_process_stats_family_reproduces_the_sqlite_family` in
-  /// `hardviz/core/tests/duckdb_avg_compatibility.rs`, which reads them back from a
-  /// real SQLite database. This only pins the shapes the renderer must produce.
   #[test]
-  fn renders_the_sqlx_datetime_shapes() {
+  fn an_instant_is_spelled_with_its_offset_and_only_the_digits_it_has() {
     let whole = "2026-09-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
     assert_eq!(sqlite_timestamp_text(&whole), "2026-09-01T00:00:00+00:00");
     let millis = "2026-09-01T00:00:00.125Z".parse::<DateTime<Utc>>().unwrap();
@@ -253,5 +226,186 @@ mod tests {
       sqlite_timestamp_text(&micros),
       "2026-09-01T00:00:00.000125+00:00"
     );
+  }
+
+  fn process(pid: i32, process_name: &str, cpu_usage: f32) -> ProcessStatData {
+    ProcessStatData {
+      pid,
+      process_name: process_name.to_owned(),
+      cpu_usage,
+      memory_usage: 4_096,
+      execution_sec: 60,
+    }
+  }
+
+  impl TestDatabase {
+    async fn insert_processes(&self, at: DateTime<Utc>, processes: Vec<ProcessStatData>) {
+      insert(self, NativeCancellation::new(), processes, at)
+        .await
+        .unwrap();
+    }
+
+    async fn processes(
+      &self,
+      start: &str,
+      end: &str,
+      order_by_cpu_desc: bool,
+    ) -> Vec<ProcessStatRecord> {
+      let (start, end) = (start.to_owned(), end.to_owned());
+      select_process_stats(
+        self,
+        NativeCancellation::new(),
+        start,
+        end,
+        order_by_cpu_desc,
+      )
+      .await
+      .unwrap()
+    }
+  }
+
+  const START: &str = "2026-09-01T00:00:00+00:00";
+  const END: &str = "2026-09-01T00:10:00+00:00";
+
+  #[tokio::test]
+  async fn a_process_is_averaged_over_its_minutes() {
+    let database = TestDatabase::open().await;
+    let first = process(7, "renderer", 12.5);
+    let second = ProcessStatData {
+      memory_usage: 4_097,
+      execution_sec: 120,
+      ..process(7, "renderer", 37.5)
+    };
+    database.insert_processes(utc(START), vec![first]).await;
+    database
+      .insert_processes(utc("2026-09-01T00:01:00.125Z"), vec![second])
+      .await;
+
+    let found = database.processes(START, END, false).await;
+
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+      (found[0].pid, found[0].process_name.as_str()),
+      (7, "renderer")
+    );
+    assert_eq!(found[0].avg_cpu_usage, 25.0);
+    assert_eq!(found[0].avg_memory_usage, 4_096.5);
+    assert_eq!(found[0].total_execution_sec, 120);
+    assert_eq!(found[0].latest_timestamp, "2026-09-01T00:01:00.125+00:00");
+  }
+
+  #[tokio::test]
+  async fn a_process_id_used_again_by_another_program_is_another_process() {
+    let database = TestDatabase::open().await;
+    // An embedded NUL is part of the name.
+    let processes = vec![
+      process(8, "a", 1.0),
+      process(7, "b", 2.0),
+      process(7, "a\0b", 4.0),
+      process(7, "a", 3.0),
+    ];
+    database.insert_processes(utc(START), processes).await;
+
+    let names = |found: Vec<ProcessStatRecord>| -> Vec<(i64, String)> {
+      found
+        .into_iter()
+        .map(|record| (record.pid, record.process_name))
+        .collect()
+    };
+    let expected =
+      |list: [(i64, &str); 4]| list.map(|(pid, name)| (pid, name.to_owned()));
+    assert_eq!(
+      names(database.processes(START, END, false).await),
+      expected([(7, "a"), (7, "a\0b"), (7, "b"), (8, "a")])
+    );
+    assert_eq!(
+      names(database.processes(START, END, true).await),
+      expected([(7, "a\0b"), (7, "a"), (7, "b"), (8, "a")])
+    );
+  }
+
+  #[tokio::test]
+  async fn both_ends_of_the_range_are_included() {
+    let database = TestDatabase::open().await;
+    for (pid, at) in [
+      (1, "2026-08-31T23:59:59Z"),
+      (2, START),
+      (3, END),
+      (4, "2026-09-01T00:10:01Z"),
+    ] {
+      database
+        .insert_processes(utc(at), vec![process(pid, "app", 1.0)])
+        .await;
+    }
+
+    let found = database.processes(START, END, false).await;
+    let pids: Vec<_> = found.iter().map(|record| record.pid).collect();
+    assert_eq!(pids, vec![2, 3]);
+  }
+
+  #[tokio::test]
+  async fn a_memory_sum_that_does_not_fit_is_refused() {
+    let database = TestDatabase::open().await;
+    let insert_largest = |id: i64| {
+      format!(
+        "INSERT INTO PROCESS_STATS
+           (id, pid, process_name, cpu_usage, memory_usage, execution_sec, timestamp)
+         VALUES ({id}, 7, 'app', 1.0, {}, 1, '{START}')",
+        i64::MAX
+      )
+    };
+
+    database.execute(insert_largest(1)).await;
+    let found = database.processes(START, END, false).await;
+    assert_eq!(found[0].avg_memory_usage, i64::MAX as f64);
+
+    database.execute(insert_largest(2)).await;
+    let refused = select_process_stats(
+      &database,
+      NativeCancellation::new(),
+      START.to_owned(),
+      END.to_owned(),
+      false,
+    )
+    .await;
+    assert!(matches!(
+      refused,
+      Err(NativeDatabaseError::IntegerSumOverflow { pid: 7, .. })
+    ));
+  }
+
+  #[tokio::test]
+  async fn a_cycle_with_a_nan_writes_none_of_its_processes() {
+    let database = TestDatabase::open().await;
+    let processes = vec![process(1, "app", 1.0), process(2, "app", f32::NAN)];
+
+    let refused =
+      insert(&database, NativeCancellation::new(), processes, utc(START)).await;
+
+    assert!(refused.is_err());
+    assert_eq!(database.count(TABLE).await, 0);
+  }
+
+  #[tokio::test]
+  async fn a_cleanup_deletes_what_is_older_than_the_retention_period() {
+    let database = TestDatabase::open().await;
+    for (pid, days) in [(1, 10), (2, 6), (3, 1)] {
+      database
+        .insert_processes(
+          Utc::now() - Duration::days(days),
+          vec![process(pid, "app", 1.0)],
+        )
+        .await;
+    }
+
+    let deleted = delete_old_data(&database, NativeCancellation::new(), 7).await;
+
+    assert_eq!(deleted.unwrap(), 1);
+    let pids = database
+      .rows("SELECT pid FROM PROCESS_STATS ORDER BY pid", |row| {
+        row.get::<_, i64>(0)
+      })
+      .await;
+    assert_eq!(pids, vec![2, 3]);
   }
 }

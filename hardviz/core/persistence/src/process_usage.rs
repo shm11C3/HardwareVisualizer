@@ -10,9 +10,6 @@
 //! least": the archive keeps only the top apps of a minute, and of those the
 //! processes that hold most of their use. A minute in which an app was not
 //! recorded is not a minute in which it used nothing.
-//!
-//! The reads are native-only: they need `PROCESS_GPU_STATS`, which has no SQLite
-//! counterpart (ADR 0030).
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -20,7 +17,7 @@ use std::hash::Hash;
 use chrono::{DateTime, Utc};
 
 use crate::archive_export::{ArchiveExportKind, read_windows, stamp_bound};
-use crate::database::dispatch::{self, DispatchError, NativeOnly};
+use crate::database::dispatch::{self, DispatchError};
 
 /// Use over a period, of an app or of one of its processes.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,23 +70,20 @@ pub struct AppProcessUsage {
 pub async fn app_usage(
   start: DateTime<Utc>,
   end: DateTime<Utc>,
-) -> Result<NativeOnly<Vec<AppUsage>>, DispatchError> {
+) -> Result<Vec<AppUsage>, DispatchError> {
   let usage = period_usage(start, end, async |from, to| {
     dispatch::process_usage::select_app_totals(from, to).await
   })
   .await?;
-  Ok(match usage {
-    NativeOnly::NeedsNativeDatabase => NativeOnly::NeedsNativeDatabase,
-    NativeOnly::Available(usage) => NativeOnly::Available(
-      usage
-        .into_iter()
-        .map(|(process_name, usage)| AppUsage {
-          process_name,
-          usage,
-        })
-        .collect(),
-    ),
-  })
+  Ok(
+    usage
+      .into_iter()
+      .map(|(process_name, usage)| AppUsage {
+        process_name,
+        usage,
+      })
+      .collect(),
+  )
 }
 
 /// The recorded processes of the app `process_name` in the same period and order
@@ -98,22 +92,19 @@ pub async fn app_process_usage(
   process_name: &str,
   start: DateTime<Utc>,
   end: DateTime<Utc>,
-) -> Result<NativeOnly<Vec<AppProcessUsage>>, DispatchError> {
+) -> Result<Vec<AppProcessUsage>, DispatchError> {
   // Borrowing the name here would keep the future on one thread.
   let name = process_name.to_owned();
   let usage = period_usage(start, end, move |from, to| {
     dispatch::process_usage::select_process_totals(name.clone(), from, to)
   })
   .await?;
-  Ok(match usage {
-    NativeOnly::NeedsNativeDatabase => NativeOnly::NeedsNativeDatabase,
-    NativeOnly::Available(usage) => NativeOnly::Available(
-      usage
-        .into_iter()
-        .map(|(pid, usage)| AppProcessUsage { pid, usage })
-        .collect(),
-    ),
-  })
+  Ok(
+    usage
+      .into_iter()
+      .map(|(pid, usage)| AppProcessUsage { pid, usage })
+      .collect(),
+  )
 }
 
 /// Sums over some archive minutes of one app or process, which can be added to
@@ -164,32 +155,22 @@ impl UsageTotals {
 async fn period_usage<K: Eq + Hash + Ord>(
   start: DateTime<Utc>,
   end: DateTime<Utc>,
-  read: impl AsyncFn(
-    String,
-    String,
-  ) -> Result<NativeOnly<Vec<(K, UsageTotals)>>, DispatchError>,
-) -> Result<NativeOnly<Vec<(K, PeriodUsage)>>, DispatchError> {
+  read: impl AsyncFn(String, String) -> Result<Vec<(K, UsageTotals)>, DispatchError>,
+) -> Result<Vec<(K, PeriodUsage)>, DispatchError> {
   let end = stamp_bound(&end);
-  let recorded = match dispatch::archive_export::recorded_stamps(
+  let recorded = dispatch::archive_export::recorded_stamps(
     ArchiveExportKind::Process,
     stamp_bound(&start),
     end.clone(),
   )
-  .await?
-  {
-    NativeOnly::NeedsNativeDatabase => return Ok(NativeOnly::NeedsNativeDatabase),
-    NativeOnly::Available(recorded) => recorded,
-  };
+  .await?;
 
   let mut totals: HashMap<K, UsageTotals> = HashMap::new();
   for (from, to) in recorded
     .into_iter()
     .flat_map(|recorded| read_windows(recorded, end.clone()))
   {
-    let window = match read(from, to).await? {
-      NativeOnly::NeedsNativeDatabase => return Ok(NativeOnly::NeedsNativeDatabase),
-      NativeOnly::Available(window) => window,
-    };
+    let window = read(from, to).await?;
     for (key, day) in window {
       totals
         .entry(key)
@@ -207,27 +188,5 @@ async fn period_usage<K: Eq + Hash + Ord>(
       .total_cmp(&a.cpu_minutes)
       .then_with(|| a_key.cmp(b_key))
   });
-  Ok(NativeOnly::Available(usage))
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  /// Nothing in this crate's unit tests selects a native database, so SQLite
-  /// answers in both builds and the reads need the native database.
-  #[tokio::test]
-  async fn while_sqlite_answers_the_reads_need_the_native_database() {
-    let start = "2026-12-01T00:00:00Z".parse().unwrap();
-    let end = "2026-12-02T00:00:00Z".parse().unwrap();
-
-    assert_eq!(
-      app_usage(start, end).await.unwrap(),
-      NativeOnly::NeedsNativeDatabase
-    );
-    assert_eq!(
-      app_process_usage("game.exe", start, end).await.unwrap(),
-      NativeOnly::NeedsNativeDatabase
-    );
-  }
+  Ok(usage)
 }

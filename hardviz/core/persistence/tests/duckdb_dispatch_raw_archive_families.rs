@@ -1,20 +1,9 @@
-#![cfg(feature = "duckdb-archive")]
-//! Dispatch routing (#2134) for the four raw archive families:
-//! `DATA_ARCHIVE`, `GPU_DATA_ARCHIVE`, Ambient and Fan.
-//!
-//! `hardviz/core/tests/duckdb_dispatch.rs` already proves the boundary's state
-//! machine (not-selected, the mid-selection window, selected) against
-//! Process Stats; the arithmetic each native family reproduces is proven
-//! bit-for-bit by `duckdb_data_archive.rs`, `duckdb_gpu_archive.rs` and
-//! `duckdb_ambient_fan.rs`. This file's job is narrower: prove that
-//! `dispatch::{data_archive, gpu_archive, ambient_archive, fan_archive}`
-//! actually reach those native modules once selected, and stay on SQLite
-//! until then - for every family this PR adds, not just one.
-//!
-//! One test, for the same `db::init`/`OnceLock` reason `duckdb_dispatch.rs`
-//! documents.
+//! The four raw archive families through the dispatch boundary (#2134):
+//! `DATA_ARCHIVE`, `GPU_DATA_ARCHIVE`, Ambient and Fan. The arithmetic of each is
+//! in `duckdb_data_archive.rs`, `duckdb_gpu_archive.rs` and
+//! `duckdb_ambient_fan.rs`.
 
-mod native_support;
+mod selected_database;
 
 use chrono::{DateTime, Utc};
 use hardviz_persistence::archive_data::{
@@ -23,13 +12,8 @@ use hardviz_persistence::archive_data::{
 use hardviz_persistence::database::archive_queries::{
   ArchiveBucketTimestamp, DataArchiveColumn, GpuArchiveColumn,
 };
-use hardviz_persistence::database::db;
 use hardviz_persistence::database::dispatch;
-use hardviz_persistence::database::native_database::{
-  AuthorityState, select_native_database,
-};
-use hardviz_persistence::database::native_schema;
-use native_support::NativeFixture;
+use selected_database::SelectedDatabase;
 
 fn at(text: &str) -> DateTime<Utc> {
   text.parse().unwrap()
@@ -87,22 +71,12 @@ const WINDOW_START: &str = "2026-08-31T23:59:00Z";
 const WINDOW_END: &str = "2026-09-01T00:10:00Z";
 const BUCKET_WIDTH_MS: i64 = 60_000;
 
-async fn sqlite_row_count(pool: &sqlx::SqlitePool, table: &str) -> i64 {
-  sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
-    .fetch_one(pool)
-    .await
-    .unwrap()
-}
-
 #[tokio::test]
-async fn dispatch_routes_every_raw_archive_family_to_the_selected_backend() {
-  let fixture = NativeFixture::new();
-  assert!(db::init(fixture.source.clone()));
-  fixture.migrated_pool().await.close().await;
+async fn dispatch_routes_every_raw_archive_family_to_the_native_database() {
+  let _database = SelectedDatabase::open().await;
 
   let timestamp = at(ROW_TIME);
 
-  // --- Not selected: every family answers from SQLite. ---
   dispatch::data_archive::insert(hardware_row(10.0), timestamp)
     .await
     .unwrap();
@@ -132,7 +106,7 @@ async fn dispatch_routes_every_raw_archive_family_to_the_selected_backend() {
   let start = at(WINDOW_START);
   let end = at(WINDOW_END);
 
-  let data_before = dispatch::data_archive::select_data_archive_series(
+  let data_first = dispatch::data_archive::select_data_archive_series(
     DataArchiveColumn::CpuAvg,
     &start,
     &end,
@@ -141,9 +115,9 @@ async fn dispatch_routes_every_raw_archive_family_to_the_selected_backend() {
   )
   .await
   .unwrap();
-  assert_eq!(data_before.iter().filter_map(|p| p.value).count(), 1);
+  assert_eq!(data_first.iter().filter_map(|p| p.value).count(), 1);
 
-  let gpu_before = dispatch::gpu_archive::select_gpu_archive_series(
+  let gpu_first = dispatch::gpu_archive::select_gpu_archive_series(
     GpuArchiveColumn::UsageAvg,
     "Test GPU",
     &start,
@@ -153,13 +127,13 @@ async fn dispatch_routes_every_raw_archive_family_to_the_selected_backend() {
   )
   .await
   .unwrap();
-  assert_eq!(gpu_before.iter().filter_map(|p| p.value).count(), 1);
+  assert_eq!(gpu_first.iter().filter_map(|p| p.value).count(), 1);
   assert_eq!(
     dispatch::gpu_archive::select_gpu_names().await.unwrap(),
     vec!["Test GPU".to_owned()]
   );
 
-  let ambient_before = dispatch::ambient_archive::select_ambient_archive_series(
+  let ambient_first = dispatch::ambient_archive::select_ambient_archive_series(
     &start,
     &end,
     BUCKET_WIDTH_MS,
@@ -167,9 +141,9 @@ async fn dispatch_routes_every_raw_archive_family_to_the_selected_backend() {
   )
   .await
   .unwrap();
-  assert_eq!(ambient_before.sources, vec!["Sensor A".to_owned()]);
+  assert_eq!(ambient_first.sources, vec!["Sensor A".to_owned()]);
 
-  let fan_before = dispatch::fan_archive::select_fan_archive_series(
+  let fan_first = dispatch::fan_archive::select_fan_archive_series(
     &start,
     &end,
     BUCKET_WIDTH_MS,
@@ -177,80 +151,8 @@ async fn dispatch_routes_every_raw_archive_family_to_the_selected_backend() {
   )
   .await
   .unwrap();
-  assert_eq!(fan_before.len(), 1);
-  assert_eq!(fan_before[0].source, "Fan 1");
-
-  // --- Build, reconcile and select a native database from the same source,
-  // then tell the boundary to adopt it. ---
-  fixture.finalize().await;
-  let (_, verified) = fixture.try_reconcile().await.unwrap();
-  let paths = fixture.authority_paths();
-  assert!(dispatch::init(
-    paths.clone(),
-    native_schema::NATIVE_SCHEMA_VERSION
-  ));
-  select_native_database(paths, verified).await.unwrap();
-  assert_eq!(
-    dispatch::reobserve_authority().await.unwrap(),
-    AuthorityState::NativeSelected
-  );
-
-  // --- Selected: every family now answers what SQLite recorded, but from
-  // the native database. ---
-  let data_after = dispatch::data_archive::select_data_archive_series(
-    DataArchiveColumn::CpuAvg,
-    &start,
-    &end,
-    BUCKET_WIDTH_MS,
-    ArchiveBucketTimestamp::Start,
-  )
-  .await
-  .unwrap();
-  assert_eq!(data_after, data_before);
-
-  let gpu_after = dispatch::gpu_archive::select_gpu_archive_series(
-    GpuArchiveColumn::UsageAvg,
-    "Test GPU",
-    &start,
-    &end,
-    BUCKET_WIDTH_MS,
-    ArchiveBucketTimestamp::Start,
-  )
-  .await
-  .unwrap();
-  assert_eq!(gpu_after, gpu_before);
-  assert_eq!(
-    dispatch::gpu_archive::select_gpu_names().await.unwrap(),
-    vec!["Test GPU".to_owned()]
-  );
-
-  let ambient_after = dispatch::ambient_archive::select_ambient_archive_series(
-    &start,
-    &end,
-    BUCKET_WIDTH_MS,
-    ArchiveBucketTimestamp::Start,
-  )
-  .await
-  .unwrap();
-  assert_eq!(ambient_after, ambient_before);
-
-  let fan_after = dispatch::fan_archive::select_fan_archive_series(
-    &start,
-    &end,
-    BUCKET_WIDTH_MS,
-    ArchiveBucketTimestamp::Start,
-  )
-  .await
-  .unwrap();
-  assert_eq!(fan_after, fan_before);
-
-  // --- A write issued through the boundary after selection lands in the
-  // native database: the SQLite tables must not grow. ---
-  let sqlite_pool = native_support::open_pool(&fixture.source, false).await;
-  assert_eq!(sqlite_row_count(&sqlite_pool, "DATA_ARCHIVE").await, 1);
-  assert_eq!(sqlite_row_count(&sqlite_pool, "GPU_DATA_ARCHIVE").await, 1);
-  assert_eq!(sqlite_row_count(&sqlite_pool, "AMBIENT_ARCHIVE").await, 1);
-  assert_eq!(sqlite_row_count(&sqlite_pool, "FAN_ARCHIVE").await, 1);
+  assert_eq!(fan_first.len(), 1);
+  assert_eq!(fan_first[0].source, "Fan 1");
 
   let second_timestamp = at(SECOND_ROW_TIME);
   dispatch::data_archive::insert(hardware_row(20.0), second_timestamp)
@@ -279,14 +181,6 @@ async fn dispatch_routes_every_raw_archive_family_to_the_selected_backend() {
   .await
   .unwrap();
 
-  assert_eq!(sqlite_row_count(&sqlite_pool, "DATA_ARCHIVE").await, 1);
-  assert_eq!(sqlite_row_count(&sqlite_pool, "GPU_DATA_ARCHIVE").await, 1);
-  assert_eq!(sqlite_row_count(&sqlite_pool, "AMBIENT_ARCHIVE").await, 1);
-  assert_eq!(sqlite_row_count(&sqlite_pool, "FAN_ARCHIVE").await, 1);
-  sqlite_pool.close().await;
-
-  // And dispatch itself sees both rows now, proving the native write is
-  // queryable through the same boundary that made it.
   let data_final = dispatch::data_archive::select_data_archive_series(
     DataArchiveColumn::CpuAvg,
     &start,
@@ -296,5 +190,5 @@ async fn dispatch_routes_every_raw_archive_family_to_the_selected_backend() {
   )
   .await
   .unwrap();
-  assert_ne!(data_final, data_before, "the second write must be visible");
+  assert_eq!(data_final.iter().filter_map(|p| p.value).count(), 2);
 }

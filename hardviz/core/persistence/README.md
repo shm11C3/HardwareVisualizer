@@ -76,11 +76,6 @@ cargo clippy -p hardviz-persistence --all-targets -- -D warnings
 cargo nextest run -p hardviz-persistence
 ```
 
-`duckdb-archive` is a default feature, so no `--features` flag is needed to
-build and run the DuckDB integration tests; pass `--no-default-features` to
-build the SQLite-only fallback kept until ADR 0025 removes it in v2.0.0. The
-App forwards its own `duckdb-archive` feature to this crate.
-
 CI runs these tests through [cargo-nextest](https://nexte.st) with the `ci`
 profile from `.config/nextest.toml`. nextest runs every test in its own
 process, so the DuckDB integration binaries under `tests/` execute in parallel

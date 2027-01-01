@@ -32,7 +32,7 @@ pub(super) const DATA_EPOCH_MS: &str = "DATA_ARCHIVE.__hv_timestamp_epoch_ms";
 pub(super) const AMBIENT_EPOCH_MS: &str = "AMBIENT_ARCHIVE.__hv_timestamp_epoch_ms";
 pub(super) const FAN_EPOCH_MS: &str = "FAN_ARCHIVE.__hv_timestamp_epoch_ms";
 
-/// `cooling_daily_summary::sqlite_minute_key` over a native epoch expression.
+/// The clock minute of an epoch expression.
 pub(super) fn minute_key(epoch_milliseconds: &str) -> String {
   format!("(({epoch_milliseconds}) // 60000)")
 }
@@ -77,9 +77,8 @@ pub(super) fn shifted_seconds_text(epoch_milliseconds: &str, offset_ms: i64) -> 
   )
 }
 
-/// `cooling_daily_summary::preserving_delete_sql` with DuckDB's positional
-/// parameters. Pinned against the SQLite builder by
-/// `matches_the_sqlite_preserving_delete_rule`.
+/// Delete the rows before a bound, except those in `window_count` windows that
+/// include both their ends.
 pub(super) fn preserving_delete_sql(
   table: &str,
   column: &str,
@@ -136,22 +135,6 @@ pub(super) fn date_key(date: NaiveDate) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::database::cooling_daily_summary;
-
-  /// The native builder differs from the SQLite one only in how a parameter is
-  /// spelled. Restating the clause shape would let the two drift apart
-  /// silently, so the shapes are compared instead.
-  #[test]
-  fn matches_the_sqlite_preserving_delete_rule() {
-    for windows in 0..3 {
-      let sqlite = cooling_daily_summary::preserving_delete_sql("t", "c", windows);
-      let mut expected = sqlite.clone();
-      for index in (1..=windows * 2 + 1).rev() {
-        expected = expected.replace(&format!("${index}"), "?");
-      }
-      assert_eq!(preserving_delete_sql("t", "c", windows), expected);
-    }
-  }
 
   #[test]
   fn integer_division_is_spelled_the_way_duckdb_truncates() {
@@ -166,42 +149,26 @@ mod tests {
     );
   }
 
-  /// The reason every minute key and bucket floor is spelled `//`.
-  ///
-  /// SQLite's `/` between integers truncates toward zero; DuckDB's `/` is a
-  /// DOUBLE division and its `//` is the truncating one. The two agree on
-  /// every positive epoch, which is why the difference is invisible on a
-  /// fixture of present-day rows - so it is pinned here instead, over the
-  /// pre-epoch values where `//` and a floor division part company.
-  #[tokio::test]
-  async fn duckdb_integer_division_truncates_toward_zero_as_sqlite_does() {
-    use sqlx::{Connection, Row};
-
-    let cases: [i64; 6] = [-90_001, -60_000, -59_999, -1, 0, 90_001];
+  /// The rows of the years before 1970 are the ones a floor division would put
+  /// into another minute.
+  #[test]
+  fn a_minute_key_truncates_toward_zero() {
     let duckdb = duckdb::Connection::open_in_memory().unwrap();
-    let mut sqlite = sqlx::sqlite::SqliteConnection::connect("sqlite::memory:")
-      .await
-      .unwrap();
-
-    for value in cases {
-      let native: i64 = duckdb
+    for (epoch, minute) in [
+      (-90_001, -1),
+      (-60_000, -1),
+      (-59_999, 0),
+      (0, 0),
+      (90_001, 1),
+    ] {
+      let key: i64 = duckdb
         .query_row(
-          &format!("SELECT {}", minute_key(&value.to_string())),
+          &format!("SELECT {}", minute_key(&format!("({epoch})"))),
           [],
           |row| row.get(0),
         )
         .unwrap();
-      let oracle: i64 =
-        sqlx::query(sqlx::AssertSqlSafe(format!("SELECT ({value} / 60000)")))
-          .fetch_one(&mut sqlite)
-          .await
-          .unwrap()
-          .get(0);
-      assert_eq!(native, oracle, "minute key of {value}");
+      assert_eq!(key, minute, "the minute of {epoch}");
     }
-    // And it is genuinely different from a floor division, so the choice is
-    // load-bearing rather than incidental.
-    assert_eq!((-59_999i64) / 60_000, 0);
-    assert_eq!((-59_999i64).div_euclid(60_000), -1);
   }
 }

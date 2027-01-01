@@ -8,7 +8,7 @@ use hardviz_persistence::database::{
     AmbientArchiveBucket, ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn,
     GpuArchiveColumn,
   },
-  dispatch::{self, NativeOnly},
+  dispatch,
   native_database::{
     AuthorityPaths, AuthorityRecovery, AuthorityState, MarkerFacts, NativeMetadataFacts,
     NativeState, create_empty_native_database, discard_interrupted_fresh_creation_work,
@@ -443,9 +443,9 @@ pub async fn apps(range: Range) -> Result<AppHistory, String> {
     dispatch::process_gpu_stats::select_process_gpu_stats(start.clone(), start),
   )
   .map_err(|e| e.to_string())?;
-  let since = native(gpu)?.recorded_since;
+  let since = gpu.recorded_since;
   Ok(AppHistory {
-    apps: native(apps)?,
+    apps,
     gpu_since: since.and_then(|since| since.parse::<DateTime<Utc>>().ok()),
   })
 }
@@ -455,7 +455,7 @@ pub async fn app_processes(
   range: Range,
 ) -> Result<Vec<AppProcessUsage>, String> {
   let processes = process_usage::app_process_usage(name, range.start, range.end);
-  native(processes.await.map_err(|e| e.to_string())?)
+  processes.await.map_err(|e| e.to_string())
 }
 
 pub async fn workload_periods(
@@ -465,13 +465,13 @@ pub async fn workload_periods(
 ) -> Result<WorkloadPeriods, String> {
   let text = |time: DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
   let periods = workload_period::workload_periods(text(start), text(end), threads);
-  native(periods.await.map_err(|e| e.to_string())?)
+  periods.await.map_err(|e| e.to_string())
 }
 
 /// Where the program behind each recorded process name is.
 pub async fn executables() -> Result<Vec<ProcessExecutable>, String> {
   let executables = dispatch::process_executables::select_all().await;
-  native(executables.map_err(|e| e.to_string())?)
+  executables.map_err(|e| e.to_string())
 }
 
 pub async fn storage_history(days: u32) -> Result<StorageHistory, String> {
@@ -493,7 +493,7 @@ pub async fn volume_capacity(days: u32) -> Result<VolumeCapacity, String> {
   let history = dispatch::volume_capacity::history(range, trend_records_since(today))
     .await
     .map_err(|e| e.to_string())?;
-  Ok(VolumeCapacity::new(native(history)?, days, now))
+  Ok(VolumeCapacity::new(history, days, now))
 }
 
 pub async fn cooling() -> Result<Cooling, String> {
@@ -515,11 +515,11 @@ pub async fn cooling() -> Result<Cooling, String> {
   let covariates = load_cooling_covariate_comparison(CpuLoadBand::Idle);
   let covariates = covariates.await.map_err(|e| e.to_string())?;
   let comparisons = load_hardware_change_comparisons().await;
-  let comparisons = native(comparisons.map_err(|e| e.to_string())?)?;
+  let comparisons = comparisons.map_err(|e| e.to_string())?;
   let temperatures = load_period_temperatures().await;
-  let temperatures = native(temperatures.map_err(|e| e.to_string())?)?;
+  let temperatures = temperatures.map_err(|e| e.to_string())?;
   let changes = HardwareChanges {
-    list: native(hardware_change::list().await.map_err(|e| e.to_string())?)?,
+    list: hardware_change::list().await.map_err(|e| e.to_string())?,
     periods: load_period_baselines().await.map_err(|e| e.to_string())?,
   };
   Ok(Cooling {
@@ -528,11 +528,9 @@ pub async fn cooling() -> Result<Cooling, String> {
     covariates,
     comparisons,
     temperatures,
-    detected: native(
-      detected_hardware::detected_changes()
-        .await
-        .map_err(|e| e.to_string())?,
-    )?,
+    detected: detected_hardware::detected_changes()
+      .await
+      .map_err(|e| e.to_string())?,
     has_no_temperature: !summaries.is_empty() && !summaries.iter().any(has_temperature),
     changes,
   })
@@ -569,7 +567,7 @@ async fn daily_timeline(days: u32) -> Result<Timeline, String> {
   )?;
   // A day is summarized when it is over. A change of today is shown at once.
   let today = crate::clock::local_now().date_naive();
-  let changed_today = native(changes)?.iter().any(|change| change.date == today);
+  let changed_today = changes.iter().any(|change| change.date == today);
   let last = if changed_today {
     today
   } else {
@@ -648,7 +646,7 @@ pub async fn edit_hardware_changes(
     Edit::Delete(date) => hardware_change::delete(date).await,
   };
   match written {
-    Ok(done) => native(done).map(Ok),
+    Ok(()) => Ok(Ok(())),
     Err(HardwareChangeWriteError::Rejected(rejection)) => Ok(Err(rejection)),
     Err(error) => Err(error.to_string()),
   }
@@ -658,7 +656,7 @@ pub async fn dismiss_detected_change(
   moment: chrono::NaiveDateTime,
 ) -> Result<(), String> {
   let dismissed = detected_hardware::dismiss(moment).await;
-  native(dismissed.map_err(|e| e.to_string())?)
+  dismissed.map_err(|e| e.to_string())
 }
 
 /// How many rows the file has.
@@ -668,15 +666,7 @@ pub async fn export_csv(
   file: &Path,
 ) -> Result<u64, String> {
   let export = archive_export::export_csv(kind, range.start, range.end, file).await;
-  Ok(native(export.map_err(|e| e.to_string())?)?.rows)
-}
-
-/// This app opens no other database, so anything else is a failure.
-pub fn native<T>(answer: NativeOnly<T>) -> Result<T, String> {
-  match answer {
-    NativeOnly::Available(value) => Ok(value),
-    NativeOnly::NeedsNativeDatabase => Err("the history is not converted".into()),
-  }
+  Ok(export.map_err(|e| e.to_string())?.rows)
 }
 
 #[cfg(test)]
@@ -902,8 +892,7 @@ mod tests {
     let data = folder.path().join("data");
     std::fs::create_dir(&data).unwrap();
     open(&data, label()).await.unwrap();
-    let made = backup::create_backup(label(), &file).await.unwrap();
-    native(made).unwrap();
+    backup::create_backup(label(), &file).await.unwrap();
     dispatch::shutdown().await.unwrap();
 
     let usable = restore_unopenable(&data, &file).await;

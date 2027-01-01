@@ -1,10 +1,9 @@
-#![cfg(feature = "duckdb-archive")]
 //! The minutes of a change day outlive the daily rollup (ADR 0034). The
 //! catch-up must not take them for a day that a projection has missed: it would
 //! roll up the whole archive again on every start, and replace the row of the
 //! oldest ordinary day by what is left of its minutes.
 
-mod native_support;
+mod selected_database;
 
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, Utc};
 use hardviz_persistence::CoolingRollupController;
@@ -15,13 +14,8 @@ use hardviz_persistence::cooling_covariate_rollup::CovariateDaySummary;
 use hardviz_persistence::cooling_rollup::{
   BandSummary, COOLING_DAILY_SUMMARY_RETENTION_DAYS, DailyCoolingSummary, PowerSummary,
 };
-use hardviz_persistence::database::db;
-use hardviz_persistence::database::dispatch::{self, NativeOnly};
-use hardviz_persistence::database::native_database::{
-  AuthorityState, select_native_database,
-};
-use hardviz_persistence::database::native_schema;
-use native_support::NativeFixture;
+use hardviz_persistence::database::dispatch;
+use selected_database::SelectedDatabase;
 
 fn whole_day(date: NaiveDate) -> DailyCoolingSummary {
   DailyCoolingSummary {
@@ -76,21 +70,7 @@ async fn archive_minutes(date: NaiveDate, fan: Option<&str>) {
 
 #[tokio::test]
 async fn the_minutes_of_an_old_change_day_do_not_rewind_the_rollup() {
-  let fixture = NativeFixture::new();
-  assert!(db::init(fixture.source.clone()));
-  fixture.migrated_pool().await.close().await;
-  fixture.finalize().await;
-  let (_, verified) = fixture.try_reconcile().await.unwrap();
-  let paths = fixture.authority_paths();
-  assert!(dispatch::init(
-    paths.clone(),
-    native_schema::NATIVE_SCHEMA_VERSION
-  ));
-  select_native_database(paths, verified).await.unwrap();
-  assert_eq!(
-    dispatch::reobserve_authority().await.unwrap(),
-    AuthorityState::NativeSelected
-  );
+  let _database = SelectedDatabase::open().await;
 
   // The fan was removed long ago. Its daily rows have expired, its minutes of
   // the change day have not.
@@ -139,7 +119,7 @@ async fn the_minutes_of_an_old_change_day_do_not_rewind_the_rollup() {
     dispatch::cooling_band_power_fan_daily_summary::max_summarized_date()
       .await
       .unwrap(),
-    NativeOnly::Available(None)
+    None
   );
 
   dispatch::shutdown().await.unwrap();

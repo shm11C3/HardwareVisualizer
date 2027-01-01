@@ -32,7 +32,7 @@ use chrono::{NaiveDate, NaiveTime};
 
 use crate::change_day;
 use crate::cooling_rollup::DayRollup;
-use crate::database::dispatch::{DispatchError, NativeOnly};
+use crate::database::dispatch::DispatchError;
 
 /// Where a baseline period starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -113,17 +113,14 @@ pub struct PinnedPeriodWindows {
   pub thermal_delta: Vec<(NaiveDate, NaiveDate)>,
 }
 
-/// The current baseline period, from the Hardware Change records. While
-/// SQLite is authoritative there are no records, so every day belongs to the
-/// period that starts with history.
+/// The current baseline period, from the Hardware Change records.
 pub async fn load_current() -> Result<BaselinePeriod, DispatchError> {
   let today = chrono::Local::now().date_naive();
-  Ok(match crate::hardware_change::list().await? {
-    NativeOnly::Available(changes) => {
-      BaselinePeriod::current(changes.iter().map(|change| change.date), today)
-    }
-    NativeOnly::NeedsNativeDatabase => BaselinePeriod::FromHistoryStart,
-  })
+  let changes = crate::hardware_change::list().await?;
+  Ok(BaselinePeriod::current(
+    changes.iter().map(|change| change.date),
+    today,
+  ))
 }
 
 /// The current period with what belongs to it of the day its change was made on.
@@ -165,7 +162,7 @@ impl CurrentPeriod {
 pub(crate) async fn load_current_period() -> Result<CurrentPeriod, DispatchError> {
   let period = load_current().await?;
   let change = match (period, crate::hardware_change::list().await?) {
-    (BaselinePeriod::AfterChange(date), NativeOnly::Available(changes)) => {
+    (BaselinePeriod::AfterChange(date), changes) => {
       changes.into_iter().find(|change| change.date == date)
     }
     _ => None,
@@ -181,13 +178,10 @@ pub(crate) async fn load_current_period() -> Result<CurrentPeriod, DispatchError
   })
 }
 
-/// Every Hardware Change date, oldest first, or none while SQLite is
-/// authoritative.
+/// Every Hardware Change date, oldest first.
 pub(crate) async fn load_change_dates() -> Result<Vec<NaiveDate>, DispatchError> {
-  Ok(match crate::hardware_change::list().await? {
-    NativeOnly::Available(changes) => changes.iter().map(|change| change.date).collect(),
-    NativeOnly::NeedsNativeDatabase => Vec::new(),
-  })
+  let changes = crate::hardware_change::list().await?;
+  Ok(changes.iter().map(|change| change.date).collect())
 }
 
 /// One Baseline Period and the cooling baseline pinned for it.
@@ -221,12 +215,7 @@ pub async fn load_period_baselines() -> Result<Vec<PeriodBaseline>, DispatchErro
       continue;
     }
     let baseline =
-      match dispatch::cooling_period_baseline::select_established_baseline(change_date)
-        .await?
-      {
-        NativeOnly::Available(baseline) => baseline,
-        NativeOnly::NeedsNativeDatabase => None,
-      };
+      dispatch::cooling_period_baseline::select_established_baseline(change_date).await?;
     periods.push(PeriodBaseline {
       period: BaselinePeriod::AfterChange(change_date),
       baseline,

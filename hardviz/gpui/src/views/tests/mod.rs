@@ -235,12 +235,17 @@ impl Interface {
     selector: &'static str,
     lines: f32,
   ) {
+    self.scroll(modifiers, selector, ScrollDelta::Lines(point(0., lines)));
+  }
+
+  /// Scrolls with a mouse wheel or a touchpad.
+  fn scroll(&mut self, modifiers: Modifiers, selector: &'static str, delta: ScrollDelta) {
     let position = self.place(selector);
     self.window.simulate_mouse_move(position, None, modifiers);
     self.window.simulate_event(ScrollEvent {
       position,
       modifiers,
-      delta: ScrollDelta::Lines(point(0., lines)),
+      delta,
       ..ScrollEvent::default()
     });
     self.settle();

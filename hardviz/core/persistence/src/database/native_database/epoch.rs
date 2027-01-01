@@ -20,7 +20,14 @@ use sqlx::sqlite::SqliteConnection;
 use sqlx::{Connection, Row};
 
 use super::NativeDatabaseError;
-use crate::database::archive_queries::sqlite_epoch_milliseconds_of;
+
+/// SQL that reads a timestamp text as epoch milliseconds.
+fn sqlite_epoch_milliseconds_of(column: &str) -> String {
+  format!(
+    "(CAST(strftime('%s', {column}) AS INTEGER) * 1000 + \
+     CAST(substr(strftime('%f', {column}), 4, 3) AS INTEGER))"
+  )
+}
 
 /// Converts stored timestamp text in bounded batches through one scratch
 /// SQLite connection.

@@ -46,8 +46,6 @@ library. Line tables keep file and line numbers in panics, backtraces and test
 failures; what goes away is the type and variable information a debugger uses
 to step through code, and nothing in this repository steps into DuckDB.
 Measured on 2026-09-23 on Windows, `cargo build -p hardviz-core --tests`
-(`duckdb-archive` is a default feature, so no `--features` flag is needed;
-pass `--no-default-features` to measure the SQLite-only fallback instead),
 same worktree, before and after:
 
 | Artifact                         | `debug = true` | after   |
@@ -197,7 +195,7 @@ is already fresh in `target/`, which is the case rust-cache already covers.
    closed unmerged for conflicts). GitHub rate-limits writes to that service
    per _workflow run_, shared across every job in it, and sccache's GHA
    backend installs no retry layer, so a rate-limited write is dropped, not
-   retried. This repository runs `duckdb-archive` in three job kinds across
+   retried. This repository builds DuckDB in three job kinds across
    three platforms, up to nine concurrent writers in one workflow run.
 2. sccache's default local disk cache
    ([docs/Local.md](https://github.com/mozilla/sccache/blob/main/docs/Local.md)),

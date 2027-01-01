@@ -1,10 +1,4 @@
-//! The `AMBIENT_ARCHIVE` family against a finalized native database.
-//!
-//! Runs beside [`crate::database::ambient_archive`] and the
-//! ambient lane of
-//! [`crate::database::archive_queries`], never instead of them:
-//! SQLite stays authoritative, and keeping both callable is what lets a test
-//! put one fixture through each path and compare the answers bit for bit.
+//! The `AMBIENT_ARCHIVE` table: one row per ambient sensor and minute.
 
 use chrono::{DateTime, Duration, Utc};
 use duckdb::params;
@@ -25,8 +19,7 @@ use crate::database::archive_queries::{
 const TABLE: &str = "AMBIENT_ARCHIVE";
 
 /// One archive minute's ambient rows, all stamped with the cycle's own
-/// `timestamp`, in a single transaction - the same boundary and the same shared
-/// instant as the SQLite writer.
+/// `timestamp`, in a single transaction.
 ///
 /// A minute with no usable reading writes no row: nothing here fills a gap, and
 /// a NULL humidity stays NULL rather than becoming a measured 0%.
@@ -80,10 +73,6 @@ pub async fn insert(
 
 /// Delete rows older than the Retention Period, returning how many went.
 ///
-/// The same byte-wise rule as every other raw archive retention: SQLite
-/// compares the rendered bound against the stored text under the BINARY
-/// collation, and DuckDB's VARCHAR comparison is the same byte order.
-///
 /// The minutes in `kept` stay, whatever their age.
 pub async fn delete_old_data(
   database: &NativeDatabase,
@@ -102,20 +91,24 @@ pub async fn delete_old_data(
     .await
 }
 
-/// The native form of
-/// [`crate::database::archive_queries::select_ambient_archive_series`].
+/// The archived ambient temperature and its thermal delta over `[start, end]`, on
+/// the bucket grid of the CPU series (#2046).
 ///
-/// The pairing rule is structural here exactly as it is in SQLite: each side
-/// collapses to one value per minute *before* the `LEFT JOIN`, so a bucket ΔT
-/// is the mean of per-minute differences and never the difference of two
-/// independently aggregated means. `AVG` skips NULLs, so an ambient minute with
-/// no CPU temperature beside it still counts towards `ambient_avg` while
-/// dropping out of `delta_avg`.
+/// Samples are paired before they are aggregated: each side collapses to one
+/// value per minute *before* the `LEFT JOIN`, so a bucket ΔT is the mean of
+/// per-minute differences and never the difference of two independently
+/// aggregated means, which differ whenever the two archives cover different
+/// minutes. `AVG` skips NULLs, so an ambient minute with no CPU temperature
+/// beside it still counts towards `ambient_avg` while dropping out of
+/// `delta_avg`. See `docs/architecture/backend.md`.
 ///
-/// The readings and the labels are read in one transaction for the same reason
-/// the SQLite query uses one: the lane reads `sources` as evidence that a
-/// sensor contributed to this window, and two independent reads could straddle
-/// an archive commit and report a label whose rows the bucket query never saw.
+/// A minute's ambient value is the unweighted mean across its sources: nothing
+/// known about them would justify preferring one.
+///
+/// The readings and the labels are read in one transaction, because the lane
+/// reads `sources` as evidence that a sensor contributed to this window, and two
+/// independent reads could straddle an archive commit and report a label whose
+/// rows the bucket query never saw.
 pub async fn select_ambient_archive_series(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -209,4 +202,222 @@ pub async fn select_ambient_archive_series(
       })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::database::test_database::{TestDatabase, utc};
+
+  impl TestDatabase {
+    async fn insert_cpu_temperature(&self, at: &str, temperature: f32) {
+      self.insert_idle_minute(utc(at), temperature).await;
+    }
+
+    async fn ambient_series(
+      &self,
+      start: &str,
+      end: &str,
+      bucket_width_ms: i64,
+    ) -> AmbientArchiveSeries {
+      select_ambient_archive_series(
+        self,
+        NativeCancellation::new(),
+        &utc(start),
+        &utc(end),
+        bucket_width_ms,
+        ArchiveBucketTimestamp::Start,
+      )
+      .await
+      .unwrap()
+    }
+
+    /// One bucket over the minutes the tests below write into.
+    async fn ambient_bucket(&self) -> (Option<f64>, Option<f64>) {
+      let series = self
+        .ambient_series("2026-06-08T00:00:00Z", "2026-06-08T00:04:59Z", 300_000)
+        .await;
+      assert_eq!(series.buckets.len(), 1);
+      (series.buckets[0].ambient_avg, series.buckets[0].delta_avg)
+    }
+  }
+
+  const MINUTE_0: &str = "2026-06-08T00:00:10Z";
+  const MINUTE_1: &str = "2026-06-08T00:01:10Z";
+  const MINUTE_2: &str = "2026-06-08T00:02:10Z";
+  const MINUTE_3: &str = "2026-06-08T00:03:10Z";
+
+  #[tokio::test]
+  async fn each_sensor_gets_its_own_row_for_the_same_minute() {
+    let database = TestDatabase::open().await;
+    let row = |source: &str, temperature, humidity| AmbientData {
+      source: source.to_owned(),
+      temperature,
+      humidity,
+    };
+    let rows = vec![
+      row("Living room", 24.5, Some(48.0)),
+      row("Desk", 26.0, None),
+      row("Window", 20.0, Some(f32::NAN)),
+    ];
+    insert(&database, NativeCancellation::new(), rows, utc(MINUTE_0))
+      .await
+      .unwrap();
+
+    let stored = database
+      .rows(
+        "SELECT source, temperature, humidity, timestamp
+         FROM AMBIENT_ARCHIVE ORDER BY source",
+        |row| {
+          Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, f64>(1)?,
+            row.get::<_, Option<f64>>(2)?,
+            row.get::<_, String>(3)?,
+          ))
+        },
+      )
+      .await;
+    let at = || "2026-06-08T00:00:10+00:00".to_owned();
+    assert_eq!(
+      stored,
+      vec![
+        ("Desk".to_owned(), 26.0, None, at()),
+        ("Living room".to_owned(), 24.5, Some(48.0), at()),
+        ("Window".to_owned(), 20.0, None, at()),
+      ]
+    );
+  }
+
+  #[tokio::test]
+  async fn a_minute_without_a_usable_temperature_writes_no_row() {
+    let database = TestDatabase::open().await;
+    insert(
+      &database,
+      NativeCancellation::new(),
+      Vec::new(),
+      utc(MINUTE_0),
+    )
+    .await
+    .unwrap();
+
+    let rows = [25.0, f32::NAN]
+      .map(|temperature| AmbientData {
+        source: "Desk".to_owned(),
+        temperature,
+        humidity: None,
+      })
+      .to_vec();
+    let refused = insert(&database, NativeCancellation::new(), rows, utc(MINUTE_0)).await;
+
+    assert!(matches!(
+      refused,
+      Err(NativeDatabaseError::NotANumberInRequiredColumn {
+        table: "AMBIENT_ARCHIVE",
+        column: "temperature"
+      })
+    ));
+    assert_eq!(database.count(TABLE).await, 0);
+  }
+
+  /// An average over the rows would answer 30.0 instead of 32.5.
+  #[tokio::test]
+  async fn the_sensors_of_a_minute_are_averaged_before_the_bucket() {
+    let database = TestDatabase::open().await;
+    database.insert_ambient(utc(MINUTE_0), "Desk", 20.0).await;
+    database.insert_ambient(utc(MINUTE_0), "Window", 30.0).await;
+    database.insert_ambient(utc(MINUTE_1), "Desk", 40.0).await;
+    database.insert_cpu_temperature(MINUTE_0, 65.0).await;
+    database.insert_cpu_temperature(MINUTE_1, 60.0).await;
+
+    // The deltas of the minutes are 65 - 25 and 60 - 40.
+    assert_eq!(database.ambient_bucket().await, (Some(32.5), Some(30.0)));
+  }
+
+  /// Minute 1 has only an ambient reading and minute 2 only a CPU temperature.
+  /// The difference of the two averages would be 68 - 26 instead of 36.
+  #[tokio::test]
+  async fn a_delta_is_the_mean_of_the_minutes_with_both_readings() {
+    let database = TestDatabase::open().await;
+    database.insert_ambient(utc(MINUTE_0), "Desk", 20.0).await;
+    database.insert_cpu_temperature(MINUTE_0, 60.0).await;
+    database.insert_ambient(utc(MINUTE_1), "Desk", 32.0).await;
+    database.insert_cpu_temperature(MINUTE_2, 86.0).await;
+    database.insert_ambient(utc(MINUTE_3), "Desk", 26.0).await;
+    database.insert_cpu_temperature(MINUTE_3, 58.0).await;
+
+    assert_eq!(database.ambient_bucket().await, (Some(26.0), Some(36.0)));
+  }
+
+  #[tokio::test]
+  async fn a_bucket_nobody_recorded_is_a_gap() {
+    let database = TestDatabase::open().await;
+    database.insert_ambient(utc(MINUTE_0), "Desk", 20.0).await;
+    database.insert_cpu_temperature(MINUTE_0, 60.0).await;
+    database.insert_ambient(utc(MINUTE_3), "Desk", 22.0).await;
+
+    let series = database
+      .ambient_series("2026-06-08T00:00:00Z", "2026-06-08T00:03:59Z", 60_000)
+      .await;
+    let found: Vec<_> = series
+      .buckets
+      .iter()
+      .map(|bucket| (bucket.ambient_avg, bucket.delta_avg))
+      .collect();
+    assert_eq!(
+      found,
+      vec![
+        (Some(20.0), Some(40.0)),
+        (None, None),
+        (None, None),
+        (Some(22.0), None),
+      ]
+    );
+  }
+
+  #[tokio::test]
+  async fn the_sensors_of_the_range_are_listed_once_and_sorted() {
+    let database = TestDatabase::open().await;
+    database.insert_ambient(utc(MINUTE_0), "Window", 21.0).await;
+    database.insert_ambient(utc(MINUTE_0), "Desk", 20.0).await;
+    database.insert_ambient(utc(MINUTE_1), "Desk", 20.5).await;
+    database
+      .insert_ambient(utc("2026-06-07T23:00:10Z"), "Balcony", 15.0)
+      .await;
+
+    let sources = async |start, end| {
+      let series = database.ambient_series(start, end, 300_000).await;
+      series.sources
+    };
+    assert_eq!(
+      sources("2026-06-08T00:00:00Z", "2026-06-08T00:04:59Z").await,
+      ["Desk", "Window"]
+    );
+    assert!(
+      sources("2026-06-09T00:00:00Z", "2026-06-09T00:04:59Z")
+        .await
+        .is_empty()
+    );
+  }
+
+  #[tokio::test]
+  async fn a_cleanup_keeps_the_retention_period_and_the_minutes_asked_for() {
+    let database = TestDatabase::open().await;
+    let now = Utc::now();
+    for days in [40, 35, 31, 29] {
+      let at = now - Duration::days(days);
+      database.insert_ambient(at, &days.to_string(), 20.0).await;
+    }
+
+    let kept = [(now - Duration::days(36), now - Duration::days(34))];
+    let deleted = delete_old_data(&database, NativeCancellation::new(), 30, &kept).await;
+
+    assert_eq!(deleted.unwrap(), 2);
+    let left = database
+      .rows("SELECT source FROM AMBIENT_ARCHIVE ORDER BY id", |row| {
+        row.get::<_, String>(0)
+      })
+      .await;
+    assert_eq!(left, ["35", "29"]);
+  }
 }

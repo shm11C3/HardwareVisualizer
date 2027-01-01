@@ -248,22 +248,15 @@ explains the structure and experiments behind it, and
 SQLite backend and the conversion path are removed in a future major version.
 [ADR 0030](../adr/0030-native-only-persistence-for-new-families.md) limits the
 two-engine requirement to existing families: a persisted family added after it
-is implemented on the native database only. While SQLite is authoritative, a
-feature backed by such a family reports that it needs the native database,
-instead of returning empty data: its dispatch function answers
-`dispatch::NativeOnly::NeedsNativeDatabase`, as every build without
-`duckdb-archive` does.
-`duckdb-archive` is a default Cargo feature on `main`, so release builds
-built from `main` compile with it today (PR #2224, merged); the latest
-published release, v1.10.1, predates that change and does not include it.
+is implemented on the native database only. While that database is not open, a
+dispatch function returns an error instead of empty data.
 
 Persistence is split:
 
 - Core (`hardviz-persistence`) owns persistence workers and DB operations
   that are independent of Tauri, and the `dispatch` boundary every one of
   those consumers calls through instead of reaching either engine directly.
-  Its `database/` module holds database initialization, `dispatch`, and,
-  behind the `duckdb-archive` feature, `native_database` (the native DuckDB
+  Its `database/` module holds database initialization, `dispatch` and `native_database` (the native DuckDB
   schema, conversion primitives, and the single-owner runtime).
 - A durable selection record, not a per-call flag, decides which engine
   `dispatch` answers from. The record is written to the native database's own
@@ -333,7 +326,7 @@ Startup flow:
    the ordered migration definitions to Core's migrator when the DB is
    compatible.
 4. App tells Core's dispatch boundary which engine is authoritative
-   (`dispatch::init` then `dispatch::reobserve_authority`), so every
+   (`dispatch::init` then `dispatch::adopt_startup_native_selected`), so every
    consumer answers consistently from that point on. The same decision is
    managed on the App's lifecycle owner before Tauri creates a window, so a
    command never reports an engine startup did not decide (#3316).
@@ -425,7 +418,7 @@ a different room would be a confident wrong answer, and no reading is the honest
 one. No signal-strength rule is involved, and none is needed.
 
 `getAmbientArchiveSeries`
-(`archive_queries::select_ambient_archive_series`) reads that archive back for
+(`native_database::ambient_archive::select_ambient_archive_series`) reads that archive back for
 Cooling Insight's short-window timeline, bucketed on the same grid as the CPU,
 power and fan series. Each bucket carries the ambient average _and_ the paired
 Thermal Delta, because the pairing rule below is normative and a caller handed
@@ -560,9 +553,7 @@ minute the readings covered. A range query weights each minute by that
 coverage and also reports the earliest recorded row, so a view can tell a
 range before GPU recording began from one in which nothing used the GPU. The
 rows expire with `PROCESS_STATS` under the same Hardware Archive Retention
-Period and the same byte-wise timestamp rule. While SQLite is authoritative,
-the dispatch family's writes are no-ops, `available()` is false, and its read
-answers `NativeOnly::NeedsNativeDatabase`.
+Period and the same byte-wise timestamp rule.
 
 A process with no `PROCESS_GPU_STATS` row had no reading, which alone does not
 say whether it used no GPU or collection was not working. Native schema version
@@ -680,10 +671,7 @@ row's date (`HardwareChangeRejection::DateTaken`). Moving a row to a free date
 deletes and re-inserts it in one transaction. A date is recordable from the
 oldest day `cooling_daily_summary` keeps (`COOLING_DAILY_SUMMARY_RETENTION_DAYS`)
 to now, so a record never points at a day no Cooling Insight period can
-show. The rows are user-entered, so no retention cleanup removes them, and
-writes take the write permit like every other write: during a conversion they
-answer `WritesPaused`. While SQLite is authoritative, reads and writes answer
-`NativeOnly::NeedsNativeDatabase`.
+show. The rows are user-entered, so no retention cleanup removes them.
 
 Baseline Periods (#2544, [ADR 0034](../adr/0034-baseline-periods-after-hardware-changes.md))
 are native-only too, added by native schema version 7. Each Hardware Change
@@ -1181,8 +1169,7 @@ Hiding it for good records the unchanged guidance key.
 
 ### Add or Change Persisted Data
 
-1. Do not add a SQLite migration. The ordered definitions belong to 1.x, and
-   `hardviz/core/persistence/tests/sqlite_migrations/` keeps a copy for the tests.
+1. Do not add a SQLite migration. SQLite belongs to 1.x.
 2. Keep persistence code in `hardviz/core/persistence/src/`, with database access
    under its `database/` module.
 3. Update startup compatibility checks if schema compatibility changes.
@@ -1191,8 +1178,8 @@ Hiding it for good records the unchanged guidance key.
    `native_schema.rs` that creates its table, raise
    `NATIVE_SCHEMA_VERSION` to the step's `to`, list the table in
    `NATIVE_ONLY_TABLES` (and a `NativeIdentityMode::NativeOnly` identity if it
-   allocates ids), and answer its dispatch functions with
-   `dispatch::NativeOnly`. Never edit the baseline DDL or a released step.
+   allocates ids), and add its dispatch functions, which return an error while
+   the database is not open. Never edit the baseline DDL or a released step.
 
 ## Testing
 
@@ -1210,10 +1197,6 @@ For Core-only checks:
 cargo build -p hardviz-core -p hardviz-persistence
 cargo nextest run -p hardviz-core -p hardviz-persistence
 ```
-
-`duckdb-archive` is a default feature of `hardviz-persistence`, so no
-`--features` flag is needed; pass `--no-default-features` to build the
-SQLite-only fallback kept until ADR 0025 removes it in v2.0.0.
 
 `test-core`, `test-persistence` and `test-gpui` in CI use cargo-nextest with
 the `ci` profile from `.config/nextest.toml`, which runs every test in its own

@@ -120,7 +120,6 @@ mod tests {
             CREATE TABLE PROCESS_STATS (process_name VARCHAR NOT NULL)",
       tables: &[],
       native_only_tables: &["process_executables", "PROCESS_STATS"],
-      timestamp_columns: &[],
       identities: &[],
       upgrades: &[],
     }

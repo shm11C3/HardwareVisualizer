@@ -3,7 +3,7 @@
 //! The Storage Health worker samples every fixed local volume once per
 //! [`VOLUME_CAPACITY_SAMPLE_INTERVAL`], and Storage Device Refresh samples
 //! once more on demand. Each pass writes one Volume Capacity Sample per volume
-//! through the native-only dispatch family, which also keeps the daily
+//! through the dispatch family, which also keeps the daily
 //! records current, and then expires old rows.
 //!
 //! The read is a filesystem statistics call with no SMART access, so it also
@@ -146,25 +146,12 @@ pub async fn record_volume_capacity(
   record_retention_days: u32,
   identity_hash_key: &[u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES],
 ) -> Result<(), String> {
-  if !dispatch::volume_capacity::available()
-    .await
-    .map_err(|e| format!("Failed to resolve the volume capacity database: {e}"))?
-  {
-    return Ok(());
-  }
-
   let volumes = tokio::task::spawn_blocking(read_fixed_volume_capacities)
     .await
     .map_err(|e| format!("Failed to join the volume capacity read: {e}"))??;
   let sampled_at = Utc::now();
   let rows = sample_rows(volumes, identity_hash_key);
 
-  let Some(_permit) = dispatch::acquire_write_permit().await else {
-    return Err(
-      "the database is unavailable for writing right now (a conversion is in progress)"
-        .to_string(),
-    );
-  };
   dispatch::volume_capacity::record_samples(rows, sampled_at, local_date(sampled_at))
     .await
     .map_err(|e| format!("Failed to store volume capacity samples: {e}"))?;
@@ -280,14 +267,5 @@ mod tests {
         used_bytes: 600_204_886_016,
       }]
     );
-  }
-
-  /// Nothing in this crate's unit tests selects a native database, so SQLite
-  /// answers and the pass stops before reading any volume or writing.
-  #[tokio::test]
-  async fn while_sqlite_answers_nothing_is_read_or_written() {
-    record_volume_capacity(1_095, &TEST_IDENTITY_HASH_KEY)
-      .await
-      .unwrap();
   }
 }

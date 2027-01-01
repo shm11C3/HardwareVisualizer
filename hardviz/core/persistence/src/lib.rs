@@ -1,12 +1,9 @@
 //! Persistence for HardwareVisualizer, without an interface (ADR 0033).
 //!
-//! - [`database`] owns the SQLite and native DuckDB engines and the one
-//!   dispatch boundary every database consumer goes through.
-//! - [`preflight`] is the schema-version check that 1.x runs before it opens
-//!   its SQLite database. The app of this branch does not call it.
+//! - [`database`] owns the DuckDB database and the one dispatch boundary every
+//!   database consumer goes through.
 //! - [`archive`] hosts the hardware-archive worker, which subscribes to
-//!   [`hardviz_core::event_bus::EventBus`] and writes summaries to SQLite via
-//!   [`crate::database`]. It does not share the
+//!   [`hardviz_core::event_bus::EventBus`] and writes summaries via [`crate::database`]. It does not share the
 //!   collector's history bag; that decoupling is the point of #1407.
 
 #![cfg_attr(not(test), deny(unused_crate_dependencies))]
@@ -17,7 +14,6 @@ pub mod database;
 pub mod archive;
 pub mod archive_data;
 pub mod archive_export;
-#[cfg(feature = "duckdb-archive")]
 pub mod backup;
 pub mod baseline_period;
 pub mod change_day;
@@ -40,7 +36,6 @@ pub mod detected_hardware;
 pub mod hardware_change;
 pub mod hardware_change_comparison;
 pub mod period_temperature;
-pub mod preflight;
 pub mod process_usage;
 pub mod storage_health;
 pub mod volume_capacity;

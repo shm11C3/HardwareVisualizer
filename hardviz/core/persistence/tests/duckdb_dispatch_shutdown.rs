@@ -1,59 +1,35 @@
-#![cfg(feature = "duckdb-archive")]
 //! Shutdown must close the dispatch boundary to late database consumers.
 
-use hardviz_persistence::database::db;
-use hardviz_persistence::database::dispatch;
-use hardviz_persistence::database::native_database::{
-  AUTHORITY_MARKER_FILE_NAME, AuthorityPaths, AuthorityState,
-  create_empty_native_database,
-};
-use hardviz_persistence::database::native_schema;
+mod selected_database;
 
-#[tokio::test]
-async fn dispatch_refuses_late_consumers_without_creating_sqlite_database() {
-  let directory = tempfile::tempdir().unwrap();
-  let database_path = directory.path().join("hv-database.db");
-  assert!(db::init(database_path.clone()));
-  assert!(!database_path.exists());
+use hardviz_persistence::database::dispatch::{self, DispatchError};
+use selected_database::SelectedDatabase;
 
-  let paths = AuthorityPaths {
-    source_database: database_path.clone(),
-    native_database: directory.path().join("hv-database.duckdb"),
-    marker: directory.path().join(AUTHORITY_MARKER_FILE_NAME),
-  };
-  create_empty_native_database(paths.clone(), native_schema::get_native_schema())
-    .await
-    .unwrap();
-  assert!(dispatch::init(paths, native_schema::NATIVE_SCHEMA_VERSION));
-  assert_eq!(
-    dispatch::reobserve_authority().await.unwrap(),
-    AuthorityState::NativeSelected
-  );
-
-  dispatch::shutdown().await.unwrap();
-  dispatch::shutdown().await.unwrap();
-  // A refusal that arrives late, such as a failed native hand-off, must not
-  // downgrade shutdown to a refusal a later reobservation could reopen.
-  dispatch::refuse_consumers("a native hand-off failed during shutdown".to_owned())
-    .await
-    .unwrap();
-
-  assert!(matches!(
-    dispatch::reobserve_authority().await,
-    Err(dispatch::DispatchError::Shutdown)
-  ));
-
-  let error = dispatch::process_stats::select_process_stats(
+async fn read() -> Result<(), DispatchError> {
+  dispatch::process_stats::select_process_stats(
     "2026-08-31T00:00:00Z",
     "2026-09-02T00:00:00Z",
     false,
   )
   .await
-  .unwrap_err();
+  .map(|_| ())
+}
 
-  assert!(matches!(error, dispatch::DispatchError::Shutdown));
-  assert!(
-    !database_path.exists(),
-    "a late dispatch must not recreate the SQLite database after shutdown"
-  );
+#[tokio::test]
+async fn only_an_open_boundary_answers() {
+  assert!(matches!(read().await, Err(DispatchError::NotOpened)));
+
+  let _database = SelectedDatabase::open().await;
+  read().await.unwrap();
+
+  dispatch::shutdown().await.unwrap();
+  dispatch::shutdown().await.unwrap();
+  assert!(matches!(read().await, Err(DispatchError::Shutdown)));
+
+  // A start that arrives late must not open the database again.
+  assert!(matches!(
+    dispatch::adopt_startup_native_selected().await,
+    Err(DispatchError::Shutdown)
+  ));
+  assert!(matches!(read().await, Err(DispatchError::Shutdown)));
 }

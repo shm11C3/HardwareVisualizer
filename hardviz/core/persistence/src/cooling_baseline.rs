@@ -514,15 +514,20 @@ fn weighted_idle_temperature<'a>(
 /// place is what keeps that guarantee from depending on every call site
 /// remembering it.
 /// Test-only since #2134: [`resolve_baseline_state`] is routed through the
-/// dispatch boundary instead of an explicit pool.
+/// dispatch boundary instead of an explicit database.
 #[cfg(test)]
-pub(crate) async fn resolve_baseline_state_from_pool(
-  pool: &sqlx::SqlitePool,
+pub(crate) async fn resolve_baseline_state_from(
+  database: &crate::database::native_database::NativeDatabase,
   days: &[DailyIdleSample],
-) -> Result<BaselineState, sqlx::Error> {
-  use crate::database;
+) -> Result<BaselineState, crate::database::native_database::NativeDatabaseError> {
+  use crate::database::native_database::NativeCancellation;
 
-  match database::cooling_baseline::select_established_baseline_from_pool(pool).await? {
+  match crate::database::native_database::cooling_baseline::select_established_baseline(
+    database,
+    NativeCancellation::new(),
+  )
+  .await?
+  {
     Some(pinned) => Ok(pinned.into_state()),
     None => {
       let derived = derive_baseline_state(days);
@@ -532,16 +537,18 @@ pub(crate) async fn resolve_baseline_state_from_pool(
         // SQLITE_BUSY while the rollup worker holds the database) must
         // not turn a valid derivation into a read error. The pin is
         // simply retried on the next resolution.
-        if let Err(e) = database::cooling_baseline::insert_established_baseline_from_pool(
-          pool,
-          &baseline,
-          chrono::Utc::now(),
-        )
-        .await
+        if let Err(e) =
+          crate::database::native_database::cooling_baseline::insert_established_baseline(
+            database,
+            NativeCancellation::new(),
+            &baseline,
+            chrono::Utc::now(),
+          )
+          .await
         {
           hardviz_core::log_error!(
             "Failed to pin the established cooling baseline; retrying on the next resolution",
-            "persistence::cooling_baseline::resolve_baseline_state_from_pool",
+            "persistence::cooling_baseline::resolve_baseline_state_from",
             Some(e.to_string())
           );
         }
@@ -551,11 +558,11 @@ pub(crate) async fn resolve_baseline_state_from_pool(
   }
 }
 
-/// [`resolve_baseline_state_from_pool`], routed through the dispatch
-/// boundary (#2134) instead of an explicit pool, for the Baseline Period
+/// [`resolve_baseline_state_from`], routed through the dispatch
+/// boundary (#2134) instead of an explicit database, for the Baseline Period
 /// `period` (#2544). Every production caller (this module's own loader, the
 /// band comparison, the baseline delta and the load-temperature explorer)
-/// uses this, not the `_from_pool` variant - see the module doc on why every
+/// uses this, not the `_from` variant - see the module doc on why every
 /// one of them must go through a resolver rather than
 /// [`derive_baseline_state`] directly.
 ///
@@ -569,39 +576,19 @@ pub(crate) async fn resolve_baseline_state(
   current: &CurrentPeriod,
   days: &[DailyIdleSample],
 ) -> Result<BaselineState, crate::database::dispatch::DispatchError> {
-  use crate::database::dispatch;
-
   match select_pinned_baseline(current.period).await? {
     Some(pinned) => Ok(pinned.into_state()),
     None => {
       let derived = derive_baseline_state(days);
       if let Some(baseline) = EstablishedBaseline::from_state(&derived) {
-        // #2271: a read command reaches this pin outside the producers a
-        // conversion pauses/drains (`native_conversion::pause_and_drain_producers`).
-        // Writing it while the App's conversion lifecycle owner reports
-        // `Converting` could land in SQLite after the conversion's
-        // candidate snapshot was already taken and before the reconciled
-        // selection commits, so it would never reach the native database -
-        // it would then be silently re-pinned later, letting
-        // `established_at` shift. The permit is held across the write
-        // itself (not just checked beforehand): a point-in-time check
-        // alone would not stop the conversion driver from closing the gate
-        // and taking its snapshot while this insert is still in flight -
-        // see `dispatch::acquire_write_permit`'s own doc. Skipping the
-        // write when no permit is granted is safe: the derived state above
-        // is still returned honestly, and the next resolution (once the
-        // window closes) retries the pin exactly like a transient write
-        // failure already would.
-        if let Some(_permit) = dispatch::acquire_write_permit().await {
-          // Same write-once, retry-on-failure bookkeeping as the
-          // `_from_pool` resolver above.
-          if let Err(e) = pin_baseline(current, &baseline).await {
-            hardviz_core::log_error!(
-              "Failed to pin the established cooling baseline; retrying on the next resolution",
-              "persistence::cooling_baseline::resolve_baseline_state",
-              Some(e.to_string())
-            );
-          }
+        // Same write-once, retry-on-failure bookkeeping as the
+        // `_from` resolver above.
+        if let Err(e) = pin_baseline(current, &baseline).await {
+          hardviz_core::log_error!(
+            "Failed to pin the established cooling baseline; retrying on the next resolution",
+            "persistence::cooling_baseline::resolve_baseline_state",
+            Some(e.to_string())
+          );
         }
       }
       Ok(derived)
@@ -613,21 +600,15 @@ pub(crate) async fn resolve_baseline_state(
 async fn select_pinned_baseline(
   period: BaselinePeriod,
 ) -> Result<Option<EstablishedBaseline>, crate::database::dispatch::DispatchError> {
-  use crate::database::dispatch::{self, NativeOnly};
+  use crate::database::dispatch;
 
   match period {
     BaselinePeriod::FromHistoryStart => {
       dispatch::cooling_baseline::select_established_baseline().await
     }
-    BaselinePeriod::AfterChange(change_date) => Ok(
-      match dispatch::cooling_period_baseline::select_established_baseline(change_date)
-        .await?
-      {
-        NativeOnly::Available(pinned) => pinned,
-        // A period after a change exists only on the native database.
-        NativeOnly::NeedsNativeDatabase => None,
-      },
-    ),
+    BaselinePeriod::AfterChange(change_date) => {
+      dispatch::cooling_period_baseline::select_established_baseline(change_date).await
+    }
   }
 }
 
@@ -665,29 +646,33 @@ async fn pin_baseline(
 /// The recent window is always derived - it describes the present, not
 /// the fixed reference.
 /// Test-only since #2134: every production caller uses [`load_cooling_baseline`],
-/// which is routed through the dispatch boundary instead of an explicit pool.
+/// which is routed through the dispatch boundary instead of an explicit database.
 #[cfg(test)]
-pub(crate) async fn load_cooling_baseline_from_pool(
-  pool: &sqlx::SqlitePool,
+pub(crate) async fn load_cooling_baseline_from(
+  database: &crate::database::native_database::NativeDatabase,
   today: NaiveDate,
-) -> Result<CoolingBaseline, sqlx::Error> {
-  use crate::database;
+) -> Result<CoolingBaseline, crate::database::native_database::NativeDatabaseError> {
+  use crate::database::native_database::NativeCancellation;
 
   let days =
-    database::cooling_daily_summary::select_daily_idle_samples_from_pool(pool).await?;
+    crate::database::native_database::cooling_daily_summary::select_daily_idle_samples(
+      database,
+      NativeCancellation::new(),
+    )
+    .await?;
   // The rollup only ever summarizes completed local days, so the newest
   // day that can carry a row is yesterday. Ending the recent window
   // there (not at the newest row present) is what lets `recent_window_start`'s
   // calendar bound make a long gap in usage report "not comparable"
   // instead of presenting a stale reading as recent.
   let recent = summarize_recent_idle(&days, today - Duration::days(1));
-  let state = resolve_baseline_state_from_pool(pool, &days).await?;
+  let state = resolve_baseline_state_from(database, &days).await?;
 
   Ok(CoolingBaseline { state, recent })
 }
 
-/// [`load_cooling_baseline_from_pool`], routed through the dispatch
-/// boundary (#2134) instead of Core's process-wide SQLite pool, over the
+/// [`load_cooling_baseline_from`], routed through the dispatch
+/// boundary (#2134) instead of Core's process-wide SQLite database, over the
 /// current Baseline Period's days (#2544): neither the baseline nor the
 /// recent window reaches back across the latest Hardware Change.
 pub async fn load_cooling_baseline()
@@ -702,7 +687,7 @@ pub async fn load_cooling_baseline()
     |own| own.summary.iter().map(DailyIdleSample::from).collect(),
   );
   // The rollup only ever summarizes completed local days, so the newest day
-  // that can carry a row is yesterday - see `load_cooling_baseline_from_pool`
+  // that can carry a row is yesterday - see `load_cooling_baseline_from`
   // for why the recent window ends there rather than at the newest row.
   let recent = summarize_recent_idle(&days, today - Duration::days(1));
   let state = resolve_baseline_state(&current, &days).await?;
@@ -730,10 +715,7 @@ pub(crate) async fn ensure_baseline_pinned() {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::database::test_schema::{
-    COOLING_BASELINE_DDL, COOLING_DAILY_SUMMARY_DDL, create_tables,
-  };
-  use sqlx::SqlitePool;
+  use crate::database::test_database::TestDatabase;
 
   fn date(y: i32, m: u32, d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, d).unwrap()
@@ -982,47 +964,6 @@ mod tests {
 
   // ── establish-then-persist (DB-backed) ──
 
-  async fn setup_tables(pool: &SqlitePool) {
-    create_tables(pool, &[COOLING_DAILY_SUMMARY_DDL, COOLING_BASELINE_DDL]).await;
-  }
-
-  async fn insert_idle_day(
-    pool: &SqlitePool,
-    date: NaiveDate,
-    temperature: f32,
-    minutes: u32,
-  ) {
-    sqlx::query(
-      "INSERT INTO cooling_daily_summary
-         (date, idle_cpu_temperature_avg, idle_sample_minutes, coverage_minutes)
-       VALUES ($1, $2, $3, 1440)",
-    )
-    .bind(date.format("%Y-%m-%d").to_string())
-    .bind(temperature)
-    .bind(minutes as i64)
-    .execute(pool)
-    .await
-    .unwrap();
-  }
-
-  /// Record `COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS` qualifying days
-  /// starting at `start`, enough to establish the baseline.
-  async fn insert_establishing_days(
-    pool: &SqlitePool,
-    start: NaiveDate,
-    temperature: f32,
-  ) {
-    for offset in 0..COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS {
-      insert_idle_day(
-        pool,
-        start + Duration::days(offset as i64),
-        temperature,
-        COOLING_BASELINE_QUALIFYING_IDLE_MINUTES,
-      )
-      .await;
-    }
-  }
-
   #[tokio::test]
   async fn the_baseline_survives_the_rollup_rows_it_was_derived_from_being_deleted() {
     // The regression this whole design exists for: the rollup is cleaned
@@ -1030,12 +971,11 @@ mod tests {
     // baseline was established from eventually disappear. Once pinned,
     // the reference must not move when that happens - neither drifting to
     // a later set of qualifying days nor regressing to Establishing.
-    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    setup_tables(&pool).await;
+    let database = TestDatabase::open().await;
     let start = date(2026, 8, 1);
-    insert_establishing_days(&pool, start, 42.0).await;
+    database.insert_establishing_days(start, 42.0).await;
 
-    let established = load_cooling_baseline_from_pool(&pool, date(2026, 8, 20))
+    let established = load_cooling_baseline_from(&database, date(2026, 8, 20))
       .await
       .unwrap();
     assert!(
@@ -1052,13 +992,12 @@ mod tests {
 
     // Age out every row the baseline was derived from, and record a
     // hotter stretch of days that would establish a different value.
-    sqlx::query("DELETE FROM cooling_daily_summary")
-      .execute(&pool)
-      .await
-      .unwrap();
-    insert_establishing_days(&pool, date(2027, 6, 1), 70.0).await;
+    database.execute("DELETE FROM cooling_daily_summary").await;
+    database
+      .insert_establishing_days(date(2027, 6, 1), 70.0)
+      .await;
 
-    let after_cleanup = load_cooling_baseline_from_pool(&pool, date(2027, 6, 20))
+    let after_cleanup = load_cooling_baseline_from(&database, date(2027, 6, 20))
       .await
       .unwrap();
 
@@ -1073,26 +1012,24 @@ mod tests {
     // The Insights data reset clears both tables. Only then does the
     // baseline go back to establishing and re-derive from whatever is
     // recorded afterwards.
-    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    setup_tables(&pool).await;
-    insert_establishing_days(&pool, date(2026, 8, 1), 42.0).await;
+    let database = TestDatabase::open().await;
+    database
+      .insert_establishing_days(date(2026, 8, 1), 42.0)
+      .await;
     assert!(matches!(
-      load_cooling_baseline_from_pool(&pool, date(2026, 8, 20))
+      load_cooling_baseline_from(&database, date(2026, 8, 20))
         .await
         .unwrap()
         .state,
       BaselineState::Established { .. }
     ));
 
-    for table in ["cooling_daily_summary", "cooling_baseline"] {
-      sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
+    database
+      .execute("DELETE FROM cooling_daily_summary; DELETE FROM cooling_baseline")
+      .await;
 
     assert_eq!(
-      load_cooling_baseline_from_pool(&pool, date(2026, 8, 20))
+      load_cooling_baseline_from(&database, date(2026, 8, 20))
         .await
         .unwrap()
         .state,
@@ -1104,9 +1041,11 @@ mod tests {
 
     // Days recorded after the reset establish a fresh baseline at the new
     // temperature rather than restoring the old one.
-    insert_establishing_days(&pool, date(2026, 10, 1), 55.0).await;
+    database
+      .insert_establishing_days(date(2026, 10, 1), 55.0)
+      .await;
     assert_eq!(
-      load_cooling_baseline_from_pool(&pool, date(2026, 10, 20))
+      load_cooling_baseline_from(&database, date(2026, 10, 20))
         .await
         .unwrap()
         .state,
@@ -1121,99 +1060,20 @@ mod tests {
     );
   }
 
-  /// #2271: `resolve_baseline_state` (the dispatch-routed resolver every
-  /// production caller uses) holds a `dispatch::acquire_write_permit()`
-  /// across its lazy pin write, so a read reached while the App's
-  /// conversion lifecycle owner reports `Converting` does not write a pin
-  /// that could land in SQLite after the conversion's candidate snapshot
-  /// was already taken. This test cannot drive `resolve_baseline_state`
-  /// itself (it is routed through Core's process-wide pool via the
-  /// dispatch boundary, which is `OnceLock`-configured once per process -
-  /// see `crate::database::db::init`'s own doc), so it exercises
-  /// the same select/derive/permit/insert shape directly against an
-  /// isolated pool, using the real, shared `dispatch` write gate the
-  /// production resolver reads.
-  ///
-  /// `dispatch::test_support` (and the gate it guards) only exists with
-  /// `duckdb-archive` on - the default, and the one every other build
-  /// enables (see `docs/architecture/backend.md`) - since there is no
-  /// conversion lifecycle to race without it.
-  #[cfg(feature = "duckdb-archive")]
-  #[tokio::test]
-  async fn a_read_during_conversion_does_not_pin_and_pins_normally_once_the_window_closes()
-   {
-    use crate::database;
-    use crate::database::dispatch;
-
-    let _guard = dispatch::test_support::lock_write_gate().await;
-    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    setup_tables(&pool).await;
-    insert_establishing_days(&pool, date(2026, 8, 1), 42.0).await;
-    let days =
-      crate::database::cooling_daily_summary::select_daily_idle_samples_from_pool(&pool)
-        .await
-        .unwrap();
-    let derived = derive_baseline_state(&days);
-    let established =
-      EstablishedBaseline::from_state(&derived).expect("this window must establish");
-
-    // The App marks the lifecycle owner `Converting`: the gate the resolver
-    // must hold a permit from before writing closes.
-    dispatch::set_writable(false).await;
-    if let Some(_permit) = dispatch::acquire_write_permit().await {
-      database::cooling_baseline::insert_established_baseline_from_pool(
-        &pool,
-        &established,
-        chrono::Utc::now(),
-      )
-      .await
-      .unwrap();
-    }
-    assert_eq!(
-      database::cooling_baseline::select_established_baseline_from_pool(&pool)
-        .await
-        .unwrap(),
-      None,
-      "the pin must not be written while the gate reports Converting"
-    );
-
-    // The conversion resolves and the owner leaves `Converting`: the gate
-    // reopens, and the very next resolution's write-back succeeds exactly
-    // as the retry-on-failure bookkeeping already promises.
-    dispatch::set_writable(true).await;
-    if let Some(_permit) = dispatch::acquire_write_permit().await {
-      database::cooling_baseline::insert_established_baseline_from_pool(
-        &pool,
-        &established,
-        chrono::Utc::now(),
-      )
-      .await
-      .unwrap();
-    }
-    assert_eq!(
-      database::cooling_baseline::select_established_baseline_from_pool(&pool)
-        .await
-        .unwrap(),
-      Some(established),
-      "the pin establishes normally once the conversion window closes"
-    );
-  }
-
   #[tokio::test]
   async fn a_baseline_still_establishing_is_not_pinned_yet() {
-    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    setup_tables(&pool).await;
+    let database = TestDatabase::open().await;
     for offset in 0..(COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS - 1) {
-      insert_idle_day(
-        &pool,
-        date(2026, 8, 1) + Duration::days(offset as i64),
-        42.0,
-        COOLING_BASELINE_QUALIFYING_IDLE_MINUTES,
-      )
-      .await;
+      database
+        .insert_idle_day(
+          date(2026, 8, 1) + Duration::days(offset as i64),
+          42.0,
+          COOLING_BASELINE_QUALIFYING_IDLE_MINUTES,
+        )
+        .await;
     }
 
-    let baseline = load_cooling_baseline_from_pool(&pool, date(2026, 8, 20))
+    let baseline = load_cooling_baseline_from(&database, date(2026, 8, 20))
       .await
       .unwrap();
 
@@ -1224,26 +1084,27 @@ mod tests {
         required_days: COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS,
       }
     );
-    let pinned: i64 = sqlx::query_scalar("SELECT COUNT(1) FROM cooling_baseline")
-      .fetch_one(&pool)
-      .await
-      .unwrap();
-    assert_eq!(pinned, 0, "nothing may be pinned before establishment");
+    assert_eq!(
+      database.count("cooling_baseline").await,
+      0,
+      "nothing may be pinned before establishment"
+    );
   }
 
   #[tokio::test]
   async fn the_recent_window_still_tracks_the_present_after_the_baseline_is_pinned() {
     // Pinning fixes the reference, not the comparison: recent idle must
     // keep following current data.
-    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    setup_tables(&pool).await;
-    insert_establishing_days(&pool, date(2026, 8, 1), 42.0).await;
-    load_cooling_baseline_from_pool(&pool, date(2026, 8, 20))
+    let database = TestDatabase::open().await;
+    database
+      .insert_establishing_days(date(2026, 8, 1), 42.0)
+      .await;
+    load_cooling_baseline_from(&database, date(2026, 8, 20))
       .await
       .unwrap();
 
-    insert_idle_day(&pool, date(2026, 9, 10), 61.0, 120).await;
-    let baseline = load_cooling_baseline_from_pool(&pool, date(2026, 9, 11))
+    database.insert_idle_day(date(2026, 9, 10), 61.0, 120).await;
+    let baseline = load_cooling_baseline_from(&database, date(2026, 9, 11))
       .await
       .unwrap();
 

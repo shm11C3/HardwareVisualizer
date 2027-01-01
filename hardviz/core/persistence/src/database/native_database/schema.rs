@@ -1,8 +1,7 @@
 //! The types that describe the stable native schema.
 //!
 //! This module gives the shape of a definition: which tables exist, in which
-//! order they may be created, which columns are derived query keys, and which
-//! SQLite identity rule each `id` column carries. The definition itself is
+//! order they may be created, and how each `id` column gets its values. The definition itself is
 //! [`crate::database::native_schema`]. Callers pass it in, so a test can run
 //! the same code against an older or altered schema.
 
@@ -10,29 +9,19 @@ use duckdb::Connection;
 
 use super::NativeDatabaseError;
 
-/// One derived epoch-millisecond column and the stored timestamp text it is
-/// computed from.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NativeTimestampColumn {
-  pub table: &'static str,
-  pub source_column: &'static str,
-  pub epoch_milliseconds_column: &'static str,
-}
-
-/// How SQLite allocated the table's `id`, so the native allocator can keep
-/// producing the same ids. See `NativeTransactionContext::next_id` for the
+/// How a table's `id` is given out. Databases that 1.x converted keep the rule
+/// SQLite had for the table. See `NativeTransactionContext::next_id` for the
 /// contract each mode has to reproduce.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeIdentityMode {
-  /// `INTEGER PRIMARY KEY` without AUTOINCREMENT.
+  /// One more than the highest id in the table, as SQLite's `INTEGER PRIMARY
+  /// KEY`: the id of a deleted highest row is given out again.
   RowId,
-  /// `INTEGER PRIMARY KEY AUTOINCREMENT`, whose high-water mark lives in the
-  /// named `sqlite_sequence` row.
-  AutoIncrement { sqlite_sequence_name: &'static str },
-  /// A native-only table (ADR 0030): no SQLite allocator exists to import.
-  /// It is recorded as `autoincrement`, so `next_id` allocates it unchanged
-  /// and a deleted highest row never releases its id, starting from the
-  /// table's current maximum (zero for an empty table).
+  /// One more than the highest id ever given out, as SQLite's `AUTOINCREMENT`.
+  AutoIncrement,
+  /// [`Self::AutoIncrement`] for a table that an upgrade step added
+  /// (ADR 0030): the upgrade may start its ids from the table's current
+  /// maximum, zero for an empty table.
   NativeOnly,
 }
 
@@ -41,7 +30,7 @@ impl NativeIdentityMode {
   pub(super) fn stored_mode(self) -> &'static str {
     match self {
       Self::RowId => "rowid",
-      Self::AutoIncrement { .. } | Self::NativeOnly => "autoincrement",
+      Self::AutoIncrement | Self::NativeOnly => "autoincrement",
     }
   }
 }
@@ -49,9 +38,8 @@ impl NativeIdentityMode {
 /// One ordered native schema step: the DDL that takes a database recorded at
 /// `from` to `to`.
 ///
-/// A step only adds what a native-only family needs (ADR 0030 decision 3):
-/// it never changes a SQLite-sourced table, so conversion can keep planning
-/// every one of those from the SQLite candidate.
+/// Databases in use already hold the result of a released step, so it never
+/// changes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NativeSchemaUpgrade {
   pub from: u32,
@@ -68,25 +56,22 @@ pub struct NativeIdentity {
 
 #[derive(Clone, Copy, Debug)]
 pub struct NativeSchemaDefinition {
-  /// The version every path below produces: fresh creation, conversion and
-  /// the startup upgrade of an existing selected database.
+  /// The version every path below produces: fresh creation and the
+  /// startup upgrade of an existing selected database.
   pub version: u32,
   /// Baseline DDL, executed once against the empty destination. It describes
   /// the first version of the upgrade chain (`upgrades[0].from`), or
   /// `version` itself when there are no upgrades.
   pub sql: &'static str,
-  /// The SQLite-sourced domain tables, ordered so a table is created and
-  /// filled after the tables its foreign keys reference. Conversion copies,
-  /// reconciles and counts exactly these.
+  /// The tables of the baseline DDL, ordered so a table is created after the
+  /// tables its foreign keys reference.
   pub tables: &'static [&'static str],
-  /// Tables with no SQLite source (ADR 0030). Conversion creates them empty
-  /// and leaves them out of the copy, the reconciliation and the row counts.
+  /// The tables that an upgrade step added. SQLite never had them (ADR 0030).
   pub native_only_tables: &'static [&'static str],
-  pub timestamp_columns: &'static [NativeTimestampColumn],
   pub identities: &'static [NativeIdentity],
   /// Contiguous ordered steps after the baseline: each step's `from` is the
   /// previous step's `to`, and the last `to` is `version`. Every path runs
-  /// `sql` and then these steps, so fresh, converted and upgraded files share
+  /// `sql` and then these steps, so fresh and upgraded files share
   /// one DDL source.
   pub upgrades: &'static [NativeSchemaUpgrade],
 }
@@ -138,16 +123,6 @@ impl NativeSchemaDefinition {
       .map_err(|error| NativeDatabaseError::duckdb("create the native schema", error))?;
     apply_upgrade_steps(connection, steps)
   }
-
-  pub(super) fn derived_column_for(
-    &self,
-    table: &str,
-    column: &str,
-  ) -> Option<&NativeTimestampColumn> {
-    self.timestamp_columns.iter().find(|timestamp| {
-      timestamp.table == table && timestamp.epoch_milliseconds_column == column
-    })
-  }
 }
 
 /// Execute `steps` in order on `connection`, inside whatever transaction the
@@ -177,7 +152,6 @@ mod tests {
       sql: "",
       tables: &[],
       native_only_tables: &[],
-      timestamp_columns: &[],
       identities: &[],
       upgrades,
     }

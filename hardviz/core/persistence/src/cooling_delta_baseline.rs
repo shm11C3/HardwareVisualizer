@@ -466,16 +466,15 @@ pub fn retention_exempt_source_windows(
 /// the pinned row and drifts as the rollup rows behind the original
 /// establishment age out.
 /// Test-only since #2134: [`resolve_delta_baseline_state`] is routed
-/// through the dispatch boundary instead of an explicit pool.
+/// through the dispatch boundary instead of an explicit database.
 #[cfg(test)]
-pub(crate) async fn resolve_delta_baseline_state_from_pool(
-  pool: &sqlx::SqlitePool,
+pub(crate) async fn resolve_delta_baseline_state_from(
+  database: &crate::database::native_database::NativeDatabase,
   days: &[ThermalDeltaDailySummary],
-) -> Result<DeltaBaselineState, sqlx::Error> {
-  use crate::database;
+) -> Result<DeltaBaselineState, crate::database::native_database::NativeDatabaseError> {
+  use crate::database::native_database::NativeCancellation;
 
-  match database::cooling_delta_baseline::select_established_delta_baseline_from_pool(
-    pool,
+  match crate::database::native_database::cooling_delta_baseline::select_established_delta_baseline(database, NativeCancellation::new(),
   )
   .await?
   {
@@ -488,8 +487,7 @@ pub(crate) async fn resolve_delta_baseline_state_from_pool(
         // Retried on the next resolution. Same rule as the absolute
         // baseline's pin.
         if let Err(e) =
-          database::cooling_delta_baseline::insert_established_delta_baseline_from_pool(
-            pool,
+          crate::database::native_database::cooling_delta_baseline::insert_established_delta_baseline(database, NativeCancellation::new(),
             &baseline,
             chrono::Utc::now(),
           )
@@ -497,7 +495,7 @@ pub(crate) async fn resolve_delta_baseline_state_from_pool(
         {
           hardviz_core::log_error!(
             "Failed to pin the established ΔT cooling baseline; retrying on the next resolution",
-            "persistence::cooling_delta_baseline::resolve_delta_baseline_state_from_pool",
+            "persistence::cooling_delta_baseline::resolve_delta_baseline_state_from",
             Some(e.to_string())
           );
         }
@@ -507,11 +505,11 @@ pub(crate) async fn resolve_delta_baseline_state_from_pool(
   }
 }
 
-/// [`resolve_delta_baseline_state_from_pool`], routed through the dispatch
-/// boundary (#2134) instead of an explicit pool, for the Baseline Period
+/// [`resolve_delta_baseline_state_from`], routed through the dispatch
+/// boundary (#2134) instead of an explicit database, for the Baseline Period
 /// `period` (#2544). Every production caller (this module's own pinning, the
 /// band comparison, the baseline delta and the co-variate comparison) uses
-/// this, not the `_from_pool` variant.
+/// this, not the `_from` variant.
 ///
 /// `days` must already be `current`'s days ([`BaselinePeriod::retain`]), as
 /// for [`crate::cooling_baseline::resolve_baseline_state`]: the period after a
@@ -521,29 +519,21 @@ pub(crate) async fn resolve_delta_baseline_state(
   current: &CurrentPeriod,
   days: &[ThermalDeltaDailySummary],
 ) -> Result<DeltaBaselineState, crate::database::dispatch::DispatchError> {
-  use crate::database::dispatch;
-
   match select_pinned_delta_baseline(current.period).await? {
     Some(pinned) => Ok(pinned.into_state()),
     None => {
       let derived = derive_delta_baseline_state(days);
       if let Some(baseline) = EstablishedDeltaBaseline::from_state(&derived) {
-        // #2271: same conversion-window guard as
-        // `cooling_baseline::resolve_baseline_state` - see its comment for
-        // why the permit must be held across the write itself, not just
-        // checked beforehand.
-        if let Some(_permit) = dispatch::acquire_write_permit().await {
-          // Write-once bookkeeping, not part of the answer - a transient
-          // failure must not turn a valid derivation into a read error.
-          // Retried on the next resolution, same rule as the `_from_pool`
-          // resolver above.
-          if let Err(e) = pin_delta_baseline(current, &baseline).await {
-            hardviz_core::log_error!(
-              "Failed to pin the established ΔT cooling baseline; retrying on the next resolution",
-              "persistence::cooling_delta_baseline::resolve_delta_baseline_state",
-              Some(e.to_string())
-            );
-          }
+        // Write-once bookkeeping, not part of the answer - a transient
+        // failure must not turn a valid derivation into a read error.
+        // Retried on the next resolution, same rule as the `_from`
+        // resolver above.
+        if let Err(e) = pin_delta_baseline(current, &baseline).await {
+          hardviz_core::log_error!(
+            "Failed to pin the established ΔT cooling baseline; retrying on the next resolution",
+            "persistence::cooling_delta_baseline::resolve_delta_baseline_state",
+            Some(e.to_string())
+          );
         }
       }
       Ok(derived)
@@ -555,23 +545,16 @@ pub(crate) async fn resolve_delta_baseline_state(
 async fn select_pinned_delta_baseline(
   period: BaselinePeriod,
 ) -> Result<Option<EstablishedDeltaBaseline>, crate::database::dispatch::DispatchError> {
-  use crate::database::dispatch::{self, NativeOnly};
+  use crate::database::dispatch;
 
   match period {
     BaselinePeriod::FromHistoryStart => {
       dispatch::cooling_delta_baseline::select_established_delta_baseline().await
     }
-    BaselinePeriod::AfterChange(change_date) => Ok(
-      match dispatch::cooling_period_baseline::select_established_delta_baseline(
-        change_date,
-      )
-      .await?
-      {
-        NativeOnly::Available(pinned) => pinned,
-        // A period after a change exists only on the native database.
-        NativeOnly::NeedsNativeDatabase => None,
-      },
-    ),
+    BaselinePeriod::AfterChange(change_date) => {
+      dispatch::cooling_period_baseline::select_established_delta_baseline(change_date)
+        .await
+    }
   }
 }
 
@@ -1147,72 +1130,5 @@ mod tests {
 
     assert_eq!(retention_exempt_source_windows(&days, &[]), Vec::new());
     assert_eq!(retention_exempt_source_windows(&[], &[]), Vec::new());
-  }
-
-  /// #2271: same conversion-window guard as
-  /// `cooling_baseline`'s own `a_read_during_conversion_does_not_pin_and_pins_normally_once_the_window_closes`
-  /// - see that test's doc for why this exercises the resolver's
-  /// select/derive/gate/insert shape directly against an isolated pool
-  /// instead of driving `resolve_delta_baseline_state` itself.
-  #[cfg(feature = "duckdb-archive")]
-  #[tokio::test]
-  async fn a_read_during_conversion_does_not_pin_the_delta_baseline_and_pins_normally_after()
-   {
-    use crate::database;
-    use crate::database::dispatch;
-    use crate::database::test_schema::{COOLING_DELTA_BASELINE_DDL, create_tables};
-    use sqlx::SqlitePool;
-
-    let _guard = dispatch::test_support::lock_write_gate().await;
-    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-    create_tables(&pool, &[COOLING_DELTA_BASELINE_DDL]).await;
-    let days = qualifying_days("Desk", date(2026, 8, 1), REQUIRED, 12.0);
-    let derived = derive_delta_baseline_state(&days);
-    let established =
-      EstablishedDeltaBaseline::from_state(&derived).expect("this window must establish");
-
-    // The App marks the lifecycle owner `Converting`: the gate the
-    // resolver must hold a permit from before writing closes.
-    dispatch::set_writable(false).await;
-    if let Some(_permit) = dispatch::acquire_write_permit().await {
-      database::cooling_delta_baseline::insert_established_delta_baseline_from_pool(
-        &pool,
-        &established,
-        chrono::Utc::now(),
-      )
-      .await
-      .unwrap();
-    }
-    assert_eq!(
-      database::cooling_delta_baseline::select_established_delta_baseline_from_pool(
-        &pool
-      )
-      .await
-      .unwrap(),
-      None,
-      "the ΔT pin must not be written while the gate reports Converting"
-    );
-
-    // The conversion resolves and the owner leaves `Converting`: the gate
-    // reopens, and the very next resolution's write-back succeeds.
-    dispatch::set_writable(true).await;
-    if let Some(_permit) = dispatch::acquire_write_permit().await {
-      database::cooling_delta_baseline::insert_established_delta_baseline_from_pool(
-        &pool,
-        &established,
-        chrono::Utc::now(),
-      )
-      .await
-      .unwrap();
-    }
-    assert_eq!(
-      database::cooling_delta_baseline::select_established_delta_baseline_from_pool(
-        &pool
-      )
-      .await
-      .unwrap(),
-      Some(established),
-      "the ΔT pin establishes normally once the conversion window closes"
-    );
   }
 }

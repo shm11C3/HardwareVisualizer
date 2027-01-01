@@ -184,7 +184,6 @@ mod tests {
             name VARCHAR NOT NULL, previous VARCHAR, detected_at VARCHAR)",
       tables: &[],
       native_only_tables: &["detected_hardware"],
-      timestamp_columns: &[],
       identities: &[],
       upgrades: &[],
     }

@@ -1,19 +1,9 @@
-#![cfg(feature = "duckdb-archive")]
-//! Dispatch routing (#2134) for the Storage Health family.
+//! The Storage Health tables through the dispatch boundary (#2134). The tests in
+//! `native_database/storage_health.rs` have the rules of the tables.
 //!
-//! Companion to `duckdb_dispatch.rs` and
-//! `duckdb_dispatch_raw_archive_families.rs`: this file only proves that
-//! `dispatch::storage_health` reaches `native_database::storage_health` once
-//! selected and stays on SQLite until then. `duckdb_storage_health.rs`
-//! already proves the native family reproduces SQLite bit for bit, including
-//! the `NOCASE` collation difference and the id-burning upsert behaviour.
-//!
-//! Identities are producer-shaped (`storage_device_id`), for the reason
-//! `duckdb_storage_health.rs`'s module doc gives: a fixture with an invented
-//! id shape would certify routing against an id namespace production never
-//! writes.
+//! The device ids come from `storage_device_id`, as in the running app.
 
-mod native_support;
+mod selected_database;
 
 use hardviz_core::models::hardware::{
   SmartDiskInfo, SmartHealthStatus, StorageDeviceRecord, StorageHealthRecordDraft,
@@ -21,13 +11,8 @@ use hardviz_core::models::hardware::{
 };
 use hardviz_core::settings::STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES;
 use hardviz_core::storage_health::storage_device_id;
-use hardviz_persistence::database::db;
 use hardviz_persistence::database::dispatch;
-use hardviz_persistence::database::native_database::{
-  AuthorityState, select_native_database,
-};
-use hardviz_persistence::database::native_schema;
-use native_support::NativeFixture;
+use selected_database::SelectedDatabase;
 
 const IDENTITY_HASH_KEY: [u8; STORAGE_HEALTH_IDENTITY_HASH_KEY_BYTES] = [0x11; 32];
 
@@ -84,14 +69,11 @@ fn record(device_id: &str, date: &str) -> StorageHealthRecordDraft {
 }
 
 #[tokio::test]
-async fn dispatch_routes_storage_health_to_the_selected_backend() {
-  let fixture = NativeFixture::new();
-  assert!(db::init(fixture.source.clone()));
-  fixture.migrated_pool().await.close().await;
+async fn dispatch_routes_storage_health_to_the_native_database() {
+  let _database = SelectedDatabase::open().await;
 
   let device_id = storage_device_id(&disk("disk-a"), &IDENTITY_HASH_KEY);
 
-  // --- Not selected: answers from SQLite. ---
   dispatch::storage_health::insert_daily_records(
     vec![device(&device_id)],
     vec![record(&device_id, "2026-05-10")],
@@ -99,43 +81,14 @@ async fn dispatch_routes_storage_health_to_the_selected_backend() {
   .await
   .unwrap();
 
-  let before_selection = dispatch::storage_health::latest_records().await.unwrap();
-  let seeded_before: Vec<_> = before_selection
+  let recorded = dispatch::storage_health::latest_records().await.unwrap();
+  let seeded: Vec<_> = recorded
     .iter()
     .filter(|record| record.device_id == device_id)
     .collect();
-  assert_eq!(seeded_before.len(), 1);
-  assert_eq!(seeded_before[0].date, "2026-05-10");
+  assert_eq!(seeded.len(), 1);
+  assert_eq!(seeded[0].date, "2026-05-10");
 
-  // --- Build, reconcile and select a native database from the same source. ---
-  fixture.finalize().await;
-  let (_, verified) = fixture.try_reconcile().await.unwrap();
-  let paths = fixture.authority_paths();
-  assert!(dispatch::init(
-    paths.clone(),
-    native_schema::NATIVE_SCHEMA_VERSION
-  ));
-  select_native_database(paths, verified).await.unwrap();
-  assert_eq!(
-    dispatch::reobserve_authority().await.unwrap(),
-    AuthorityState::NativeSelected
-  );
-
-  // --- Selected: native answers what SQLite recorded. ---
-  let after_reobserve = dispatch::storage_health::latest_records().await.unwrap();
-  let seeded_after: Vec<_> = after_reobserve
-    .iter()
-    .filter(|record| record.device_id == device_id)
-    .collect();
-  assert_eq!(seeded_after.len(), 1);
-  assert_eq!(seeded_after[0].date, "2026-05-10");
-  assert_eq!(
-    seeded_after[0].health_status,
-    seeded_before[0].health_status
-  );
-
-  // A `refresh_daily_records` write through the boundary lands in native, not
-  // SQLite: the SQLite table must not gain the new day's row.
   dispatch::storage_health::refresh_daily_records(
     std::slice::from_ref(&device_id),
     vec![device(&device_id)],
@@ -144,28 +97,14 @@ async fn dispatch_routes_storage_health_to_the_selected_backend() {
   .await
   .unwrap();
 
-  let sqlite_pool = native_support::open_pool(&fixture.source, false).await;
-  let sqlite_row_count: i64 = sqlx::query_scalar(
-    "SELECT COUNT(*) FROM storage_health_daily_records WHERE device_id = ?",
-  )
-  .bind(&device_id)
-  .fetch_one(&sqlite_pool)
-  .await
-  .unwrap();
-  sqlite_pool.close().await;
-  assert_eq!(
-    sqlite_row_count, 1,
-    "a post-selection write must land in the native database, not SQLite"
-  );
-
-  let after_native_write = dispatch::storage_health::latest_records().await.unwrap();
-  let latest_for_device = after_native_write
+  let after_refresh = dispatch::storage_health::latest_records().await.unwrap();
+  let latest_for_device = after_refresh
     .iter()
     .find(|record| record.device_id == device_id)
     .expect("the device must still be listed");
   assert_eq!(latest_for_device.date, "2026-05-11");
 
-  // The history read is routed too: it sees the day only native holds.
+  // The history read is routed too.
   let since = chrono::NaiveDate::from_ymd_opt(2026, 5, 10).unwrap();
   let history = dispatch::storage_health::records_since(since)
     .await

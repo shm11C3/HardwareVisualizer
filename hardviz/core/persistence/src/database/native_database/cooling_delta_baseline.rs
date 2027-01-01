@@ -1,7 +1,6 @@
 //! The `cooling_delta_baseline` single pinned row against a finalized native
 //! database.
 //!
-//! Runs beside [`crate::database::cooling_delta_baseline`].
 //! Its own table rather than columns on `cooling_baseline`, because two
 //! baselines that establish at different times cannot share one write-once
 //! row - and the same write-once rule applies here.
@@ -98,4 +97,47 @@ pub async fn insert_established_delta_baseline(
       })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::database::test_database::{TestDatabase, day, utc};
+
+  fn baseline(source: &str, delta: f32) -> EstablishedDeltaBaseline {
+    EstablishedDeltaBaseline {
+      source: source.to_owned(),
+      delta_temperature_avg: delta,
+      window_start_date: day("2026-08-01"),
+      window_end_date: day("2026-08-07"),
+      sample_minutes: 420,
+    }
+  }
+
+  /// Every difference is measured against it, so neither another value nor
+  /// another sensor may replace it.
+  #[tokio::test]
+  async fn only_the_first_baseline_is_pinned() {
+    let database = TestDatabase::open().await;
+    let pinned = async || {
+      select_established_delta_baseline(&database, NativeCancellation::new())
+        .await
+        .unwrap()
+    };
+    assert_eq!(pinned().await, None);
+
+    let first = baseline("Living Room", 12.5);
+    for baseline in [&first, &baseline("Desk", 40.0)] {
+      insert_established_delta_baseline(
+        &database,
+        NativeCancellation::new(),
+        baseline,
+        utc("2026-08-08T00:00:00Z"),
+      )
+      .await
+      .unwrap();
+    }
+
+    assert_eq!(pinned().await, Some(first));
+  }
 }

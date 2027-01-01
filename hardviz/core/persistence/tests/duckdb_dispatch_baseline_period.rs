@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Baseline Periods (#2544, ADR 0034) through the dispatch boundary: a
 //! recorded Hardware Change starts the cooling baseline over from the days
 //! after it, the recent window stays after it, and deleting or moving the
@@ -8,7 +7,7 @@
 //! One sequential test, like `duckdb_dispatch.rs`, because the boundary's
 //! state is process-wide and each step builds on the one before it.
 
-mod native_support;
+mod selected_database;
 
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, Utc};
 use hardviz_persistence::archive;
@@ -23,19 +22,14 @@ use hardviz_persistence::cooling_covariate_rollup::CovariateDaySummary;
 use hardviz_persistence::cooling_rollup::{
   BandSummary, DailyCoolingSummary, PowerSummary,
 };
-use hardviz_persistence::database::db;
 use hardviz_persistence::database::dispatch;
-use hardviz_persistence::database::native_database::{
-  AuthorityState, select_native_database,
-};
-use hardviz_persistence::database::native_schema;
 use hardviz_persistence::hardware_change::{
   self, HardwareChange, HardwareChangePart, HardwareChangeParts,
 };
 use hardviz_persistence::hardware_change_comparison::{
   ChangeComparisonState, load_hardware_change_comparisons,
 };
-use native_support::NativeFixture;
+use selected_database::SelectedDatabase;
 
 fn band(avg: f32, minutes: u32) -> BandSummary {
   BandSummary {
@@ -148,21 +142,7 @@ fn established_temperature(baseline: &CoolingBaseline) -> Option<f32> {
 
 #[tokio::test]
 async fn a_hardware_change_starts_the_cooling_baseline_over() {
-  let fixture = NativeFixture::new();
-  assert!(db::init(fixture.source.clone()));
-  fixture.migrated_pool().await.close().await;
-  fixture.finalize().await;
-  let (_, verified) = fixture.try_reconcile().await.unwrap();
-  let paths = fixture.authority_paths();
-  assert!(dispatch::init(
-    paths.clone(),
-    native_schema::NATIVE_SCHEMA_VERSION
-  ));
-  select_native_database(paths, verified).await.unwrap();
-  assert_eq!(
-    dispatch::reobserve_authority().await.unwrap(),
-    AuthorityState::NativeSelected
-  );
+  let _database = SelectedDatabase::open().await;
 
   let today = chrono::Local::now().date_naive();
   let change_date = today - Duration::days(20);
@@ -178,12 +158,9 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
 
   // --- A change starts a new period: no comparison against the old
   // configuration while the new baseline establishes. ---
-  assert_eq!(
-    hardware_change::record(cooler_change(change_date))
-      .await
-      .unwrap(),
-    dispatch::NativeOnly::Available(())
-  );
+  hardware_change::record(cooler_change(change_date))
+    .await
+    .unwrap();
   let establishing = load_cooling_baseline().await.unwrap();
   assert_eq!(
     baseline_period::load_current().await.unwrap(),
@@ -217,7 +194,7 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
   assert_eq!(window_start_date, change_date + Duration::days(1));
   assert!(after.recent.window_start_date > change_date);
   assert_eq!(after.recent.idle_temperature_avg, Some(32.0));
-  let dispatch::NativeOnly::Available(Some(pinned)) =
+  let Some(pinned) =
     dispatch::cooling_period_baseline::select_established_baseline(change_date)
       .await
       .unwrap()
@@ -285,10 +262,7 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
   hardware_change::update(moved_to, timed.clone())
     .await
     .unwrap();
-  assert_eq!(
-    hardware_change::list().await.unwrap(),
-    dispatch::NativeOnly::Available(vec![timed])
-  );
+  assert_eq!(hardware_change::list().await.unwrap(), vec![timed]);
   let divided = load_cooling_baseline().await.unwrap();
   assert_eq!(
     divided.state,
@@ -297,11 +271,7 @@ async fn a_hardware_change_starts_the_cooling_baseline_over() {
       required_days: COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS,
     }
   );
-  let dispatch::NativeOnly::Available(comparisons) =
-    load_hardware_change_comparisons().await.unwrap()
-  else {
-    panic!("the selected native database answers the comparison");
-  };
+  let comparisons = load_hardware_change_comparisons().await.unwrap();
   let ChangeComparisonState::Collecting { before, after, .. } = comparisons[0].state
   else {
     panic!("four whole days and a part are fewer than a full window");

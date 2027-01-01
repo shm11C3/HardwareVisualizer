@@ -1,17 +1,8 @@
-#![cfg(feature = "duckdb-archive")]
-//! Dispatch routing (#2134) for Cooling: the six rolled-up projections,
-//! written as one transaction, and both pinned baselines.
-//!
-//! Companion to `duckdb_dispatch.rs`, `duckdb_dispatch_raw_archive_families.rs`
-//! and `duckdb_dispatch_storage_health.rs`: this file only proves that
-//! `dispatch::cooling_rollup`, `dispatch::cooling_daily_summary` and friends,
-//! and `dispatch::cooling_baseline`/`dispatch::cooling_delta_baseline` reach
-//! `native_database::cooling_*` once selected and stay on SQLite until then -
-//! including that the rollup write stays one transaction on both paths.
-//! `duckdb_cooling.rs` already proves the native family reproduces SQLite bit
-//! for bit, storage-class edge cases included.
+//! Cooling through the dispatch boundary (#2134): the six rolled-up projections,
+//! written as one transaction, and both pinned baselines. The modules of the
+//! projections test the rules of each one.
 
-mod native_support;
+mod selected_database;
 
 use chrono::NaiveDate;
 use hardviz_persistence::cooling_band_power_fan_rollup::{
@@ -29,13 +20,8 @@ use hardviz_persistence::cooling_rollup::{
   BandSummary, CpuLoadBand, DailyCoolingSummary, PowerSummary,
 };
 use hardviz_persistence::cooling_thermal_delta_rollup::ThermalDeltaDailySummary;
-use hardviz_persistence::database::db;
 use hardviz_persistence::database::dispatch;
-use hardviz_persistence::database::native_database::{
-  AuthorityState, select_native_database,
-};
-use hardviz_persistence::database::native_schema;
-use native_support::NativeFixture;
+use selected_database::SelectedDatabase;
 
 fn day(text: &str) -> NaiveDate {
   text.parse().unwrap()
@@ -196,18 +182,14 @@ fn delta_baseline(
 }
 
 #[tokio::test]
-async fn dispatch_routes_cooling_rollup_and_baselines_to_the_selected_backend() {
-  let fixture = NativeFixture::new();
-  assert!(db::init(fixture.source.clone()));
-  fixture.migrated_pool().await.close().await;
+async fn dispatch_routes_cooling_rollup_and_baselines_to_the_native_database() {
+  let _database = SelectedDatabase::open().await;
 
   let first_day = day("2026-09-01");
   let second_day = day("2026-09-02");
   let window_start = day("2026-08-25");
   let window_end = day("2026-08-31");
 
-  // --- Not selected: the rollup write and the baseline pins land in
-  // SQLite, and every cooling read answers from it. ---
   let (summary, hours, fans, thermal_deltas, covariates) = rollup_for(first_day);
   dispatch::cooling_rollup::persist_day_rollup(
     Some(&summary),
@@ -219,13 +201,11 @@ async fn dispatch_routes_cooling_rollup_and_baselines_to_the_selected_backend() 
   )
   .await
   .unwrap();
-  // The per-band power and fan rows are native-only: SQLite has nowhere
-  // to keep them, so the first day's are simply not written.
   assert_eq!(
     dispatch::cooling_band_power_fan_daily_summary::select_all()
       .await
       .unwrap(),
-    dispatch::NativeOnly::NeedsNativeDatabase
+    band_power_fans(first_day)
   );
   dispatch::cooling_baseline::insert_established_baseline(&baseline(
     window_start,
@@ -240,144 +220,52 @@ async fn dispatch_routes_cooling_rollup_and_baselines_to_the_selected_backend() 
   .await
   .unwrap();
 
-  let daily_before =
-    dispatch::cooling_daily_summary::select_all_daily_cooling_summaries()
-      .await
-      .unwrap();
-  assert_eq!(daily_before.len(), 1);
-  assert_eq!(daily_before[0].date, first_day);
-  let cursor_before = dispatch::cooling_daily_summary::max_summarized_date()
+  let daily_first = dispatch::cooling_daily_summary::select_all_daily_cooling_summaries()
     .await
     .unwrap();
-  assert_eq!(cursor_before, Some(first_day));
-  let hourly_before =
+  assert_eq!(daily_first.len(), 1);
+  assert_eq!(daily_first[0].date, first_day);
+  let cursor_first = dispatch::cooling_daily_summary::max_summarized_date()
+    .await
+    .unwrap();
+  assert_eq!(cursor_first, Some(first_day));
+  let hourly_first =
     dispatch::cooling_hourly_summary::select_hours_in_date_range(first_day, first_day)
       .await
       .unwrap();
-  assert_eq!(hourly_before.len(), 1);
-  let fans_before = dispatch::cooling_fan_daily_summary::select_all_fan_daily_summaries()
+  assert_eq!(hourly_first.len(), 1);
+  let fans_first = dispatch::cooling_fan_daily_summary::select_all_fan_daily_summaries()
     .await
     .unwrap();
-  assert_eq!(fans_before.len(), 1);
-  let thermal_before =
+  assert_eq!(fans_first.len(), 1);
+  let thermal_first =
     dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
       .await
       .unwrap();
-  assert_eq!(thermal_before.len(), 1);
-  let covariate_before =
+  assert_eq!(thermal_first.len(), 1);
+  let covariate_first =
     dispatch::cooling_covariate_daily_summary::select_all_covariate_daily_summaries()
       .await
       .unwrap();
-  assert_eq!(covariate_before.len(), 1);
-  let fan_covariate_before =
+  assert_eq!(covariate_first.len(), 1);
+  let fan_covariate_first =
     dispatch::cooling_covariate_daily_summary::select_all_fan_covariate_daily_summaries()
       .await
       .unwrap();
-  assert_eq!(fan_covariate_before.len(), 1);
-  let baseline_before = dispatch::cooling_baseline::select_established_baseline()
+  assert_eq!(fan_covariate_first.len(), 1);
+  let baseline_first = dispatch::cooling_baseline::select_established_baseline()
     .await
     .unwrap()
     .expect("the baseline was just pinned");
-  assert_eq!(baseline_before.window_start_date, window_start);
-  let delta_baseline_before =
+  assert_eq!(baseline_first.window_start_date, window_start);
+  let delta_baseline_first =
     dispatch::cooling_delta_baseline::select_established_delta_baseline()
       .await
       .unwrap()
       .expect("the ΔT baseline was just pinned");
-  assert_eq!(delta_baseline_before.source, "Sensor A");
+  assert_eq!(delta_baseline_first.source, "Sensor A");
 
-  // --- Build, reconcile and select a native database from the same
-  // source, then tell the boundary to adopt it. ---
-  fixture.finalize().await;
-  let (_, verified) = fixture.try_reconcile().await.unwrap();
-  let paths = fixture.authority_paths();
-  assert!(dispatch::init(
-    paths.clone(),
-    native_schema::NATIVE_SCHEMA_VERSION
-  ));
-
-  // --- The window while selection is being recorded: durably selected on
-  // disk, but the boundary has not been told. Every cooling read must keep
-  // answering from SQLite. ---
-  select_native_database(paths, verified).await.unwrap();
-  assert_eq!(fixture.authority_state(), AuthorityState::NativeSelected);
-  let still_not_told =
-    dispatch::cooling_daily_summary::select_all_daily_cooling_summaries()
-      .await
-      .unwrap();
-  assert_eq!(still_not_told, daily_before);
-
-  // --- Selected: every cooling read now answers what SQLite recorded, from
-  // the native database. ---
-  assert_eq!(
-    dispatch::reobserve_authority().await.unwrap(),
-    AuthorityState::NativeSelected
-  );
-
-  let daily_after = dispatch::cooling_daily_summary::select_all_daily_cooling_summaries()
-    .await
-    .unwrap();
-  assert_eq!(daily_after, daily_before);
-  assert_eq!(
-    dispatch::cooling_daily_summary::max_summarized_date()
-      .await
-      .unwrap(),
-    cursor_before
-  );
-  assert_eq!(
-    dispatch::cooling_hourly_summary::select_hours_in_date_range(first_day, first_day)
-      .await
-      .unwrap(),
-    hourly_before
-  );
-  assert_eq!(
-    dispatch::cooling_fan_daily_summary::select_all_fan_daily_summaries()
-      .await
-      .unwrap(),
-    fans_before
-  );
-  assert_eq!(
-    dispatch::cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries()
-      .await
-      .unwrap(),
-    thermal_before
-  );
-  assert_eq!(
-    dispatch::cooling_covariate_daily_summary::select_all_covariate_daily_summaries()
-      .await
-      .unwrap(),
-    covariate_before
-  );
-  assert_eq!(
-    dispatch::cooling_covariate_daily_summary::select_all_fan_covariate_daily_summaries()
-      .await
-      .unwrap(),
-    fan_covariate_before
-  );
-  assert_eq!(
-    dispatch::cooling_baseline::select_established_baseline()
-      .await
-      .unwrap(),
-    Some(baseline_before)
-  );
-  assert_eq!(
-    dispatch::cooling_delta_baseline::select_established_delta_baseline()
-      .await
-      .unwrap(),
-    Some(delta_baseline_before)
-  );
-
-  // --- A second day's rollup, written through the boundary after
-  // selection, lands in the native database as one transaction: the SQLite
-  // tables must not grow, and every projection must show up together. ---
-  let sqlite_pool = native_support::open_pool(&fixture.source, false).await;
-  let sqlite_daily_count: i64 =
-    sqlx::query_scalar("SELECT COUNT(*) FROM cooling_daily_summary")
-      .fetch_one(&sqlite_pool)
-      .await
-      .unwrap();
-  assert_eq!(sqlite_daily_count, 1);
-
+  // A second day shows up in every projection together.
   let (summary2, hours2, fans2, thermal_deltas2, covariates2) = rollup_for(second_day);
   dispatch::cooling_rollup::persist_day_rollup(
     Some(&summary2),
@@ -389,26 +277,6 @@ async fn dispatch_routes_cooling_rollup_and_baselines_to_the_selected_backend() 
   )
   .await
   .unwrap();
-  // After selection the day's per-band power and fan rows land in the
-  // native database with the rest of its projections.
-  assert_eq!(
-    dispatch::cooling_band_power_fan_daily_summary::select_all()
-      .await
-      .unwrap(),
-    dispatch::NativeOnly::Available(band_power_fans(second_day))
-  );
-
-  let sqlite_daily_count_after: i64 =
-    sqlx::query_scalar("SELECT COUNT(*) FROM cooling_daily_summary")
-      .fetch_one(&sqlite_pool)
-      .await
-      .unwrap();
-  sqlite_pool.close().await;
-  assert_eq!(
-    sqlite_daily_count_after, 1,
-    "a post-selection rollup write must land in the native database, not SQLite"
-  );
-
   let daily_final = dispatch::cooling_daily_summary::select_all_daily_cooling_summaries()
     .await
     .unwrap();
@@ -439,6 +307,16 @@ async fn dispatch_routes_cooling_rollup_and_baselines_to_the_selected_backend() 
       .unwrap()
       .len(),
     2
+  );
+  let mut both_days = band_power_fans(first_day);
+  let of_second_day = band_power_fans(second_day);
+  both_days.power.extend(of_second_day.power);
+  both_days.fans.extend(of_second_day.fans);
+  assert_eq!(
+    dispatch::cooling_band_power_fan_daily_summary::select_all()
+      .await
+      .unwrap(),
+    both_days
   );
   assert_eq!(
     dispatch::cooling_covariate_daily_summary::select_all_covariate_daily_summaries()

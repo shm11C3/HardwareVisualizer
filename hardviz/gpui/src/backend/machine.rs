@@ -40,7 +40,7 @@ use hardviz_persistence::{
   archive_export::ArchiveExportKind,
   backup::{self, BackupContents, BackupError, BackupLabel, KeptHistory},
   cleanup_old_data,
-  database::{db, dispatch},
+  database::dispatch,
   detected_hardware::{self, ReportedPart},
   hardware_change::{HardwareChangePart, HardwareChangeRejection},
   local_storage_health_date_string,
@@ -359,11 +359,8 @@ impl Machine {
       if let Some(cleanup) = workers.cleanup {
         let _ = cleanup.await;
       }
-      if has_archive {
-        db::close_pool().await;
-        if let Err(error) = dispatch::shutdown().await {
-          tracing::error!(%error, "the history database did not close cleanly");
-        }
+      if has_archive && let Err(error) = dispatch::shutdown().await {
+        tracing::error!(%error, "the history database did not close cleanly");
       }
     });
   }
@@ -642,7 +639,7 @@ impl Machine {
     async move {
       archive?;
       let made = backup::create_backup(label, &destination).await;
-      database::native(made.map_err(|e| e.to_string())?)
+      made.map_err(|e| e.to_string())
     }
   }
 
@@ -674,7 +671,7 @@ impl Machine {
         return database::restore_unopenable(&directory, &file).await;
       }
       let restored = backup::restore_backup(&file, current).await;
-      let restored = database::native(restored.map_err(|e| e.to_string())?)?;
+      let restored = restored.map_err(|e| e.to_string())?;
       tracing::info!(previous = %restored.previous.display(), "restored a backup");
       Ok(RestoreEnd::Restored(restored.contents.label))
     }

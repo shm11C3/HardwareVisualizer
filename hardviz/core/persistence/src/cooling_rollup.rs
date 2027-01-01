@@ -938,28 +938,16 @@ async fn catch_up_cooling_rollup() -> Result<(), crate::database::dispatch::Disp
   Ok(())
 }
 
-/// The per-band power and fan backfill to run, or `UpToDate` while SQLite
-/// answers (the projection has no table there).
+/// The per-band power and fan backfill to run.
 async fn band_power_fan_backfill_plan(
   today_start: &DateTime<Utc>,
   oldest_kept_date: NaiveDate,
 ) -> Result<ProjectionBackfill, crate::database::dispatch::DispatchError> {
-  use crate::database::dispatch::{self, NativeOnly};
+  use crate::database::dispatch::cooling_band_power_fan_daily_summary as rollup;
 
-  let NativeOnly::Available(recorded) =
-    dispatch::cooling_band_power_fan_daily_summary::max_summarized_date().await?
-  else {
-    return Ok(ProjectionBackfill::UpToDate);
-  };
-  let archived =
-    match dispatch::cooling_band_power_fan_daily_summary::max_classifiable_archive_timestamp_before(
-      today_start,
-    )
-    .await?
-    {
-      NativeOnly::Available(latest) => latest_archived_day(latest, oldest_kept_date),
-      NativeOnly::NeedsNativeDatabase => None,
-    };
+  let recorded = rollup::max_summarized_date().await?;
+  let latest = rollup::max_classifiable_archive_timestamp_before(today_start).await?;
+  let archived = latest_archived_day(latest, oldest_kept_date);
   Ok(band_power_fan_backfill(recorded, archived))
 }
 
@@ -1011,8 +999,6 @@ async fn backfill_band_power_fan(
     let rows = crate::cooling_band_power_fan_rollup::summarize_band_power_fan_day(
       date, &minutes, &fans,
     );
-    // `NeedsNativeDatabase` only if a conversion swapped the backend
-    // mid-pass: the next pass decides again.
     dispatch::cooling_band_power_fan_daily_summary::persist_day(&rows).await?;
   }
   Ok(())
@@ -1122,50 +1108,6 @@ pub(crate) async fn fold_day(
   })
 }
 
-/// Write one day's rollup projections in a single transaction.
-///
-/// Atomic on purpose: a committed daily row with its hourly rows missing
-/// is exactly the half-written state
-/// [`rollup_catch_up_cursor`] would have to repair, and the cursor cannot
-/// tell that case apart from a day that legitimately had no pairs once the
-/// archive rows behind it age out. Failing the day as a whole leaves the
-/// cursor unmoved, so the next pass simply retries it.
-pub(crate) async fn persist_day_rollup_from_pool(
-  pool: &sqlx::SqlitePool,
-  summary: Option<&DailyCoolingSummary>,
-  hours: &[crate::cooling_hourly_rollup::HourlyCoolingSummary],
-  fans: &[crate::cooling_fan_rollup::FanDailySummary],
-  thermal_deltas: &[crate::cooling_thermal_delta_rollup::ThermalDeltaDailySummary],
-  covariates: &crate::cooling_covariate_rollup::CovariateDaySummary,
-) -> Result<(), sqlx::Error> {
-  use crate::database;
-
-  let mut tx = pool.begin().await?;
-
-  if let Some(summary) = summary {
-    database::cooling_daily_summary::upsert_with(&mut *tx, summary).await?;
-  }
-  for hour in hours {
-    database::cooling_hourly_summary::upsert_with(&mut *tx, hour).await?;
-  }
-  for fan in fans {
-    database::cooling_fan_daily_summary::upsert_with(&mut *tx, fan).await?;
-  }
-  for thermal_delta in thermal_deltas {
-    database::cooling_thermal_delta_daily_summary::upsert_with(&mut *tx, thermal_delta)
-      .await?;
-  }
-  for covariate in &covariates.bands {
-    database::cooling_covariate_daily_summary::upsert_with(&mut *tx, covariate).await?;
-  }
-  for covariate in &covariates.fans {
-    database::cooling_covariate_daily_summary::upsert_fan_with(&mut *tx, covariate)
-      .await?;
-  }
-
-  tx.commit().await
-}
-
 /// The calendar range a pinned baseline window `(start, end)` protects
 /// from retention: `[start, baseline_extension_cap_end(start, end)]`.
 ///
@@ -1233,7 +1175,7 @@ pub(crate) fn retention_exempt_window(
 /// days, because deleting a change makes the period before it current again.
 pub async fn cleanup_old_data() {
   use crate::cooling_delta_baseline::retention_exempt_source_windows;
-  use crate::database::dispatch::{self, NativeOnly};
+  use crate::database::dispatch;
 
   // Deleting without knowing a protected window could erase a baseline's
   // evidence irrecoverably, so either read failing skips this cleanup
@@ -1271,9 +1213,9 @@ pub async fn cleanup_old_data() {
   // Every Baseline Period after a Hardware Change pins its own baselines
   // (#2544), and their rows are kept for the same reason as the first
   // period's: a period becomes current again when the change after it is
-  // deleted. Native-only, like the periods.
+  // deleted.
   match dispatch::cooling_period_baseline::select_pinned_windows().await {
-    Ok(NativeOnly::Available(windows)) => {
+    Ok(windows) => {
       for window in windows.cooling.into_iter().map(retention_exempt_window) {
         if !preserved_windows.contains(&window) {
           preserved_windows.push(window);
@@ -1289,7 +1231,6 @@ pub async fn cleanup_old_data() {
         }
       }
     }
-    Ok(NativeOnly::NeedsNativeDatabase) => {}
     Err(e) => {
       log_error!(
         "Failed to read the pinned baselines of the Baseline Periods; skipping cooling rollup cleanup",
@@ -1430,11 +1371,6 @@ mod tests {
     CovariateDailySummary, CovariateDaySummary, PairedFitStatistics,
   };
   use crate::cooling_thermal_delta_rollup::ThermalDeltaDailySummary;
-  use crate::database::test_schema::{
-    COOLING_COVARIATE_DAILY_SUMMARY_DDL, COOLING_DAILY_SUMMARY_DDL,
-    COOLING_FAN_COVARIATE_DAILY_SUMMARY_DDL, COOLING_FAN_DAILY_SUMMARY_DDL,
-    COOLING_HOURLY_SUMMARY_DDL, COOLING_THERMAL_DELTA_DAILY_SUMMARY_DDL, create_tables,
-  };
 
   // ── CpuLoadBand::classify ──
 
@@ -2342,8 +2278,10 @@ mod tests {
   mod retention_exemption {
     use super::*;
     use crate::cooling_band_comparison::COOLING_BAND_BASELINE_EXTENSION_MAX_CALENDAR_DAYS;
-    use crate::database::{cooling_daily_summary, cooling_thermal_delta_daily_summary};
-    use sqlx::SqlitePool;
+    use crate::database::native_database::{
+      NativeCancellation, cooling_daily_summary, cooling_thermal_delta_daily_summary,
+    };
+    use crate::database::test_database::TestDatabase;
 
     /// A pinned window well in the past, so a zero-day retention would
     /// take every row it does not protect.
@@ -2357,45 +2295,46 @@ mod tests {
         + Duration::days(COOLING_BAND_BASELINE_EXTENSION_MAX_CALENDAR_DAYS as i64 - 1)
     }
 
-    async fn insert_daily(pool: &SqlitePool, date: NaiveDate) {
-      sqlx::query(
-        "INSERT INTO cooling_daily_summary (date, coverage_minutes) VALUES ($1, 1440)",
+    async fn insert_daily(database: &TestDatabase, date: NaiveDate) {
+      database
+        .execute(format!(
+          "INSERT INTO cooling_daily_summary (date, coverage_minutes) \
+           VALUES ('{date}', 1440)"
+        ))
+        .await;
+    }
+
+    async fn daily_dates(database: &TestDatabase) -> Vec<NaiveDate> {
+      cooling_daily_summary::select_all_daily_cooling_summaries(
+        database,
+        NativeCancellation::new(),
       )
-      .bind(date.format("%Y-%m-%d").to_string())
-      .execute(pool)
       .await
-      .unwrap();
+      .unwrap()
+      .into_iter()
+      .map(|day| day.date)
+      .collect()
     }
 
-    async fn daily_dates(pool: &SqlitePool) -> Vec<NaiveDate> {
-      cooling_daily_summary::select_all_daily_cooling_summaries_from_pool(pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|day| day.date)
-        .collect()
+    async fn insert_delta(database: &TestDatabase, date: NaiveDate) {
+      database
+        .execute(format!(
+          "INSERT INTO cooling_thermal_delta_daily_summary (date, source, coverage_minutes) \
+           VALUES ('{date}', 'Desk', 60)"
+        ))
+        .await;
     }
 
-    async fn insert_delta(pool: &SqlitePool, date: NaiveDate) {
-      sqlx::query(
-        "INSERT INTO cooling_thermal_delta_daily_summary (date, source, coverage_minutes)
-         VALUES ($1, 'Desk', 60)",
+    async fn delta_dates(database: &TestDatabase) -> Vec<NaiveDate> {
+      cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries(
+        database,
+        NativeCancellation::new(),
       )
-      .bind(date.format("%Y-%m-%d").to_string())
-      .execute(pool)
       .await
-      .unwrap();
-    }
-
-    async fn delta_dates(pool: &SqlitePool) -> Vec<NaiveDate> {
-      cooling_thermal_delta_daily_summary::select_all_thermal_delta_daily_summaries_from_pool(
-                pool,
-            )
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|day| day.date)
-            .collect()
+      .unwrap()
+      .into_iter()
+      .map(|day| day.date)
+      .collect()
     }
 
     #[test]
@@ -2409,15 +2348,15 @@ mod tests {
 
     #[tokio::test]
     async fn daily_rows_up_to_the_cap_survive_and_the_day_after_it_is_deleted() {
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      create_tables(&pool, &[COOLING_DAILY_SUMMARY_DDL]).await;
+      let database = TestDatabase::open().await;
       let past_cap = cap_end() + Duration::days(1);
       for date in [PINNED.0, PINNED.1, cap_end(), past_cap] {
-        insert_daily(&pool, date).await;
+        insert_daily(&database, date).await;
       }
 
-      cooling_daily_summary::delete_old_data_from_pool(
-        &pool,
+      cooling_daily_summary::delete_old_data(
+        &database,
+        NativeCancellation::new(),
         0,
         &[retention_exempt_window(PINNED)],
       )
@@ -2425,7 +2364,7 @@ mod tests {
       .unwrap();
 
       assert_eq!(
-        daily_dates(&pool).await,
+        daily_dates(&database).await,
         vec![PINNED.0, PINNED.1, cap_end()],
         "the day after the cap is the first one retention may take"
       );
@@ -2433,15 +2372,15 @@ mod tests {
 
     #[tokio::test]
     async fn delta_rows_up_to_the_cap_survive_and_the_day_after_it_is_deleted() {
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      create_tables(&pool, &[COOLING_THERMAL_DELTA_DAILY_SUMMARY_DDL]).await;
+      let database = TestDatabase::open().await;
       let past_cap = cap_end() + Duration::days(1);
       for date in [PINNED.0, PINNED.1, cap_end(), past_cap] {
-        insert_delta(&pool, date).await;
+        insert_delta(&database, date).await;
       }
 
-      cooling_thermal_delta_daily_summary::delete_old_data_from_pool(
-        &pool,
+      cooling_thermal_delta_daily_summary::delete_old_data(
+        &database,
+        NativeCancellation::new(),
         0,
         &[retention_exempt_window(PINNED)],
       )
@@ -2449,33 +2388,45 @@ mod tests {
       .unwrap();
 
       assert_eq!(
-        delta_dates(&pool).await,
+        delta_dates(&database).await,
         vec![PINNED.0, PINNED.1, cap_end()]
       );
     }
   }
 
-  // ── persist_day_rollup_from_pool ──
+  // ── persist_day_rollup ──
 
   mod persist_day_rollup {
     use super::*;
     use crate::cooling_hourly_rollup::HourlyCoolingSummary;
-    use sqlx::SqlitePool;
+    use crate::database::native_database::{NativeCancellation, NativeDatabaseError};
+    use crate::database::test_database::TestDatabase;
 
-    async fn create_daily_table(pool: &SqlitePool) {
-      create_tables(pool, &[COOLING_DAILY_SUMMARY_DDL]).await;
-    }
-
-    async fn create_hourly_table(pool: &SqlitePool) {
-      create_tables(pool, &[COOLING_HOURLY_SUMMARY_DDL]).await;
+    async fn persist(
+      database: &TestDatabase,
+      summary: Option<&DailyCoolingSummary>,
+      hours: &[HourlyCoolingSummary],
+      fans: &[crate::cooling_fan_rollup::FanDailySummary],
+      thermal_deltas: &[ThermalDeltaDailySummary],
+      covariates: &CovariateDaySummary,
+    ) -> Result<(), NativeDatabaseError> {
+      crate::database::native_database::cooling_rollup::persist_day_rollup(
+        database,
+        NativeCancellation::new(),
+        DayRollup {
+          summary: summary.cloned(),
+          hours: hours.to_vec(),
+          fans: fans.to_vec(),
+          thermal_deltas: thermal_deltas.to_vec(),
+          covariates: covariates.clone(),
+          band_power_fans: Default::default(),
+        },
+      )
+      .await
     }
 
     fn summary() -> DailyCoolingSummary {
       summarize_day(date(2026, 8, 20), &[full_sample(5.0, 40.0)]).unwrap()
-    }
-
-    async fn create_fan_table(pool: &SqlitePool) {
-      create_tables(pool, &[COOLING_FAN_DAILY_SUMMARY_DDL]).await;
     }
 
     fn fan() -> crate::cooling_fan_rollup::FanDailySummary {
@@ -2487,10 +2438,6 @@ mod tests {
         rpm_min: 800,
         sample_minutes: 60,
       }
-    }
-
-    async fn create_thermal_delta_table(pool: &SqlitePool) {
-      create_tables(pool, &[COOLING_THERMAL_DELTA_DAILY_SUMMARY_DDL]).await;
     }
 
     fn thermal_delta() -> ThermalDeltaDailySummary {
@@ -2508,17 +2455,6 @@ mod tests {
         mid: BandSummary::default(),
         high: BandSummary::default(),
       }
-    }
-
-    async fn create_covariate_tables(pool: &SqlitePool) {
-      create_tables(
-        pool,
-        &[
-          COOLING_COVARIATE_DAILY_SUMMARY_DDL,
-          COOLING_FAN_COVARIATE_DAILY_SUMMARY_DDL,
-        ],
-      )
-      .await;
     }
 
     fn no_covariates() -> CovariateDaySummary {
@@ -2553,40 +2489,12 @@ mod tests {
       }
     }
 
-    async fn thermal_delta_row_count(pool: &SqlitePool) -> i64 {
-      sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(1) FROM cooling_thermal_delta_daily_summary",
-      )
-      .fetch_one(pool)
-      .await
-      .unwrap()
-    }
-
-    async fn covariate_row_count(pool: &SqlitePool) -> i64 {
-      sqlx::query_scalar::<_, i64>("SELECT COUNT(1) FROM cooling_covariate_daily_summary")
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
-    async fn daily_row_count(pool: &SqlitePool) -> i64 {
-      sqlx::query_scalar::<_, i64>("SELECT COUNT(1) FROM cooling_daily_summary")
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-
     #[tokio::test]
     async fn a_successful_day_commits_every_projection() {
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      create_daily_table(&pool).await;
-      create_hourly_table(&pool).await;
-      create_fan_table(&pool).await;
-      create_thermal_delta_table(&pool).await;
-      create_covariate_tables(&pool).await;
+      let database = TestDatabase::open().await;
 
-      persist_day_rollup_from_pool(
-        &pool,
+      persist(
+        &database,
         Some(&summary()),
         &[hour()],
         &[fan()],
@@ -2596,38 +2504,24 @@ mod tests {
       .await
       .unwrap();
 
-      assert_eq!(daily_row_count(&pool).await, 1);
+      assert_eq!(database.count("cooling_daily_summary").await, 1);
+      assert_eq!(database.count("cooling_hourly_summary").await, 1);
+      assert_eq!(database.count("cooling_fan_daily_summary").await, 1);
       assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(1) FROM cooling_hourly_summary")
-          .fetch_one(&pool)
-          .await
-          .unwrap(),
+        database.count("cooling_thermal_delta_daily_summary").await,
         1
       );
-      assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(1) FROM cooling_fan_daily_summary")
-          .fetch_one(&pool)
-          .await
-          .unwrap(),
-        1
-      );
-      assert_eq!(thermal_delta_row_count(&pool).await, 1);
-      assert_eq!(covariate_row_count(&pool).await, 1);
+      assert_eq!(database.count("cooling_covariate_daily_summary").await, 1);
     }
 
     #[tokio::test]
     async fn a_day_without_paired_ambient_minutes_still_commits_the_other_projections() {
       // Ambient is a separate capability: a machine with no environmental
       // sensor must keep every other rollup, and leave no ΔT row at all.
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      create_daily_table(&pool).await;
-      create_hourly_table(&pool).await;
-      create_fan_table(&pool).await;
-      create_thermal_delta_table(&pool).await;
-      create_covariate_tables(&pool).await;
+      let database = TestDatabase::open().await;
 
-      persist_day_rollup_from_pool(
-        &pool,
+      persist(
+        &database,
         Some(&summary()),
         &[hour()],
         &[fan()],
@@ -2637,24 +2531,25 @@ mod tests {
       .await
       .unwrap();
 
-      assert_eq!(daily_row_count(&pool).await, 1);
-      assert_eq!(thermal_delta_row_count(&pool).await, 0);
-      assert_eq!(covariate_row_count(&pool).await, 0);
+      assert_eq!(database.count("cooling_daily_summary").await, 1);
+      assert_eq!(
+        database.count("cooling_thermal_delta_daily_summary").await,
+        0
+      );
+      assert_eq!(database.count("cooling_covariate_daily_summary").await, 0);
     }
 
     #[tokio::test]
     async fn a_failed_covariate_write_rolls_the_whole_day_back() {
       // Same contract for the co-variate projection (#2068): its cursor
       // must never report a day as summarized while its rows are missing.
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      create_daily_table(&pool).await;
-      create_hourly_table(&pool).await;
-      create_fan_table(&pool).await;
-      create_thermal_delta_table(&pool).await;
-      // `cooling_covariate_daily_summary` deliberately absent.
+      let database = TestDatabase::open().await;
+      database
+        .execute("DROP TABLE cooling_covariate_daily_summary")
+        .await;
 
-      let result = persist_day_rollup_from_pool(
-        &pool,
+      let result = persist(
+        &database,
         Some(&summary()),
         &[hour()],
         &[fan()],
@@ -2664,8 +2559,11 @@ mod tests {
       .await;
 
       assert!(result.is_err(), "the day must fail as a whole");
-      assert_eq!(daily_row_count(&pool).await, 0);
-      assert_eq!(thermal_delta_row_count(&pool).await, 0);
+      assert_eq!(database.count("cooling_daily_summary").await, 0);
+      assert_eq!(
+        database.count("cooling_thermal_delta_daily_summary").await,
+        0
+      );
     }
 
     #[tokio::test]
@@ -2673,14 +2571,13 @@ mod tests {
       // Same contract for the ΔT projection: a day its cursor would report
       // as summarized while its rows are missing is exactly the
       // half-written state the transaction exists to prevent.
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      create_daily_table(&pool).await;
-      create_hourly_table(&pool).await;
-      create_fan_table(&pool).await;
-      // `cooling_thermal_delta_daily_summary` deliberately absent.
+      let database = TestDatabase::open().await;
+      database
+        .execute("DROP TABLE cooling_thermal_delta_daily_summary")
+        .await;
 
-      let result = persist_day_rollup_from_pool(
-        &pool,
+      let result = persist(
+        &database,
         Some(&summary()),
         &[hour()],
         &[fan()],
@@ -2690,20 +2587,17 @@ mod tests {
       .await;
 
       assert!(result.is_err(), "the day must fail as a whole");
-      assert_eq!(daily_row_count(&pool).await, 0);
+      assert_eq!(database.count("cooling_daily_summary").await, 0);
     }
 
     #[tokio::test]
     async fn a_day_without_fan_readings_still_commits_the_other_projections() {
       // Fans are a separate hardware capability: a machine with no fan
       // source must keep its temperature and load rollups.
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      create_daily_table(&pool).await;
-      create_hourly_table(&pool).await;
-      create_fan_table(&pool).await;
+      let database = TestDatabase::open().await;
 
-      persist_day_rollup_from_pool(
-        &pool,
+      persist(
+        &database,
         Some(&summary()),
         &[hour()],
         &[],
@@ -2713,14 +2607,8 @@ mod tests {
       .await
       .unwrap();
 
-      assert_eq!(daily_row_count(&pool).await, 1);
-      assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(1) FROM cooling_fan_daily_summary")
-          .fetch_one(&pool)
-          .await
-          .unwrap(),
-        0
-      );
+      assert_eq!(database.count("cooling_daily_summary").await, 1);
+      assert_eq!(database.count("cooling_fan_daily_summary").await, 0);
     }
 
     #[tokio::test]
@@ -2728,13 +2616,11 @@ mod tests {
       // The projections must land together: a committed daily row with
       // its hourly rows missing is a half-written day the catch-up
       // cursor cannot reliably distinguish from a day that had no pairs.
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      create_daily_table(&pool).await;
-      // `cooling_hourly_summary` deliberately absent, so the hourly
-      // upsert fails after the daily one has already been issued.
+      let database = TestDatabase::open().await;
+      database.execute("DROP TABLE cooling_hourly_summary").await;
 
-      let result = persist_day_rollup_from_pool(
-        &pool,
+      let result = persist(
+        &database,
         Some(&summary()),
         &[hour()],
         &[fan()],
@@ -2745,7 +2631,7 @@ mod tests {
 
       assert!(result.is_err(), "the day must fail as a whole");
       assert_eq!(
-        daily_row_count(&pool).await,
+        database.count("cooling_daily_summary").await,
         0,
         "the daily row must not survive a failed hourly write"
       );
@@ -2756,13 +2642,13 @@ mod tests {
       // Same contract for the fan projection: a day the fan cursor would
       // report as summarized while its rows are missing is exactly the
       // half-written state the transaction exists to prevent.
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      create_daily_table(&pool).await;
-      create_hourly_table(&pool).await;
-      // `cooling_fan_daily_summary` deliberately absent.
+      let database = TestDatabase::open().await;
+      database
+        .execute("DROP TABLE cooling_fan_daily_summary")
+        .await;
 
-      let result = persist_day_rollup_from_pool(
-        &pool,
+      let result = persist(
+        &database,
         Some(&summary()),
         &[hour()],
         &[fan()],
@@ -2772,7 +2658,7 @@ mod tests {
       .await;
 
       assert!(result.is_err(), "the day must fail as a whole");
-      assert_eq!(daily_row_count(&pool).await, 0);
+      assert_eq!(database.count("cooling_daily_summary").await, 0);
     }
   }
 

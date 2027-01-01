@@ -1,25 +1,8 @@
 //! The `cooling_daily_summary` projection, and the `DATA_ARCHIVE` reads the
 //! cooling rollup folds it from, against a finalized native database.
 //!
-//! Runs beside [`crate::database::cooling_daily_summary`],
-//! never instead of it.
-//!
-//! Three differences from the SQLite module, all of them consequences of the
-//! finalized schema rather than choices:
-//!
-//! - **The raw-TEXT pre-filter is gone.** In SQLite the range reads carry a
-//!   widened `timestamp >= ?` bracket beside the exact predicate purely so the
-//!   timestamp index can be range-scanned; the computed `strftime` expression
-//!   cannot be. Natively the exact predicate *is* a stored column
-//!   (`__hv_timestamp_epoch_ms`), so there is nothing to hint around. Dropping
-//!   it cannot change which rows come back - the bracket was chosen to be
-//!   incapable of excluding a row the exact predicate keeps.
-//! - **`CAST(cpu_avg AS REAL)`** reads a `UNION(i BIGINT, r DOUBLE)` column
-//!   natively, so it goes through [`union_real`]. The temperature and power
-//!   columns are plain DOUBLE in the native schema and need no such handling.
-//! - **`date` is read back as text** and decoded with the same grammar the
-//!   sqlx reader uses ([`stored_text::date`]), because there is no sqlx codec
-//!   on this side to hand the cell to.
+//! `cpu_avg` is a `UNION(i BIGINT, r DOUBLE)` column, so it is read through
+//! [`union_real`]. The temperature and power columns are plain DOUBLE.
 
 use chrono::{DateTime, NaiveDate, Utc};
 use duckdb::params;
@@ -42,7 +25,7 @@ const ARCHIVE_TABLE: &str = "DATA_ARCHIVE";
 /// Every archived minute in `[start, end)`, oldest first, for the daily
 /// rollup's own pass.
 ///
-/// The ambient side is deliberately not joined here, exactly as in SQLite: one
+/// The ambient side is deliberately not joined here: one
 /// per-minute ambient value averaged across sources would mix two sensor
 /// placements into a ΔT no sensor observed (#2062), so the Thermal Delta is
 /// folded per source from its own paired read.
@@ -162,7 +145,7 @@ pub async fn max_powered_summarized_date(
   .await
 }
 
-/// `MAX(date)` over `cooling_daily_summary`, decoded the way the SQLite reader
+/// `MAX(date)` over `cooling_daily_summary`, decoded as
 /// decodes it. Shared by the three cursors above so one decoding rule covers
 /// all of them.
 async fn max_date_matching(
@@ -497,4 +480,358 @@ pub async fn delete_old_data(
       })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::archive_data::{HardwareArchiveRow, HardwareData};
+  use crate::cooling_rollup::summarize_day;
+  use crate::database::test_database::{
+    RetentionEdges, TestDatabase, day, empty_minute, steady, utc,
+  };
+
+  fn band(avg: f32, sample_minutes: u32) -> BandSummary {
+    BandSummary {
+      avg: Some(avg),
+      max: Some(avg + 1.0),
+      min: Some(avg - 1.0),
+      sample_minutes,
+    }
+  }
+
+  fn idle_day(date: &str, idle: BandSummary) -> DailyCoolingSummary {
+    DailyCoolingSummary {
+      date: day(date),
+      coverage_minutes: 1440,
+      idle,
+      low: BandSummary::default(),
+      mid: BandSummary::default(),
+      high: BandSummary::default(),
+      power: PowerSummary::default(),
+    }
+  }
+
+  async fn write(database: &NativeDatabase, summary: DailyCoolingSummary) {
+    upsert(database, NativeCancellation::new(), summary)
+      .await
+      .unwrap();
+  }
+
+  async fn days(database: &NativeDatabase) -> Vec<DailyCoolingSummary> {
+    select_all_daily_cooling_summaries(database, NativeCancellation::new())
+      .await
+      .unwrap()
+  }
+
+  async fn minutes_of_august_15(database: &NativeDatabase) -> Vec<ArchiveMinuteSample> {
+    select_archive_minutes_for_range(
+      database,
+      NativeCancellation::new(),
+      &utc("2026-08-15T00:00:00Z"),
+      &utc("2026-08-16T00:00:00Z"),
+    )
+    .await
+    .unwrap()
+  }
+
+  #[tokio::test]
+  async fn a_days_minutes_are_read_up_to_its_end_with_their_own_time() {
+    let database = TestDatabase::open().await;
+    for (at, temperature) in [
+      ("2026-08-16T00:00:00Z", 43.0),
+      ("2026-08-15T23:59:59.999Z", 42.0),
+      ("2026-08-15T00:00:00Z", 41.0),
+      ("2026-08-14T23:59:59Z", 40.0),
+    ] {
+      database.insert_idle_minute(utc(at), temperature).await;
+    }
+    let without_readings = utc("2026-08-15T12:00:00Z");
+    database
+      .insert_minute(without_readings, empty_minute())
+      .await;
+
+    let minutes = minutes_of_august_15(&database).await;
+
+    assert_eq!(
+      minutes
+        .iter()
+        .map(|minute| (minute.timestamp, minute.cpu_temperature_avg))
+        .collect::<Vec<_>>(),
+      [
+        (utc("2026-08-15T00:00:00Z"), Some(41.0)),
+        (without_readings, None),
+        (utc("2026-08-15T23:59:59.999Z"), Some(42.0)),
+      ]
+    );
+    assert_eq!(minutes[1].cpu_usage_avg, None);
+  }
+
+  #[tokio::test]
+  async fn an_empty_database_has_no_days_and_no_cursor() {
+    let database = TestDatabase::open().await;
+    let cancel = NativeCancellation::new;
+
+    assert_eq!(days(&database).await, []);
+    assert_eq!(
+      select_daily_idle_samples(&database, cancel())
+        .await
+        .unwrap(),
+      []
+    );
+    assert_eq!(
+      max_summarized_date(&database, cancel()).await.unwrap(),
+      None
+    );
+    assert_eq!(
+      earliest_archived_timestamp(&database, cancel())
+        .await
+        .unwrap(),
+      None
+    );
+  }
+
+  #[tokio::test]
+  async fn the_earliest_minute_is_the_oldest_not_the_first_written() {
+    let database = TestDatabase::open().await;
+    for at in ["2026-08-15T00:00:00Z", "2026-08-01T00:00:00Z"] {
+      database.insert_idle_minute(utc(at), 40.0).await;
+    }
+
+    assert_eq!(
+      earliest_archived_timestamp(&database, NativeCancellation::new())
+        .await
+        .unwrap(),
+      Some(utc("2026-08-01T00:00:00Z"))
+    );
+  }
+
+  /// The baseline is made of the first qualifying days, so it relies on the
+  /// order.
+  #[tokio::test]
+  async fn days_read_back_as_written_and_in_order() {
+    let database = TestDatabase::open().await;
+    let full = DailyCoolingSummary {
+      coverage_minutes: 1000,
+      low: band(40.0, 300),
+      high: band(70.0, 100),
+      power: PowerSummary {
+        avg: Some(18.5),
+        max: Some(42.0),
+        min: Some(4.5),
+        sample_minutes: 950,
+      },
+      ..idle_day("2026-08-20", band(30.0, 600))
+    };
+    // A machine without a temperature sensor: absent, never zero degrees.
+    let without_temperature = idle_day("2026-08-10", BandSummary::default());
+    write(&database, full.clone()).await;
+    write(&database, without_temperature.clone()).await;
+
+    assert_eq!(days(&database).await, [without_temperature, full]);
+    let samples = select_daily_idle_samples(&database, NativeCancellation::new())
+      .await
+      .unwrap();
+    assert_eq!(
+      samples
+        .iter()
+        .map(|sample| (
+          sample.date,
+          sample.idle_temperature_avg,
+          sample.idle_sample_minutes
+        ))
+        .collect::<Vec<_>>(),
+      [
+        (day("2026-08-10"), None, 0),
+        (day("2026-08-20"), Some(30.0), 600),
+      ]
+    );
+  }
+
+  #[tokio::test]
+  async fn a_day_that_is_rolled_up_again_replaces_its_row() {
+    let database = TestDatabase::open().await;
+    write(&database, idle_day("2026-08-15", band(30.0, 500))).await;
+    let again = idle_day("2026-08-15", band(31.0, 1440));
+    write(&database, again.clone()).await;
+
+    assert_eq!(days(&database).await, [again]);
+  }
+
+  #[tokio::test]
+  async fn a_nan_reading_is_stored_as_an_absent_one() {
+    let database = TestDatabase::open().await;
+    let nan = BandSummary {
+      avg: Some(f32::NAN),
+      max: Some(f32::NAN),
+      min: Some(f32::NAN),
+      sample_minutes: 0,
+    };
+    write(&database, idle_day("2026-08-15", nan)).await;
+
+    assert_eq!(
+      days(&database).await,
+      [idle_day("2026-08-15", BandSummary::default())]
+    );
+    assert_eq!(
+      database
+        .count("cooling_daily_summary WHERE idle_cpu_temperature_avg IS NULL")
+        .await,
+      1
+    );
+  }
+
+  #[tokio::test]
+  async fn expiry_keeps_the_oldest_day_and_the_pinned_window() {
+    let database = TestDatabase::open().await;
+    let edges = RetentionEdges::of(400);
+    for date in edges.all() {
+      database.insert_idle_day(date, 30.0, 600).await;
+    }
+
+    delete_old_data(&database, NativeCancellation::new(), 400, &[edges.window()])
+      .await
+      .unwrap();
+
+    assert_eq!(
+      days(&database)
+        .await
+        .iter()
+        .map(|summary| summary.date)
+        .collect::<Vec<_>>(),
+      edges.kept()
+    );
+  }
+
+  /// A day without the readings a projection needs is no sign that the
+  /// projection fell behind.
+  #[tokio::test]
+  async fn each_cursor_skips_days_without_its_readings() {
+    let database = TestDatabase::open().await;
+    let cancel = NativeCancellation::new;
+    write(&database, idle_day("2026-08-20", BandSummary::default())).await;
+    assert_eq!(
+      max_pairable_summarized_date(&database, cancel())
+        .await
+        .unwrap(),
+      None
+    );
+    write(&database, idle_day("2026-08-15", band(30.0, 120))).await;
+    assert_eq!(
+      max_powered_summarized_date(&database, cancel())
+        .await
+        .unwrap(),
+      None
+    );
+    let powered = DailyCoolingSummary {
+      power: PowerSummary {
+        avg: Some(18.0),
+        max: Some(30.0),
+        min: Some(5.0),
+        sample_minutes: 900,
+      },
+      ..idle_day("2026-08-10", BandSummary::default())
+    };
+    write(&database, powered).await;
+
+    assert_eq!(
+      max_summarized_date(&database, cancel()).await.unwrap(),
+      Some(day("2026-08-20"))
+    );
+    assert_eq!(
+      max_pairable_summarized_date(&database, cancel())
+        .await
+        .unwrap(),
+      Some(day("2026-08-15"))
+    );
+    assert_eq!(
+      max_powered_summarized_date(&database, cancel())
+        .await
+        .unwrap(),
+      Some(day("2026-08-10"))
+    );
+  }
+
+  /// The rollup folds nothing from a part of the three values, and today's
+  /// minutes are not due yet. Counting either would make it look behind on
+  /// every pass.
+  #[tokio::test]
+  async fn the_power_cursor_sees_whole_readings_before_the_bound() {
+    let database = TestDatabase::open().await;
+    let latest = async || {
+      max_powered_archive_timestamp_before(
+        &database,
+        NativeCancellation::new(),
+        &utc("2026-08-20T00:00:00Z"),
+      )
+      .await
+      .unwrap()
+    };
+    let incomplete = HardwareArchiveRow {
+      cpu_power: HardwareData {
+        avg: Some(18.0),
+        max: None,
+        min: None,
+      },
+      ..empty_minute()
+    };
+    let powered = HardwareArchiveRow {
+      cpu_power: steady(18.0),
+      ..empty_minute()
+    };
+    database
+      .insert_idle_minute(utc("2026-08-19T23:59:58Z"), 40.0)
+      .await;
+    database
+      .insert_minute(utc("2026-08-19T23:59:59Z"), incomplete)
+      .await;
+    database
+      .insert_minute(utc("2026-08-20T00:00:00Z"), powered.clone())
+      .await;
+    assert_eq!(latest().await, None);
+
+    let at = utc("2026-08-19T12:00:00Z");
+    database.insert_minute(at, powered).await;
+    assert_eq!(latest().await, Some(at));
+  }
+
+  /// Every step from the archive to the daily row, which catches a column that
+  /// only some of them name.
+  #[tokio::test]
+  async fn archived_minutes_reach_the_daily_row() {
+    let database = TestDatabase::open().await;
+    for (minute, watts) in [(0, 10.0), (1, 20.0), (2, 30.0)] {
+      let row = HardwareArchiveRow {
+        cpu: steady(5.0),
+        cpu_temperature: steady(40.0),
+        cpu_power: HardwareData {
+          avg: Some(watts),
+          max: Some(watts + 2.0),
+          min: Some(watts - 2.0),
+        },
+        ..empty_minute()
+      };
+      let at = utc(&format!("2026-08-15T12:0{minute}:00Z"));
+      database.insert_minute(at, row).await;
+    }
+
+    let minutes = minutes_of_august_15(&database).await;
+    write(
+      &database,
+      summarize_day(day("2026-08-15"), &minutes).unwrap(),
+    )
+    .await;
+
+    let days = days(&database).await;
+    assert_eq!(days[0].idle.avg, Some(40.0));
+    assert_eq!(
+      days[0].power,
+      PowerSummary {
+        avg: Some(20.0),
+        max: Some(32.0),
+        min: Some(8.0),
+        sample_minutes: 3,
+      }
+    );
+  }
 }

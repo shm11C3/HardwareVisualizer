@@ -253,7 +253,6 @@ fn a_held_button_moves_until_it_is_released(cx: &mut TestAppContext) {
 
   app.hold("older", Duration::from_secs(1), false);
   assert!(!app.get("Tab", "24h").is("selected"));
-  // Several moves of 5% are fewer than half a period, which a click would add.
   app.hold("newer", Duration::from_secs(3), false);
   app.pause(pause);
   assert!(app.get("Tab", "24h").is("selected"));
@@ -261,6 +260,73 @@ fn a_held_button_moves_until_it_is_released(cx: &mut TestAppContext) {
   app.hold("older", Duration::from_secs(1), false);
   app.activate("Button", "Back");
   assert!(app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
+fn small_steps_show_at_once_and_are_one_way_back(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  app.activate("Tab", "24h");
+  app.pause(pause);
+  let from = |app: &mut Interface| {
+    let field = app.get("TextInput", "From");
+    let text = field.aria["value"].as_str().unwrap_or_default().to_owned();
+    chrono::NaiveDateTime::parse_from_str(&text, "%Y-%m-%d %H:%M").unwrap()
+  };
+  let zoom = app.window.update(|_, cx| Modifiers::secondary_key(cx));
+  let start = from(&mut app);
+  let minutes = |from: chrono::NaiveDateTime| (from - start).num_minutes();
+  app.activate("Button", "Older");
+  let moved = minutes(from(&mut app));
+  assert!((-31..=-29).contains(&moved), "{moved}");
+  app.activate("Button", "Older");
+  let moved = minutes(from(&mut app));
+  assert!((-61..=-59).contains(&moved), "{moved}");
+  app.activate("Button", "Zoom in");
+  let moved = minutes(from(&mut app));
+  assert!((-26..=-22).contains(&moved), "{moved}");
+  // One notch, without a pause after it.
+  app.turn_wheel_with(Modifiers::shift(), "cpu", 3.);
+  let moved = minutes(from(&mut app));
+  assert!((-54..=-48).contains(&moved), "{moved}");
+  app.turn_wheel_with(zoom, "cpu", 3.);
+  let moved = minutes(from(&mut app));
+  assert!((-25..=-10).contains(&moved), "{moved}");
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "24h").is("selected"));
+
+  app.pause(pause);
+  app.hold("zoom-in", pause, false);
+  let closer = minutes(from(&mut app));
+  assert!(closer > 72, "{closer}");
+  app.activate("Button", "Back");
+  assert!(app.get("Tab", "24h").is("selected"));
+}
+
+#[gpui::test]
+fn a_touchpad_zooms_more_than_a_wheel(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.press("secondary-3");
+  let pause = Duration::from_secs(1);
+  let zoom = app.window.update(|_, cx| Modifiers::secondary_key(cx));
+  let mut hours = |delta| {
+    app.activate("Tab", "24h");
+    app.pause(pause);
+    app.scroll(zoom, "cpu", delta);
+    app.pause(pause);
+    let [from, to] = ["From", "To"].map(|name| {
+      let field = app.get("TextInput", name);
+      let text = field.aria["value"].as_str().unwrap_or_default().to_owned();
+      chrono::NaiveDateTime::parse_from_str(&text, "%Y-%m-%d %H:%M").unwrap()
+    });
+    (to - from).num_minutes() as f32 / 60.
+  };
+  // As far as one notch.
+  let wheel = hours(ScrollDelta::Lines(point(0., 3.)));
+  let touchpad = hours(ScrollDelta::Pixels(point(px(0.), px(60.))));
+  assert!((wheel - 22.8).abs() < 0.1, "{wheel}");
+  assert!((touchpad - 18.96).abs() < 0.1, "{touchpad}");
 }
 
 #[gpui::test]

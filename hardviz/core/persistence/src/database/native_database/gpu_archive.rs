@@ -1,8 +1,4 @@
-//! The GPU_DATA_ARCHIVE family against a finalized native database.
-//!
-//! Runs beside [`crate::database::gpu_archive`] and the GPU
-//! queries in [`crate::database::archive_queries`], for the
-//! reason given in [`super::process_stats`].
+//! The `GPU_DATA_ARCHIVE` table: one row per GPU and minute.
 //!
 //! GPU series stay **name-based** and `gpu_id` stays an opaque stored value:
 //! ADR 0019 keeps the archived name as the subject a user picked, and two
@@ -14,8 +10,8 @@ use duckdb::params;
 use duckdb::types::Value;
 
 use super::NativeDatabaseError;
-use super::cell::quote_identifier;
 use super::data_archive::{tagged_reading_placeholder, union_member_expression};
+use super::metadata::quote_identifier;
 use super::process_stats::sqlite_timestamp_text;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::series::{EPOCH_COLUMN, NativeSeriesQuery, NativeSeriesWindow, select_series};
@@ -27,11 +23,9 @@ use crate::database::archive_queries::{
 
 const TABLE: &str = "GPU_DATA_ARCHIVE";
 
-/// The GPU measurement columns the writers bind as `Option<f32>`, which is why
-/// the stable schema holds them as `UNION(i BIGINT, r DOUBLE)`. The remaining
-/// ones are written from `Option<i32>` and stay single-class BIGINT, so the
-/// SQLite query's `CAST(... AS REAL)` becomes an explicit conversion instead of
-/// a member extraction.
+/// The measurement columns written from `Option<f32>`, which the schema holds as
+/// `UNION(i BIGINT, r DOUBLE)` for the reason in [`super::data_archive`]. The
+/// others are written from `Option<i32>` and are a BIGINT.
 const TAGGED_COLUMNS: [&str; 4] =
   ["usage_avg", "usage_max", "usage_min", "temperature_avg"];
 
@@ -80,9 +74,8 @@ pub async fn insert(
   for (column, reading) in readings {
     columns.push(quote_identifier(column));
     match reading {
-      // A tagged column takes the class SQLite's INTEGER affinity would have
-      // given the reading; an absent one stays a NULL column rather than
-      // becoming a union of a NULL member.
+      // An absent reading stays a NULL column rather than becoming a union of a
+      // NULL member.
       Some(reading) => {
         placeholders.push(tagged_reading_placeholder(reading, &mut parameters));
       }
@@ -126,9 +119,7 @@ pub async fn insert(
     .await
 }
 
-/// Delete rows older than the Retention Period, returning how many went. The
-/// membership rule is the byte-wise text comparison SQLite performs; see
-/// [`super::process_stats::delete_old_data`].
+/// Delete rows older than the Retention Period, returning how many went.
 pub async fn delete_old_data(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -154,7 +145,7 @@ pub async fn delete_old_data(
     .await
 }
 
-/// The native form of [`crate::database::gpu_archive::rename_gpu_name`].
+/// Move the history of one GPU name to another, returning how many rows moved.
 pub async fn rename_gpu_name(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -180,11 +171,9 @@ pub async fn rename_gpu_name(
     .await
 }
 
-/// The native form of
-/// [`crate::database::archive_queries::select_gpu_archive_series`].
+/// One column of one GPU over a range, as one point per bucket.
 ///
-/// `gpu_name` is matched by exact stored bytes, including an embedded NUL,
-/// because that is the subject key the SQLite query uses.
+/// `gpu_name` is matched by its exact stored bytes, including an embedded NUL.
 pub async fn select_gpu_archive_series(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -209,13 +198,9 @@ pub async fn select_gpu_archive_series(
   select_series(database, cancellation, query, bounds).await
 }
 
-/// The native form of
-/// [`crate::database::archive_queries::select_gpu_names`].
+/// The names with a history, in byte order.
 ///
-/// `'Unknown'` is excluded the way the SQLite query excludes it: as a stored
-/// value that names no adapter, not as a missing row. DuckDB orders VARCHAR by
-/// the same byte order SQLite's BINARY collation uses, so the returned order is
-/// the source's.
+/// `'Unknown'` is left out: it is a stored value that names no adapter.
 pub async fn select_gpu_names(
   database: &NativeDatabase,
   cancellation: NativeCancellation,
@@ -247,6 +232,8 @@ pub async fn select_gpu_names(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::database::archive_queries::ArchiveBucketTimestamp;
+  use crate::database::test_database::{TestDatabase, utc};
 
   #[test]
   fn single_class_gpu_columns_convert_instead_of_extracting_a_member() {
@@ -259,5 +246,195 @@ mod tests {
       value_expression("dedicated_memory_max"),
       "CAST(\"dedicated_memory_max\" AS DOUBLE)"
     );
+  }
+
+  /// A GPU minute whose readings are `first`, `first + 1` and so on, in the
+  /// order of the columns.
+  fn numbered(gpu_name: &str, first: i32) -> GpuData {
+    GpuData {
+      gpu_id: None,
+      gpu_name: gpu_name.to_owned(),
+      usage_avg: Some(first as f32),
+      usage_max: Some((first + 1) as f32),
+      usage_min: Some((first + 2) as f32),
+      temperature_avg: Some((first + 3) as f32),
+      temperature_max: Some(first + 4),
+      temperature_min: Some(first + 5),
+      dedicated_memory_avg: Some(first + 6),
+      dedicated_memory_max: Some(first + 7),
+      dedicated_memory_min: Some(first + 8),
+      core_clock_avg: Some(first + 9),
+      core_clock_max: Some(first + 10),
+      core_clock_min: Some(first + 11),
+      memory_clock_avg: Some(first + 12),
+      memory_clock_max: Some(first + 13),
+      memory_clock_min: Some(first + 14),
+    }
+  }
+
+  impl TestDatabase {
+    async fn insert_gpu(&self, at: &str, data: GpuData) {
+      insert(self, NativeCancellation::new(), data, utc(at))
+        .await
+        .unwrap();
+    }
+
+    /// One bucket over the five minutes the tests below write into.
+    async fn gpu_bucket(
+      &self,
+      column: GpuArchiveColumn,
+      gpu_name: &str,
+    ) -> ArchiveSeriesPoint {
+      let window = NativeSeriesWindow {
+        start: &utc("2026-06-08T00:00:00Z"),
+        end: &utc("2026-06-08T00:04:59Z"),
+        bucket_width_ms: 300_000,
+        bucket_timestamp: ArchiveBucketTimestamp::Start,
+      };
+      let series = select_gpu_archive_series(
+        self,
+        NativeCancellation::new(),
+        column,
+        gpu_name,
+        window,
+      )
+      .await
+      .unwrap();
+      series.into_iter().next().unwrap()
+    }
+
+    async fn gpu_names(&self) -> Vec<String> {
+      select_gpu_names(self, NativeCancellation::new())
+        .await
+        .unwrap()
+    }
+  }
+
+  #[tokio::test]
+  async fn every_column_answers_with_its_own_reading() {
+    let database = TestDatabase::open().await;
+    database
+      .insert_gpu("2026-06-08T00:00:10Z", numbered("GPU", 1))
+      .await;
+
+    let columns = [
+      GpuArchiveColumn::UsageAvg,
+      GpuArchiveColumn::UsageMax,
+      GpuArchiveColumn::UsageMin,
+      GpuArchiveColumn::TemperatureAvg,
+      GpuArchiveColumn::TemperatureMax,
+      GpuArchiveColumn::TemperatureMin,
+      GpuArchiveColumn::DedicatedMemoryAvg,
+      GpuArchiveColumn::DedicatedMemoryMax,
+      GpuArchiveColumn::DedicatedMemoryMin,
+      GpuArchiveColumn::CoreClockAvg,
+      GpuArchiveColumn::CoreClockMax,
+      GpuArchiveColumn::CoreClockMin,
+      GpuArchiveColumn::MemoryClockAvg,
+      GpuArchiveColumn::MemoryClockMax,
+      GpuArchiveColumn::MemoryClockMin,
+    ];
+    for (index, column) in columns.into_iter().enumerate() {
+      let found = database.gpu_bucket(column, "GPU").await;
+      assert_eq!(found.value, Some(index as f64 + 1.0), "{}", column.sql());
+    }
+  }
+
+  #[tokio::test]
+  async fn a_series_has_the_minutes_of_one_name_whichever_adapter_reported_it() {
+    let database = TestDatabase::open().await;
+    let from = |gpu_id: &str, data: GpuData| GpuData {
+      gpu_id: Some(gpu_id.to_owned()),
+      ..data
+    };
+    let first = from("adapter-1", numbered("GPU A", 40));
+    let second = from("adapter-2", numbered("GPU A", 70));
+    database.insert_gpu("2026-06-08T00:00:10Z", first).await;
+    database.insert_gpu("2026-06-08T00:01:10Z", second).await;
+    database
+      .insert_gpu("2026-06-08T00:01:10Z", numbered("GPU B", 99))
+      .await;
+
+    for (column, expected) in [
+      (GpuArchiveColumn::UsageAvg, 55.0),
+      (GpuArchiveColumn::UsageMax, 71.0),
+      (GpuArchiveColumn::UsageMin, 42.0),
+    ] {
+      let found = database.gpu_bucket(column, "GPU A").await;
+      assert_eq!(found.value, Some(expected), "{}", column.sql());
+    }
+  }
+
+  #[tokio::test]
+  async fn a_nan_does_not_hide_the_reading_beside_it() {
+    let database = TestDatabase::open().await;
+    let nan = GpuData {
+      usage_avg: Some(f32::NAN),
+      temperature_max: None,
+      ..numbered("GPU", 1)
+    };
+    database.insert_gpu("2026-06-08T00:00:10Z", nan).await;
+    assert_eq!(
+      database
+        .gpu_bucket(GpuArchiveColumn::UsageAvg, "GPU")
+        .await
+        .value,
+      None
+    );
+
+    database
+      .insert_gpu("2026-06-08T00:01:10Z", numbered("GPU", 30))
+      .await;
+    for (column, expected) in [
+      (GpuArchiveColumn::UsageAvg, 30.0),
+      (GpuArchiveColumn::TemperatureMax, 34.0),
+    ] {
+      let found = database.gpu_bucket(column, "GPU").await;
+      assert_eq!((found.value, found.value_count), (Some(expected), 1));
+    }
+  }
+
+  #[tokio::test]
+  async fn the_names_are_listed_once_without_the_unknown_one() {
+    let database = TestDatabase::open().await;
+    for name in ["GPU B", "a\0b", "GPU A", "Unknown", "GPU B"] {
+      database
+        .insert_gpu("2026-06-08T00:00:10Z", numbered(name, 1))
+        .await;
+    }
+
+    assert_eq!(database.gpu_names().await, ["GPU A", "GPU B", "a\0b"]);
+  }
+
+  #[tokio::test]
+  async fn a_rename_moves_only_the_rows_of_that_exact_name() {
+    let database = TestDatabase::open().await;
+    for name in ["GPU", "GPU", "GPU 2"] {
+      database
+        .insert_gpu("2026-06-08T00:00:10Z", numbered(name, 1))
+        .await;
+    }
+
+    let renamed =
+      rename_gpu_name(&database, NativeCancellation::new(), "GPU", "GPU 3").await;
+
+    assert_eq!(renamed.unwrap(), 2);
+    assert_eq!(database.gpu_names().await, ["GPU 2", "GPU 3"]);
+  }
+
+  #[tokio::test]
+  async fn a_cleanup_deletes_what_is_older_than_the_retention_period() {
+    let database = TestDatabase::open().await;
+    for (name, days) in [("expired", 31), ("kept", 29)] {
+      let at = Utc::now() - Duration::days(days);
+      insert(&database, NativeCancellation::new(), numbered(name, 1), at)
+        .await
+        .unwrap();
+    }
+
+    let deleted = delete_old_data(&database, NativeCancellation::new(), 30).await;
+
+    assert_eq!(deleted.unwrap(), 1);
+    assert_eq!(database.gpu_names().await, ["kept"]);
   }
 }

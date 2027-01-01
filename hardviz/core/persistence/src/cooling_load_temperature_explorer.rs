@@ -298,26 +298,33 @@ fn median(values: &mut [f32]) -> Option<f32> {
   })
 }
 
-/// [`derive_load_temperature_explorer`] against an explicit pool.
+/// [`derive_load_temperature_explorer`] against an explicit database.
 ///
 /// Resolves the baseline lifecycle through the shared resolver (so the
 /// pinned baseline wins once one exists, exactly as the band comparison
 /// does), then reads only the hourly rows the two resulting windows
 /// cover.
 /// Test-only since #2134: [`load_cooling_load_temperature_explorer`] is
-/// routed through the dispatch boundary instead of an explicit pool.
+/// routed through the dispatch boundary instead of an explicit database.
 #[cfg(test)]
-pub(crate) async fn load_cooling_load_temperature_explorer_from_pool(
-  pool: &sqlx::SqlitePool,
+pub(crate) async fn load_cooling_load_temperature_explorer_from(
+  database: &crate::database::native_database::NativeDatabase,
   today: NaiveDate,
   recent_days: u32,
-) -> Result<CoolingLoadTemperatureExplorer, sqlx::Error> {
-  use crate::cooling_baseline::resolve_baseline_state_from_pool;
-  use crate::database;
+) -> Result<
+  CoolingLoadTemperatureExplorer,
+  crate::database::native_database::NativeDatabaseError,
+> {
+  use crate::cooling_baseline::resolve_baseline_state_from;
+  use crate::database::native_database::NativeCancellation;
 
   let idle_samples =
-    database::cooling_daily_summary::select_daily_idle_samples_from_pool(pool).await?;
-  let baseline_state = resolve_baseline_state_from_pool(pool, &idle_samples).await?;
+    crate::database::native_database::cooling_daily_summary::select_daily_idle_samples(
+      database,
+      NativeCancellation::new(),
+    )
+    .await?;
+  let baseline_state = resolve_baseline_state_from(database, &idle_samples).await?;
   let yesterday = today - Duration::days(1);
 
   let BaselineState::Established {
@@ -337,13 +344,15 @@ pub(crate) async fn load_cooling_load_temperature_explorer_from_pool(
   // One read spanning both windows. They can be a year apart, but the
   // rows between them are narrow and bounded by the rollup's retention,
   // and a single range keeps this to one query.
-  let hours = database::cooling_hourly_summary::select_hours_in_date_range_from_pool(
-    pool,
-    window_start_date
-      .min(yesterday - Duration::days(clamp_recent_days(recent_days) as i64 - 1)),
-    yesterday,
-  )
-  .await?;
+  let hours =
+    crate::database::native_database::cooling_hourly_summary::select_hours_in_date_range(
+      database,
+      NativeCancellation::new(),
+      window_start_date
+        .min(yesterday - Duration::days(clamp_recent_days(recent_days) as i64 - 1)),
+      yesterday,
+    )
+    .await?;
 
   Ok(derive_load_temperature_explorer(
     &hours,
@@ -353,8 +362,8 @@ pub(crate) async fn load_cooling_load_temperature_explorer_from_pool(
   ))
 }
 
-/// [`load_cooling_load_temperature_explorer_from_pool`], routed through the
-/// dispatch boundary (#2134) instead of Core's process-wide SQLite pool,
+/// [`load_cooling_load_temperature_explorer_from`], routed through the
+/// dispatch boundary (#2134) instead of Core's process-wide SQLite database,
 /// over the current Baseline Period (#2544): the recent hours never reach
 /// back across the latest Hardware Change.
 pub async fn load_cooling_load_temperature_explorer(
@@ -412,10 +421,6 @@ pub async fn load_cooling_load_temperature_explorer(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::database::test_schema::{
-    COOLING_BASELINE_DDL, COOLING_DAILY_SUMMARY_DDL, COOLING_HOURLY_SUMMARY_DDL,
-    create_tables,
-  };
 
   fn date(y: i32, m: u32, d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, d).unwrap()
@@ -877,63 +882,29 @@ mod tests {
   mod pinned_baseline {
     use super::*;
     use crate::cooling_hourly_rollup::format_hour_start;
-    use sqlx::SqlitePool;
+    use crate::database::test_database::TestDatabase;
 
-    async fn setup_tables(pool: &SqlitePool) {
-      create_tables(
-        pool,
-        &[
-          COOLING_DAILY_SUMMARY_DDL,
-          COOLING_BASELINE_DDL,
-          COOLING_HOURLY_SUMMARY_DDL,
-        ],
-      )
-      .await;
-    }
-
-    async fn insert_establishing_days(pool: &SqlitePool, start: NaiveDate) {
-      use crate::cooling_baseline::{
-        COOLING_BASELINE_QUALIFYING_IDLE_MINUTES,
-        COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS,
-      };
-      for offset in 0..COOLING_BASELINE_REQUIRED_QUALIFYING_DAYS {
-        sqlx::query(
-          "INSERT INTO cooling_daily_summary
-             (date, idle_cpu_temperature_avg, idle_sample_minutes, coverage_minutes)
-           VALUES ($1, 30.0, $2, 1440)",
-        )
-        .bind(
-          (start + Duration::days(offset as i64))
-            .format("%Y-%m-%d")
-            .to_string(),
-        )
-        .bind(COOLING_BASELINE_QUALIFYING_IDLE_MINUTES as i64)
-        .execute(pool)
-        .await
-        .unwrap();
-      }
-    }
-
-    async fn insert_hour(pool: &SqlitePool, hour_start: NaiveDateTime, temperature: f32) {
-      sqlx::query(
-        "INSERT INTO cooling_hourly_summary
-           (hour_start, cpu_usage_avg, cpu_temperature_avg, sample_minutes)
-         VALUES ($1, 5.0, $2, 60)",
-      )
-      .bind(format_hour_start(hour_start))
-      .bind(temperature)
-      .execute(pool)
-      .await
-      .unwrap();
+    async fn insert_hour(
+      database: &TestDatabase,
+      hour_start: NaiveDateTime,
+      temperature: f32,
+    ) {
+      database
+        .execute(format!(
+          "INSERT INTO cooling_hourly_summary \
+             (hour_start, cpu_usage_avg, cpu_temperature_avg, sample_minutes) \
+           VALUES ('{}', 5.0, {temperature}, 60)",
+          format_hour_start(hour_start)
+        ))
+        .await;
     }
 
     #[tokio::test]
     async fn an_establishing_baseline_short_circuits_before_reading_any_hours() {
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      setup_tables(&pool).await;
+      let database = TestDatabase::open().await;
 
       let result =
-        load_cooling_load_temperature_explorer_from_pool(&pool, date(2026, 8, 20), 28)
+        load_cooling_load_temperature_explorer_from(&database, date(2026, 8, 20), 28)
           .await
           .unwrap();
 
@@ -948,28 +919,26 @@ mod tests {
       // Same regression as the band comparison's loader: the Explorer's
       // baseline window must come from the pinned row, not from a
       // re-derivation over whatever daily rows still exist.
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      setup_tables(&pool).await;
+      let database = TestDatabase::open().await;
       let start = date(2026, 8, 1);
-      insert_establishing_days(&pool, start).await;
-      insert_hour(&pool, hour_at(start, 12), 30.0).await;
+      database.insert_establishing_days(start, 30.0).await;
+      insert_hour(&database, hour_at(start, 12), 30.0).await;
 
       let established =
-        load_cooling_load_temperature_explorer_from_pool(&pool, date(2026, 8, 20), 28)
+        load_cooling_load_temperature_explorer_from(&database, date(2026, 8, 20), 28)
           .await
           .unwrap();
       let (baseline, _, _) = established_result(established);
       assert_eq!(baseline.start_date, start);
       assert_eq!(baseline.points.len(), 1);
 
-      sqlx::query("DELETE FROM cooling_daily_summary")
-        .execute(&pool)
-        .await
-        .unwrap();
-      insert_establishing_days(&pool, date(2027, 6, 1)).await;
+      database.execute("DELETE FROM cooling_daily_summary").await;
+      database
+        .insert_establishing_days(date(2027, 6, 1), 30.0)
+        .await;
 
       let after_cleanup =
-        load_cooling_load_temperature_explorer_from_pool(&pool, date(2027, 6, 20), 28)
+        load_cooling_load_temperature_explorer_from(&database, date(2027, 6, 20), 28)
           .await
           .unwrap();
       let (baseline, _, _) = established_result(after_cleanup);
@@ -982,15 +951,16 @@ mod tests {
 
     #[tokio::test]
     async fn the_bounded_read_still_covers_a_baseline_window_far_before_the_recent_one() {
-      let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-      setup_tables(&pool).await;
+      let database = TestDatabase::open().await;
       let baseline_start = date(2026, 1, 1);
       let today = date(2026, 8, 20);
-      insert_establishing_days(&pool, baseline_start).await;
-      insert_hour(&pool, hour_at(baseline_start, 12), 30.0).await;
-      insert_hour(&pool, hour_at(date(2026, 8, 18), 12), 44.0).await;
+      database
+        .insert_establishing_days(baseline_start, 30.0)
+        .await;
+      insert_hour(&database, hour_at(baseline_start, 12), 30.0).await;
+      insert_hour(&database, hour_at(date(2026, 8, 18), 12), 44.0).await;
 
-      let result = load_cooling_load_temperature_explorer_from_pool(&pool, today, 7)
+      let result = load_cooling_load_temperature_explorer_from(&database, today, 7)
         .await
         .unwrap();
       let (baseline, recent, _) = established_result(result);

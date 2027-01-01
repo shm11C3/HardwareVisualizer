@@ -1,31 +1,20 @@
-#![cfg(feature = "duckdb-archive")]
 //! The cooling rollup's retention cleanup through the dispatch boundary
 //! (#2331): every ambient source's first qualifying ΔT days survive
-//! `cooling_rollup::cleanup_old_data`, on SQLite and on the native database
-//! alike.
+//! `cooling_rollup::cleanup_old_data`.
 //!
-//! Companion to `duckdb_dispatch_cooling.rs`, which proves the cooling
-//! family routes to the selected backend. This file proves the one cleanup
-//! rule that family's reads depend on: only the first source to establish is
-//! pinned, so a second source's reference is derived on read from its own
-//! first qualifying days, and the cleanup must keep exactly those rows on
-//! both engines while the rows around them age out. It lives in its own file
-//! because the dispatch boundary is configured once per process.
+//! Only the first source to establish is pinned, so a second source's reference
+//! is derived on read from its own first qualifying days. The cleanup must keep
+//! exactly those rows while the rows around them age out.
 
-mod native_support;
+mod selected_database;
 
 use chrono::{Duration, NaiveDate};
 use hardviz_persistence::cooling_covariate_rollup::CovariateDaySummary;
 use hardviz_persistence::cooling_delta_baseline::EstablishedDeltaBaseline;
 use hardviz_persistence::cooling_rollup::{BandSummary, cleanup_old_data};
 use hardviz_persistence::cooling_thermal_delta_rollup::ThermalDeltaDailySummary;
-use hardviz_persistence::database::db;
 use hardviz_persistence::database::dispatch;
-use hardviz_persistence::database::native_database::{
-  AuthorityState, select_native_database,
-};
-use hardviz_persistence::database::native_schema;
-use native_support::NativeFixture;
+use selected_database::SelectedDatabase;
 
 /// `days` completed local days before today. The cleanup's cutoff is a
 /// local date, so the fixture is laid out relative to it rather than on
@@ -89,10 +78,8 @@ async fn surviving_rows() -> Vec<ThermalDeltaDailySummary> {
 }
 
 #[tokio::test]
-async fn cleanup_keeps_every_sources_first_qualifying_days_on_both_backends() {
-  let fixture = NativeFixture::new();
-  assert!(db::init(fixture.source.clone()));
-  fixture.migrated_pool().await.close().await;
+async fn cleanup_keeps_every_sources_first_qualifying_days() {
+  let _database = SelectedDatabase::open().await;
 
   // The pinned desk week, long past the 400-day cutoff.
   let desk_week: Vec<_> = (514..=520)
@@ -125,7 +112,6 @@ async fn cleanup_keeps_every_sources_first_qualifying_days_on_both_backends() {
     .collect();
   expected.sort_by(|a, b| (a.date, &a.source).cmp(&(b.date, &b.source)));
 
-  // --- Not selected: the cleanup runs against SQLite. ---
   seed(&desk_week).await;
   seed(&living_room_week).await;
   seed(&deletable).await;
@@ -147,45 +133,8 @@ async fn cleanup_keeps_every_sources_first_qualifying_days_on_both_backends() {
   assert_eq!(
     surviving_rows().await,
     expected,
-    "SQLite: the pinned week, the second source's first seven qualifying days and the \
+    "the pinned week, the second source's first seven qualifying days and the \
      recent row survive; its earlier non-qualifying days, its qualifying day past the \
      extension cap and the hallway row age out"
-  );
-
-  // --- Build, reconcile and select a native database from the cleaned
-  // source, then tell the boundary to adopt it. ---
-  fixture.finalize().await;
-  let (_, verified) = fixture.try_reconcile().await.unwrap();
-  let paths = fixture.authority_paths();
-  assert!(dispatch::init(
-    paths.clone(),
-    native_schema::NATIVE_SCHEMA_VERSION
-  ));
-  select_native_database(paths, verified).await.unwrap();
-  assert_eq!(
-    dispatch::reobserve_authority().await.unwrap(),
-    AuthorityState::NativeSelected
-  );
-  assert_eq!(
-    surviving_rows().await,
-    expected,
-    "the native database starts from exactly the rows SQLite kept"
-  );
-
-  // --- Selected: the same deletable rows written natively must age out
-  // the same way, and the same rows must survive. ---
-  seed(&deletable).await;
-  assert_eq!(
-    surviving_rows().await.len(),
-    expected.len() + deletable.len(),
-    "the deletable rows were written to the native database"
-  );
-
-  cleanup_old_data().await;
-
-  assert_eq!(
-    surviving_rows().await,
-    expected,
-    "native: the cleanup keeps and removes exactly what SQLite did"
   );
 }

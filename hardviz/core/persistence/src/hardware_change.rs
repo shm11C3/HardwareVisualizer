@@ -23,9 +23,7 @@
 //!   for neither.
 //!
 //! The records are user-entered facts about the machine, so nothing expires
-//! them and they are not Application Preferences. They are native-only
-//! (ADR 0030): while SQLite is authoritative every call answers
-//! [`NativeOnly::NeedsNativeDatabase`].
+//! them and they are not Application Preferences.
 
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
@@ -33,7 +31,7 @@ use std::ops::RangeInclusive;
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 
 use crate::cooling_rollup::oldest_kept_date;
-use crate::database::dispatch::{self, DispatchError, NativeOnly};
+use crate::database::dispatch::{self, DispatchError};
 
 /// A part of the machine a Hardware Change can name.
 ///
@@ -166,11 +164,6 @@ pub enum HardwareChangeRejection {
 pub enum HardwareChangeWriteError {
   #[error(transparent)]
   Rejected(#[from] HardwareChangeRejection),
-  /// The conversion lifecycle closed the write gate.
-  #[error(
-    "the database is unavailable for writing right now (a conversion is in progress)"
-  )]
-  WritesPaused,
   #[error(transparent)]
   Dispatch(#[from] DispatchError),
 }
@@ -217,16 +210,14 @@ fn today() -> NaiveDate {
 }
 
 /// Every Hardware Change, oldest first.
-pub async fn list() -> Result<NativeOnly<Vec<HardwareChange>>, DispatchError> {
+pub async fn list() -> Result<Vec<HardwareChange>, DispatchError> {
   dispatch::hardware_change::list().await
 }
 
 /// Record `change`. On a date that already has a record, the parts are added
 /// to that record, and the time and the note replace its own: the caller shows
 /// the existing record before saving, so what it sends is what the user kept.
-pub async fn record(
-  change: HardwareChange,
-) -> Result<NativeOnly<()>, HardwareChangeWriteError> {
+pub async fn record(change: HardwareChange) -> Result<(), HardwareChangeWriteError> {
   check_date(&change, now())?;
   write(dispatch::hardware_change::record(change)).await
 }
@@ -236,31 +227,22 @@ pub async fn record(
 pub async fn update(
   original_date: NaiveDate,
   change: HardwareChange,
-) -> Result<NativeOnly<()>, HardwareChangeWriteError> {
+) -> Result<(), HardwareChangeWriteError> {
   check_date(&change, now())?;
   write(dispatch::hardware_change::update(original_date, change)).await
 }
 
 /// Delete the record on `date`.
-pub async fn delete(date: NaiveDate) -> Result<NativeOnly<()>, HardwareChangeWriteError> {
+pub async fn delete(date: NaiveDate) -> Result<(), HardwareChangeWriteError> {
   write(dispatch::hardware_change::delete(date)).await
 }
 
-/// Run one guarded write. The permit is held across the write, as the
-/// Storage Health writes do, because these writes come from the user at any
-/// time rather than from a producer the conversion pauses.
 async fn write(
-  operation: impl Future<Output = Result<NativeOnly<HardwareChangeWrite>, DispatchError>>,
-) -> Result<NativeOnly<()>, HardwareChangeWriteError> {
-  let Some(_permit) = dispatch::acquire_write_permit().await else {
-    return Err(HardwareChangeWriteError::WritesPaused);
-  };
+  operation: impl Future<Output = Result<HardwareChangeWrite, DispatchError>>,
+) -> Result<(), HardwareChangeWriteError> {
   match operation.await? {
-    NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
-    NativeOnly::Available(HardwareChangeWrite::Saved) => Ok(NativeOnly::Available(())),
-    NativeOnly::Available(HardwareChangeWrite::Rejected(rejection)) => {
-      Err(rejection.into())
-    }
+    HardwareChangeWrite::Saved => Ok(()),
+    HardwareChangeWrite::Rejected(rejection) => Err(rejection.into()),
   }
 }
 
@@ -367,32 +349,12 @@ mod tests {
     );
   }
 
-  /// Nothing in this crate's unit tests selects a native database through
-  /// the process-wide boundary, so SQLite answers and every call reports that
-  /// it needs the native database - after the date rule, which needs no
-  /// database.
+  /// The date rule needs no database, and none is open here.
   #[tokio::test]
-  async fn while_sqlite_answers_records_need_the_native_database() {
-    // The writes take a permit, so a parallel test that closes the
-    // process-wide write gate would answer `WritesPaused` instead.
-    #[cfg(feature = "duckdb-archive")]
-    let _guard = dispatch::test_support::lock_write_gate().await;
+  async fn a_change_is_not_recorded_in_the_future() {
     let change =
       HardwareChange::new(today(), HardwareChangeParts::new([Cooler]).unwrap(), None);
 
-    assert_eq!(list().await.unwrap(), NativeOnly::NeedsNativeDatabase);
-    assert!(matches!(
-      record(change.clone()).await,
-      Ok(NativeOnly::NeedsNativeDatabase)
-    ));
-    assert!(matches!(
-      update(today(), change.clone()).await,
-      Ok(NativeOnly::NeedsNativeDatabase)
-    ));
-    assert!(matches!(
-      delete(today()).await,
-      Ok(NativeOnly::NeedsNativeDatabase)
-    ));
     assert!(matches!(
       record(HardwareChange {
         date: today().succ_opt().unwrap(),
