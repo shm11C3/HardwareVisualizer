@@ -10,7 +10,8 @@ migrations, the SQLite writers for the converted history, the #2088 candidate
 builder, finalization into App's stable schema, and then the native writers and
 `delete_old_data` of every raw archive family through the blocking owner. No
 product code changed; the probe is the ignored integration test
-[`hardviz/core/persistence/tests/duckdb_retention_probe.rs`](../../hardviz/core/persistence/tests/duckdb_retention_probe.rs).
+[`hardviz/core/persistence/tests/duckdb_retention_probe.rs`](https://github.com/shm11C3/HardwareVisualizer/blob/v1.15.0/hardviz/core/persistence/tests/duckdb_retention_probe.rs)
+at v1.15.0. It starts from a SQLite database, so `main` no longer has it.
 
 Measured on 2026-09-16 UTC (2026-09-17 JST, the date in the artifact names)
 on Windows 11 Pro x64 (AMD Ryzen 7 7800X3D, 16 logical CPUs, 64 GiB)
@@ -173,7 +174,7 @@ Still open, and not claimed here:
   (see the [durability plan](hardware-archive-duckdb-distribution-evidence.md#durability-plan-for-2084)).
 - Whole-application memory with the collectors and the frontend running.
 
-Reproduce with:
+Reproduce at v1.15.0 with:
 
 ```bash
 HV_PROBE_CHECKPOINT=1 HV_DUCKDB_RETENTION_PROBE_OUT=/tmp/retention.json cargo test -p hardviz-persistence --release --test duckdb_retention_probe -- --ignored --nocapture
