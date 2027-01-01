@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Backup and restore (#3314) through the dispatch boundary.
 //!
 //! One sequential test, like `duckdb_dispatch.rs`, because the boundary's state

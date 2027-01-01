@@ -140,7 +140,7 @@ choosing one sample for it.
 - They are their own tables, not new columns on an existing one (decision 3).
 - They arrive as one native schema upgrade step and are listed in
   `NATIVE_ONLY_TABLES`, so conversion creates them empty (decisions 5 and 7).
-- On SQLite and in builds without `duckdb-archive`, the capacity section shows
+- On SQLite, the capacity section shows
   the "needs the native database" state with a pointer to the existing
   Settings conversion action, distinct from empty data and from a read failure
   (decisions 4 and 6). The health section still works there, so the tab

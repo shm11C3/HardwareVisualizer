@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Baseline Periods (#2544, ADR 0034) through the dispatch boundary: a
 //! recorded Hardware Change starts the cooling baseline over from the days
 //! after it, the recent window stays after it, and deleting or moving the

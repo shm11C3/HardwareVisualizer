@@ -354,12 +354,6 @@ jobs:
       - name: Check Core clippy (feature-off, Windows sensor-service surface)
         if: matrix.platform == 'windows-latest'
         run: cargo clippy -p hardviz-core --no-default-features --all-targets -- -D warnings
-
-      # duckdb-archive is a default feature, so this is the only place that
-      # still exercises the SQLite-only fallback kept until ADR 0025 removes
-      # it in v2.0.0.
-      - name: Check Core clippy (feature-off, SQLite-only fallback)
-        run: cargo clippy -p hardviz-persistence --no-default-features --all-targets -- -D warnings
   #
   # Core tests, except hardviz-persistence (test-persistence)
   #
@@ -456,8 +450,6 @@ jobs:
       # nextest runs each test in its own process, so the DuckDB integration
       # binaries under hardviz/core/persistence/tests/ run in parallel without sharing the
       # process-wide database path. Scheduling rules live in .config/nextest.toml.
-      # duckdb-archive is a default feature, so this already builds and runs
-      # the DuckDB integration tests without an explicit flag.
       - name: Run persistence tests
         run: cargo nextest run -p hardviz-persistence --profile ci --partition count:${{ matrix.partition }}
   #
@@ -627,7 +619,7 @@ jobs:
         run: node --experimental-strip-types scripts/licenses/check-duckdb-license-version.ts
 
       - name: Check Rust licenses
-        run: cargo deny --manifest-path Cargo.toml --config deny.toml --features duckdb-archive check licenses
+        run: cargo deny --manifest-path Cargo.toml --config deny.toml check licenses
   #
   # Final merge gate: Strict checks for required jobs = success, unnecessary jobs = skipped
   #

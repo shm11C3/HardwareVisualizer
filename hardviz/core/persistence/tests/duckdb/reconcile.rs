@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Reconciliation of a finalized native database against its live SQLite
 //! source, and the durable authority selection that may follow it.
 //!

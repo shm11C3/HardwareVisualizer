@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! The Storage Health family, native beside SQLite.
 //!
 //! Every test here is a differential one: one fixture is seeded through the

@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! The native schema upgrade path and native-only tables (ADR 0030), driven
 //! through the production conversion against the production schema definition.
 //!

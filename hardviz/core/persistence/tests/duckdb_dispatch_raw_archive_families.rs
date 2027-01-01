@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Dispatch routing (#2134) for the four raw archive families:
 //! `DATA_ARCHIVE`, `GPU_DATA_ARCHIVE`, Ambient and Fan.
 //!

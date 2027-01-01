@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Whether the native Process Stats family answers what the SQLite family
 //! answers.
 //!

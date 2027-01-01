@@ -2148,7 +2148,6 @@ mod tests {
     assert!(archived >= real_use * 0.95 - 0.01, "archived {archived}");
   }
 
-  #[cfg(feature = "duckdb-archive")]
   #[test]
   fn a_short_build_of_many_short_compilers_is_a_workload_period() {
     use crate::workload_period::{GpuRecording, NameMinute, detect_periods};

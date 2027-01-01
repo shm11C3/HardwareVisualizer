@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Workload Periods (#3162) read from a native database built from the
 //! production schema and written by the production archive writers.
 //!

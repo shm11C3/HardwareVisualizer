@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Recurring expiry, checkpoint and space-reuse measurement for the
 //! implemented native backend (#2089).
 //!
@@ -10,7 +9,7 @@
 //! blocking owner. Run it with
 //!
 //! ```text
-//! cargo test -p hardviz-core --features duckdb-archive --release \
+//! cargo test -p hardviz-persistence --release \
 //!   --test duckdb_retention_probe -- --ignored --nocapture
 //! ```
 //!

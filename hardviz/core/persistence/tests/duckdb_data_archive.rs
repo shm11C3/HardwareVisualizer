@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Whether the native DATA_ARCHIVE family answers what the SQLite family
 //! answers.
 //!

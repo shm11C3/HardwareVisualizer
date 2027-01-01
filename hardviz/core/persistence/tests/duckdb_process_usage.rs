@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! The use of apps and their processes over a period (#3312) through the dispatch
 //! boundary, from minutes the production archive writers wrote.
 //!

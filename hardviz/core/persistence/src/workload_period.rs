@@ -208,13 +208,11 @@ pub async fn workload_periods(
   dispatch::workload_period::select_workload_periods(start, end, logical_processors).await
 }
 
-#[cfg(feature = "duckdb-archive")]
 pub(crate) use detection::{
   DetectedPeriod, GpuMinute, GpuRecording, NameMinute, detect_periods,
 };
 
 /// Detection runs only where a native database can be read.
-#[cfg(feature = "duckdb-archive")]
 mod detection {
   use std::collections::BTreeMap;
 
@@ -506,7 +504,7 @@ mod detection {
   }
 }
 
-#[cfg(all(test, feature = "duckdb-archive"))]
+#[cfg(test)]
 mod tests {
   use chrono::Duration;
 

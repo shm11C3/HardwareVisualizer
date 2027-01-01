@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! The dispatch boundary itself (#2134): which backend answers, and when the
 //! answer is allowed to change.
 //!
@@ -264,7 +263,7 @@ async fn dispatch_answers_from_the_durably_selected_backend_and_only_when_told()
   );
 
   // Hardware Change records are written and read through the same boundary,
-  // under the write permit, into the production table.
+  // into the production table.
   let today = chrono::Local::now().date_naive();
   let cooler = HardwareChange::new(
     today,

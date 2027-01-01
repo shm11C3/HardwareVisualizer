@@ -159,12 +159,6 @@ pub async fn record_volume_capacity(
   let sampled_at = Utc::now();
   let rows = sample_rows(volumes, identity_hash_key);
 
-  let Some(_permit) = dispatch::acquire_write_permit().await else {
-    return Err(
-      "the database is unavailable for writing right now (a conversion is in progress)"
-        .to_string(),
-    );
-  };
   dispatch::volume_capacity::record_samples(rows, sampled_at, local_date(sampled_at))
     .await
     .map_err(|e| format!("Failed to store volume capacity samples: {e}"))?;

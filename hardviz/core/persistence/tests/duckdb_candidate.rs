@@ -1,5 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
-
 use std::path::{Path, PathBuf};
 
 use duckdb::{AccessMode, Config, Connection};
