@@ -35,6 +35,22 @@ pub enum Operation {
   },
   ReadFrameCapture,
   StopFrameCapture,
+  /// Record what the threads of the same processes do. Independent of a frame
+  /// capture, and uses its own connection.
+  StartThreadCapture {
+    executable: String,
+  },
+  /// Explain intervals of one thread of the target. Without intervals, this only
+  /// keeps the capture alive and returns its state.
+  ExplainThread {
+    thread_id: u32,
+    intervals: Vec<Interval>,
+  },
+  /// List the threads of the target that were active in the interval.
+  ListActiveThreads {
+    interval: Interval,
+  },
+  StopThreadCapture,
 }
 
 impl Request {
@@ -43,13 +59,24 @@ impl Request {
       return Err("Sensor service protocol mismatch");
     }
 
-    if let Operation::StartFrameCapture { executable } = &self.operation
-      && !is_plain_file_name(executable)
-    {
-      return Err("The capture target must be a plain file name");
+    match &self.operation {
+      Operation::StartFrameCapture { executable }
+      | Operation::StartThreadCapture { executable }
+        if !is_plain_file_name(executable) =>
+      {
+        Err("The capture target must be a plain file name")
+      }
+      Operation::ExplainThread { intervals, .. }
+        if intervals.len() > MAX_INTERVALS
+          || !intervals.iter().all(Interval::is_valid) =>
+      {
+        Err("Invalid capture intervals")
+      }
+      Operation::ListActiveThreads { interval } if !interval.is_valid() => {
+        Err("Invalid capture interval")
+      }
+      _ => Ok(()),
     }
-
-    Ok(())
   }
 }
 
@@ -239,6 +266,123 @@ pub struct FrameBatch {
   pub malformed_rows: u64,
 }
 
+/// Performance counter ticks, without the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Interval {
+  pub from_qpc: i64,
+  pub to_qpc: i64,
+}
+
+impl Interval {
+  fn is_valid(&self) -> bool {
+    0 <= self.from_qpc && self.from_qpc < self.to_qpc
+  }
+}
+
+/// What a thread did in a part of an interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThreadWork {
+  Running,
+  /// It could run, but no processor was given to it.
+  Ready,
+  /// A read from a drive ended when the wait did. That does not prove a link.
+  StorageRead,
+  /// The same for a read of memory that was not loaded.
+  PageRead,
+  Sleeping,
+  /// Only for the explained thread, which then had nothing to do.
+  WaitingForMessages,
+  WaitingUnknown,
+  /// Outside the history, or not a thread of the target at that time.
+  NotRecorded,
+}
+
+/// The thread that did the work of a part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Actor {
+  Itself,
+  /// Another thread of the target, by its ID.
+  Application(u32),
+  /// A thread of any other program, which is not named.
+  OtherProgram,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "(ThreadWork, Actor, i64)", into = "(ThreadWork, Actor, i64)")]
+pub struct ThreadPart {
+  pub work: ThreadWork,
+  pub actor: Actor,
+  pub ticks: i64,
+}
+
+impl From<ThreadPart> for (ThreadWork, Actor, i64) {
+  fn from(part: ThreadPart) -> Self {
+    (part.work, part.actor, part.ticks)
+  }
+}
+
+impl From<(ThreadWork, Actor, i64)> for ThreadPart {
+  fn from((work, actor, ticks): (ThreadWork, Actor, i64)) -> Self {
+    Self { work, actor, ticks }
+  }
+}
+
+/// Where the time of one interval went. Waits for another thread are replaced by
+/// what that thread did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadExplanation {
+  /// Largest first.
+  pub parts: Vec<ThreadPart>,
+  /// Ticks of the parts that did not fit.
+  pub omitted_ticks: i64,
+  /// How many sleeps the parts contain. Many short ones can be a check for
+  /// something that is not ready yet.
+  pub sleeps: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActiveThread {
+  pub thread_id: u32,
+  pub running_ticks: i64,
+  pub ready_ticks: i64,
+  pub read_ticks: i64,
+}
+
+/// Totals since the capture started. With any loss, a wait can have the wrong
+/// reason.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadLoss {
+  pub etw_events: u64,
+  pub etw_buffers: u64,
+  /// Events the service could not process in time.
+  pub dropped_events: u64,
+}
+
+// The most one request asks for and one reply carries, so that it always fits
+// `MAX_FRAME`.
+pub const MAX_INTERVALS: usize = 64;
+pub const MAX_THREAD_PARTS: usize = 12;
+pub const MAX_ACTIVE_THREADS: usize = 64;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadReport {
+  pub state: CaptureState,
+  pub qpc_frequency: i64,
+  /// The time that can be asked about. Events arrive up to about a second late.
+  pub covered: Option<Interval>,
+  /// `None` while the loss is unknown, which is not the same as no loss.
+  pub loss: Option<ThreadLoss>,
+  /// Processes that could not be checked and are not part of the target.
+  pub unidentified_processes: u64,
+  /// One for each requested interval, in the same order.
+  pub explanations: Vec<ThreadExplanation>,
+  pub active: Vec<ActiveThread>,
+}
+
 /// A provider result timed on the monotonic clock shared by both processes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -292,6 +436,9 @@ pub enum Payload {
   FrameCaptureStarted(Result<(), CaptureRefusal>),
   /// `None` when this connection has not started a capture.
   FrameCapture(Option<Box<FrameBatch>>),
+  ThreadCaptureStarted(Result<(), CaptureRefusal>),
+  /// `None` when this connection has not started a thread capture.
+  ThreadCapture(Option<Box<ThreadReport>>),
   Failure(String),
 }
 
@@ -458,6 +605,91 @@ mod tests {
       )
       .is_err()
     );
+  }
+
+  #[test]
+  fn thread_requests_need_a_plain_file_name_and_ordered_intervals() {
+    let accepted = |operation: &str| {
+      decode_request(format!(r#"{{"version":3,"operation":{operation}}}"#).as_bytes())
+        .is_ok()
+    };
+    assert!(accepted(
+      r#"{"StartThreadCapture":{"executable":"App.exe"}}"#
+    ));
+    assert!(!accepted(
+      r#"{"StartThreadCapture":{"executable":"C:\\App.exe"}}"#
+    ));
+
+    let list = |from: i64, to: i64| {
+      format!(
+        r#"{{"ListActiveThreads":{{"interval":{{"from_qpc":{from},"to_qpc":{to}}}}}}}"#
+      )
+    };
+    assert!(accepted(&list(0, 1)));
+    for (from, to) in [(1, 1), (2, 1), (-1, 1), (i64::MIN, i64::MAX)] {
+      assert!(!accepted(&list(from, to)), "{from} {to}");
+    }
+
+    let explain = |count: usize, interval: &str| {
+      let intervals = vec![interval; count].join(",");
+      format!(r#"{{"ExplainThread":{{"thread_id":1,"intervals":[{intervals}]}}}}"#)
+    };
+    let valid = r#"{"from_qpc":0,"to_qpc":1}"#;
+    assert!(accepted(&explain(0, valid)));
+    assert!(accepted(&explain(MAX_INTERVALS, valid)));
+    assert!(!accepted(&explain(MAX_INTERVALS + 1, valid)));
+    assert!(!accepted(&explain(1, r#"{"from_qpc":1,"to_qpc":0}"#)));
+  }
+
+  #[test]
+  fn the_largest_thread_report_fits_one_reply() {
+    let part = ThreadPart {
+      work: ThreadWork::WaitingForMessages,
+      actor: Actor::Application(u32::MAX),
+      ticks: i64::MAX,
+    };
+    let explanation = ThreadExplanation {
+      parts: vec![part; MAX_THREAD_PARTS],
+      omitted_ticks: i64::MAX,
+      sleeps: u32::MAX,
+    };
+    let active = ActiveThread {
+      thread_id: u32::MAX,
+      running_ticks: i64::MAX,
+      ready_ticks: i64::MAX,
+      read_ticks: i64::MAX,
+    };
+    // One reply carries either explanations or active threads.
+    for (explanations, active) in [
+      (vec![explanation; MAX_INTERVALS], Vec::new()),
+      (Vec::new(), vec![active; MAX_ACTIVE_THREADS]),
+    ] {
+      let reply = Reply {
+        version: VERSION,
+        generation: u64::MAX,
+        payload: Payload::ThreadCapture(Some(Box::new(ThreadReport {
+          state: CaptureState::Ended(CaptureEnd::SystemSuspended),
+          qpc_frequency: i64::MAX,
+          covered: Some(Interval {
+            from_qpc: i64::MAX,
+            to_qpc: i64::MAX,
+          }),
+          loss: Some(ThreadLoss {
+            etw_events: u64::MAX,
+            etw_buffers: u64::MAX,
+            dropped_events: u64::MAX,
+          }),
+          unidentified_processes: u64::MAX,
+          explanations,
+          active,
+        }))),
+      };
+
+      let bytes = serde_json::to_vec(&reply).unwrap();
+      assert!(bytes.len() <= MAX_FRAME, "{}", bytes.len());
+      let decoded: Reply = serde_json::from_slice(&bytes).unwrap();
+      assert!(matches!(decoded.payload, Payload::ThreadCapture(Some(_))));
+    }
   }
 
   #[test]

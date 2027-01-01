@@ -1,0 +1,763 @@
+//! Keeps what every thread did in the last seconds, and explains an interval of
+//! one thread from it.
+//!
+//! The rules follow `docs/design/performance-analysis.md`. They state what was
+//! seen. What it means for the user is decided by the application.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Duration;
+
+use super::protocol::{
+  ActiveThread, Actor, MAX_ACTIVE_THREADS, MAX_THREAD_PARTS, ThreadExplanation,
+  ThreadPart, ThreadWork,
+};
+
+const HISTORY: Duration = Duration::from_secs(10);
+/// Bounds memory. Older history is given up first when a PC is very busy.
+const MAX_SPANS: usize = 3_000_000;
+/// A read explains a wait only when it ended this long before the wait did...
+const READ_BEFORE: Duration = Duration::from_micros(50);
+/// ...or this long after it, because Windows can record the end of a read late.
+const READ_AFTER: Duration = Duration::from_micros(10);
+/// How many threads that ended a wait are followed.
+const MAX_DEPTH: u32 = 4;
+
+// Thread states and wait reasons as Windows numbers them in a context switch.
+const STATE_TERMINATED: u8 = 4;
+const STATE_WAITING: u8 = 5;
+const REASON_DELAY_EXECUTION: u8 = 4;
+const REASON_USER_REQUEST: u8 = 13;
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Event {
+  pub(super) time: i64,
+  pub(super) kind: EventKind,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum EventKind {
+  Switch {
+    cpu: u16,
+    old: u32,
+    new: u32,
+    old_state: u8,
+    wait_reason: u8,
+  },
+  Ready {
+    cpu: u16,
+    thread: u32,
+    by_interrupt: bool,
+  },
+  Owner {
+    thread: u32,
+    process: u32,
+  },
+  Read {
+    thread: u32,
+    kind: ReadKind,
+  },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadKind {
+  Storage,
+  Page,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+  Running,
+  Ready,
+  Waiting { reason: u8, read: Option<ReadKind> },
+  Ended,
+}
+
+/// Lasts until the next span of the same thread starts.
+#[derive(Debug, Clone, Copy)]
+struct Span {
+  start: i64,
+  /// Windows reuses thread IDs, so the owner belongs to the span.
+  process: u32,
+  /// The thread that ended this wait. Zero when none is known.
+  waker: u32,
+  state: State,
+}
+
+#[derive(Default)]
+struct Thread {
+  process: u32,
+  /// Has belonged to the target. Its ID can belong to another program now.
+  is_target: bool,
+  spans: VecDeque<Span>,
+  last_read: Option<(i64, ReadKind)>,
+}
+
+pub(super) struct ThreadHistory {
+  history: i64,
+  read_before: i64,
+  read_after: i64,
+  max_spans: usize,
+  threads: HashMap<u32, Thread>,
+  /// The thread on each logical processor. Zero when idle or unknown.
+  running: Vec<u32>,
+  targets: HashSet<u32>,
+  spans: usize,
+  covered: Option<(i64, i64)>,
+  next_prune: i64,
+  second: i64,
+}
+
+impl ThreadHistory {
+  pub(super) fn new(qpc_frequency: i64) -> Self {
+    let ticks =
+      |time: Duration| (time.as_secs_f64() * qpc_frequency as f64).round() as i64;
+    Self {
+      history: ticks(HISTORY),
+      read_before: ticks(READ_BEFORE),
+      read_after: ticks(READ_AFTER),
+      max_spans: MAX_SPANS,
+      threads: HashMap::new(),
+      running: Vec::new(),
+      targets: HashSet::new(),
+      spans: 0,
+      covered: None,
+      next_prune: 0,
+      second: qpc_frequency,
+    }
+  }
+
+  /// The time that can be asked about.
+  pub(super) fn covered(&self) -> Option<(i64, i64)> {
+    self.covered
+  }
+
+  /// Only threads of these processes can be explained. Comes before the owner
+  /// events of the process.
+  pub(super) fn add_target(&mut self, process: u32) {
+    self.targets.insert(process);
+  }
+
+  pub(super) fn add(&mut self, event: Event) {
+    let time = event.time;
+    let (_, latest) = self.covered.get_or_insert((time, time));
+    *latest = time.max(*latest);
+
+    match event.kind {
+      EventKind::Switch {
+        cpu,
+        old,
+        new,
+        old_state,
+        wait_reason,
+      } => {
+        let cpu = usize::from(cpu);
+        if self.running.len() <= cpu {
+          self.running.resize(cpu + 1, 0);
+        }
+        self.running[cpu] = new;
+        let state = match old_state {
+          STATE_WAITING => State::Waiting {
+            reason: wait_reason,
+            read: None,
+          },
+          STATE_TERMINATED => State::Ended,
+          _ => State::Ready,
+        };
+        self.begin(old, time, state);
+        self.begin(new, time, State::Running);
+      }
+      EventKind::Ready {
+        cpu,
+        thread,
+        by_interrupt,
+      } => {
+        let waker = match self.running.get(usize::from(cpu)) {
+          Some(&waker) if !by_interrupt => waker,
+          _ => 0,
+        };
+        let waiting = self
+          .threads
+          .get_mut(&thread)
+          .and_then(|thread| thread.spans.back_mut())
+          .filter(|span| matches!(span.state, State::Waiting { .. }));
+        if let Some(wait) = waiting {
+          wait.waker = waker;
+          self.begin(thread, time, State::Ready);
+        }
+      }
+      EventKind::Owner { thread, process } => {
+        let thread = self.threads.entry(thread).or_default();
+        if thread.process == 0 {
+          for span in &mut thread.spans {
+            span.process = process;
+          }
+        }
+        thread.process = process;
+        thread.is_target |= self.targets.contains(&process);
+      }
+      EventKind::Read { thread, kind } => self.read(thread, time, kind),
+    }
+
+    if time >= self.next_prune {
+      self.next_prune = time + self.second;
+      self.prune();
+    }
+  }
+
+  fn begin(&mut self, id: u32, time: i64, state: State) {
+    // The idle thread of every processor.
+    if id == 0 {
+      return;
+    }
+    let (before, after) = (self.read_before, self.read_after);
+    let thread = self.threads.entry(id).or_default();
+    if let Some(Span {
+      start,
+      state: State::Waiting { read, .. },
+      ..
+    }) = thread.spans.back_mut()
+      && let Some((ended, kind)) = thread.last_read
+      && ended >= *start
+      && explains(ended, time, before, after)
+    {
+      *read = Some(kind);
+    }
+    thread.spans.push_back(Span {
+      start: time,
+      process: thread.process,
+      waker: 0,
+      state,
+    });
+    self.spans += 1;
+  }
+
+  fn read(&mut self, id: u32, ended: i64, kind: ReadKind) {
+    let (before, after) = (self.read_before, self.read_after);
+    let Some(thread) = self.threads.get_mut(&id) else {
+      return;
+    };
+    thread.last_read = Some((ended, kind));
+    // The wait may have ended already.
+    for i in (1..thread.spans.len()).rev() {
+      let wait_ended = thread.spans[i].start;
+      if wait_ended < ended - after {
+        break;
+      }
+      let wait = &mut thread.spans[i - 1];
+      if let State::Waiting { read, .. } = &mut wait.state
+        && ended >= wait.start
+        && explains(ended, wait_ended, before, after)
+        && *read != Some(ReadKind::Page)
+      {
+        *read = Some(kind);
+      }
+    }
+  }
+
+  fn prune(&mut self) {
+    let Some((from, latest)) = &mut self.covered else {
+      return;
+    };
+    *from = (*from).max(*latest - self.history);
+    while self.spans > self.max_spans && *from < *latest {
+      *from += (*latest - *from + 1) / 2;
+      self.spans = drop_before(&mut self.threads, *from);
+    }
+    self.spans = drop_before(&mut self.threads, *from);
+  }
+
+  /// What a thread of the target did, and what it waited for.
+  pub(super) fn explain(&self, thread: u32, from: i64, to: i64) -> ThreadExplanation {
+    let mut found = Found {
+      root: thread,
+      ticks: HashMap::new(),
+      sleeps: 0,
+    };
+    self.follow(thread, from, to, 0, &mut found);
+
+    let mut parts = found
+      .ticks
+      .into_iter()
+      .map(|((work, actor), ticks)| ThreadPart { work, actor, ticks })
+      .collect::<Vec<_>>();
+    parts.sort_unstable_by_key(|part| std::cmp::Reverse(part.ticks));
+    let kept = parts.len().min(MAX_THREAD_PARTS);
+    ThreadExplanation {
+      omitted_ticks: parts.drain(kept..).map(|part| part.ticks).sum(),
+      parts,
+      sleeps: found.sleeps,
+    }
+  }
+
+  fn follow(&self, id: u32, from: i64, to: i64, depth: u32, found: &mut Found) {
+    let mut explained = 0;
+    for (span, start, end) in self.spans(id, from, to) {
+      let ticks = end - start;
+      let actor = if !self.targets.contains(&span.process) {
+        if depth == 0 {
+          continue;
+        }
+        Actor::OtherProgram
+      } else if id == found.root {
+        Actor::Itself
+      } else {
+        Actor::Application(id)
+      };
+      explained += ticks;
+
+      let work = match span.state {
+        State::Running => ThreadWork::Running,
+        State::Ready => ThreadWork::Ready,
+        State::Ended => ThreadWork::NotRecorded,
+        State::Waiting {
+          read: Some(ReadKind::Page),
+          ..
+        } => ThreadWork::PageRead,
+        State::Waiting {
+          read: Some(ReadKind::Storage),
+          ..
+        } => ThreadWork::StorageRead,
+        State::Waiting {
+          reason: REASON_DELAY_EXECUTION,
+          ..
+        } => {
+          found.sleeps += 1;
+          ThreadWork::Sleeping
+        }
+        State::Waiting {
+          reason: REASON_USER_REQUEST,
+          ..
+        } if actor == Actor::Itself => ThreadWork::WaitingForMessages,
+        State::Waiting { .. }
+          if span.waker != 0 && span.waker != id && depth < MAX_DEPTH =>
+        {
+          self.follow(span.waker, start, end, depth + 1, found);
+          continue;
+        }
+        State::Waiting { .. } => ThreadWork::WaitingUnknown,
+      };
+      found.add(work, actor, ticks);
+    }
+    if to - from > explained {
+      found.add(
+        ThreadWork::NotRecorded,
+        Actor::Itself,
+        to - from - explained,
+      );
+    }
+  }
+
+  /// The threads of the target that were active in the interval, without what
+  /// they waited for.
+  pub(super) fn active(&self, from: i64, to: i64) -> Vec<ActiveThread> {
+    let mut active = Vec::new();
+    for (&id, _) in self.threads.iter().filter(|(_, thread)| thread.is_target) {
+      let mut thread = ActiveThread {
+        thread_id: id,
+        running_ticks: 0,
+        ready_ticks: 0,
+        read_ticks: 0,
+      };
+      for (span, start, end) in self.spans(id, from, to) {
+        let total = match span.state {
+          _ if !self.targets.contains(&span.process) => continue,
+          State::Running => &mut thread.running_ticks,
+          State::Ready => &mut thread.ready_ticks,
+          State::Waiting { read: Some(_), .. } => &mut thread.read_ticks,
+          State::Waiting { .. } | State::Ended => continue,
+        };
+        *total += end - start;
+      }
+      if thread.ticks() > 0 {
+        active.push(thread);
+      }
+    }
+    active.sort_unstable_by_key(|thread| std::cmp::Reverse(thread.ticks()));
+    active.truncate(MAX_ACTIVE_THREADS);
+    active
+  }
+
+  /// The spans of a thread, cut to the part of the interval that is covered.
+  fn spans(
+    &self,
+    id: u32,
+    from: i64,
+    to: i64,
+  ) -> impl Iterator<Item = (Span, i64, i64)> + '_ {
+    let (first, latest) = self.covered.unwrap_or_default();
+    let (from, to) = (from.max(first), to.min(latest));
+    let spans = self.threads.get(&id).map(|thread| &thread.spans);
+    let begin = spans.map_or(0, |spans| {
+      spans
+        .partition_point(|span| span.start <= from)
+        .saturating_sub(1)
+    });
+
+    spans
+      .into_iter()
+      .flat_map(move |spans| {
+        (begin..spans.len()).map(move |i| {
+          let end = spans.get(i + 1).map_or(latest, |next| next.start);
+          (spans[i], spans[i].start.max(from), end.min(to))
+        })
+      })
+      .take_while(move |(span, ..)| span.start < to)
+      .filter(|(_, start, end)| end > start)
+  }
+}
+
+impl ActiveThread {
+  fn ticks(&self) -> i64 {
+    self.running_ticks + self.ready_ticks + self.read_ticks
+  }
+}
+
+struct Found {
+  root: u32,
+  ticks: HashMap<(ThreadWork, Actor), i64>,
+  sleeps: u32,
+}
+
+impl Found {
+  fn add(&mut self, work: ThreadWork, actor: Actor, ticks: i64) {
+    *self.ticks.entry((work, actor)).or_default() += ticks;
+  }
+}
+
+fn explains(read_ended: i64, wait_ended: i64, before: i64, after: i64) -> bool {
+  read_ended >= wait_ended - before && read_ended <= wait_ended + after
+}
+
+/// Drops spans that ended before `time`, and returns how many are left.
+fn drop_before(threads: &mut HashMap<u32, Thread>, time: i64) -> usize {
+  let mut left = 0;
+  threads.retain(|_, thread| {
+    while thread.spans.get(1).is_some_and(|next| next.start <= time) {
+      thread.spans.pop_front();
+    }
+    left += thread.spans.len();
+    !matches!(thread.spans.front(), Some(span) if span.state == State::Ended && span.start <= time)
+  });
+  left
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  const OWN: u32 = 100;
+  const OTHER: u32 = 200;
+  const UI: u32 = 1;
+  const HELPER: u32 = 2;
+  const FOREIGN: u32 = 3;
+
+  /// Two processors at one tick per microsecond. `UI` and `HELPER` belong to
+  /// the target.
+  fn history() -> ThreadHistory {
+    let mut history = ThreadHistory::new(1_000_000);
+    history.add_target(OWN);
+    for (thread, process) in [(UI, OWN), (HELPER, OWN), (FOREIGN, OTHER)] {
+      add(&mut history, 0, EventKind::Owner { thread, process });
+    }
+    history
+  }
+
+  fn add(history: &mut ThreadHistory, time: i64, kind: EventKind) {
+    history.add(Event { time, kind });
+  }
+
+  fn switch(history: &mut ThreadHistory, time: i64, cpu: u16, old: u32, new: u32) {
+    leave(history, time, cpu, old, new, STATE_WAITING, 0);
+  }
+
+  fn leave(
+    history: &mut ThreadHistory,
+    time: i64,
+    cpu: u16,
+    old: u32,
+    new: u32,
+    old_state: u8,
+    wait_reason: u8,
+  ) {
+    let kind = EventKind::Switch {
+      cpu,
+      old,
+      new,
+      old_state,
+      wait_reason,
+    };
+    add(history, time, kind);
+  }
+
+  fn ready(history: &mut ThreadHistory, time: i64, cpu: u16, thread: u32, dpc: bool) {
+    let kind = EventKind::Ready {
+      cpu,
+      thread,
+      by_interrupt: dpc,
+    };
+    add(history, time, kind);
+  }
+
+  fn read(history: &mut ThreadHistory, time: i64, thread: u32, kind: ReadKind) {
+    add(history, time, EventKind::Read { thread, kind });
+  }
+
+  fn parts(history: &ThreadHistory, from: i64, to: i64) -> Vec<(ThreadWork, Actor, i64)> {
+    let explanation = history.explain(UI, from, to);
+    assert_eq!(explanation.omitted_ticks, 0);
+    let parts = explanation.parts.iter();
+    let parts = parts
+      .map(|p| (p.work, p.actor, p.ticks))
+      .collect::<Vec<_>>();
+    let total = parts.iter().map(|p| p.2).sum::<i64>();
+    assert_eq!(total, to - from, "every tick has one reason");
+    parts
+  }
+
+  #[test]
+  fn running_ready_and_waiting_are_told_apart() {
+    let mut h = history();
+    switch(&mut h, 0, 0, 0, UI);
+    switch(&mut h, 500, 0, UI, 0);
+    ready(&mut h, 800, 1, UI, true);
+    switch(&mut h, 1_000, 0, 0, UI);
+    switch(&mut h, 1_050, 0, UI, 0);
+
+    assert_eq!(
+      parts(&h, 0, 1_050),
+      [
+        (ThreadWork::Running, Actor::Itself, 550),
+        (ThreadWork::WaitingUnknown, Actor::Itself, 300),
+        (ThreadWork::Ready, Actor::Itself, 200),
+      ]
+    );
+    assert_eq!(
+      parts(&h, 400, 650),
+      [
+        (ThreadWork::WaitingUnknown, Actor::Itself, 150),
+        (ThreadWork::Running, Actor::Itself, 100),
+      ]
+    );
+  }
+
+  #[test]
+  fn a_wait_is_explained_by_the_thread_that_ended_it() {
+    for (thread, actor) in [
+      (HELPER, Actor::Application(HELPER)),
+      (FOREIGN, Actor::OtherProgram),
+    ] {
+      let mut h = history();
+      switch(&mut h, 0, 0, 0, UI);
+      switch(&mut h, 0, 1, 0, thread);
+      switch(&mut h, 100, 0, UI, 0);
+      ready(&mut h, 900, 1, UI, false);
+      switch(&mut h, 900, 0, 0, UI);
+      switch(&mut h, 1_000, 0, UI, 0);
+
+      assert_eq!(
+        parts(&h, 0, 1_000),
+        [
+          (ThreadWork::Running, actor, 800),
+          (ThreadWork::Running, Actor::Itself, 200),
+        ]
+      );
+    }
+  }
+
+  #[test]
+  fn a_wait_ends_with_a_read_only_when_both_end_together() {
+    for (read_end, work) in [
+      (1_000, ThreadWork::StorageRead),
+      (950, ThreadWork::StorageRead),
+      (1_010, ThreadWork::StorageRead),
+      (949, ThreadWork::WaitingUnknown),
+      (1_011, ThreadWork::WaitingUnknown),
+    ] {
+      let mut h = history();
+      switch(&mut h, 0, 0, UI, 0);
+      let mut events = [(read_end, true), (1_000, false)];
+      events.sort_unstable();
+      for (time, is_read) in events {
+        if is_read {
+          read(&mut h, time, UI, ReadKind::Storage);
+        } else {
+          ready(&mut h, time, 0, UI, true);
+        }
+      }
+      assert_eq!(
+        parts(&h, 0, 1_000),
+        [(work, Actor::Itself, 1_000)],
+        "{read_end}"
+      );
+    }
+  }
+
+  #[test]
+  fn a_read_that_ended_before_the_wait_began_does_not_explain_it() {
+    let mut h = history();
+    switch(&mut h, 0, 0, 0, UI);
+    read(&mut h, 99, UI, ReadKind::Storage);
+    switch(&mut h, 100, 0, UI, 0);
+    ready(&mut h, 120, 0, UI, true);
+    let wait = h.explain(UI, 100, 120);
+    assert_eq!(wait.parts[0].work, ThreadWork::WaitingUnknown);
+  }
+
+  #[test]
+  fn a_page_read_is_kept_when_its_storage_read_is_seen_too() {
+    for order in [
+      [ReadKind::Page, ReadKind::Storage],
+      [ReadKind::Storage, ReadKind::Page],
+    ] {
+      let mut h = history();
+      switch(&mut h, 0, 0, UI, 0);
+      ready(&mut h, 1_000, 0, UI, true);
+      for kind in order {
+        read(&mut h, 1_000, UI, kind);
+      }
+      let wait = h.explain(UI, 0, 1_000);
+      assert_eq!(wait.parts[0].work, ThreadWork::PageRead, "{order:?}");
+    }
+  }
+
+  #[test]
+  fn sleeps_are_counted_and_waiting_for_messages_is_named() {
+    let mut h = history();
+    switch(&mut h, 0, 0, 0, UI);
+    for i in 0..3 {
+      let at = i * 100;
+      leave(
+        &mut h,
+        at + 10,
+        0,
+        UI,
+        0,
+        STATE_WAITING,
+        REASON_DELAY_EXECUTION,
+      );
+      ready(&mut h, at + 100, 0, UI, true);
+      switch(&mut h, at + 100, 0, 0, UI);
+    }
+    leave(&mut h, 300, 0, UI, 0, STATE_WAITING, REASON_USER_REQUEST);
+    ready(&mut h, 400, 0, UI, true);
+
+    assert_eq!(h.explain(UI, 0, 400).sleeps, 3);
+    assert_eq!(
+      parts(&h, 0, 400),
+      [
+        (ThreadWork::Sleeping, Actor::Itself, 270),
+        (ThreadWork::WaitingForMessages, Actor::Itself, 100),
+        (ThreadWork::Running, Actor::Itself, 30),
+      ]
+    );
+  }
+
+  #[test]
+  fn threads_that_wait_for_each_other_end_the_search() {
+    let mut h = history();
+    switch(&mut h, 0, 0, UI, 0);
+    switch(&mut h, 0, 0, HELPER, UI);
+    switch(&mut h, 0, 0, UI, HELPER);
+    ready(&mut h, 1_000, 0, UI, false);
+    switch(&mut h, 1_000, 0, HELPER, UI);
+    ready(&mut h, 1_000, 0, HELPER, false);
+    parts(&h, 0, 1_000);
+  }
+
+  #[test]
+  fn threads_of_other_programs_are_never_explained_or_listed() {
+    let mut h = history();
+    switch(&mut h, 0, 0, 0, FOREIGN);
+    switch(&mut h, 0, 1, 0, HELPER);
+    switch(&mut h, 1_000, 0, FOREIGN, 0);
+
+    let foreign = h.explain(FOREIGN, 0, 1_000);
+    assert_eq!(foreign.parts.len(), 1);
+    assert_eq!(foreign.parts[0].work, ThreadWork::NotRecorded);
+    let active = h.active(0, 1_000);
+    assert_eq!(
+      active
+        .iter()
+        .map(|t| (t.thread_id, t.running_ticks))
+        .collect::<Vec<_>>(),
+      [(HELPER, 1_000)]
+    );
+  }
+
+  #[test]
+  fn a_reused_thread_id_keeps_its_earlier_owner() {
+    let mut h = history();
+    switch(&mut h, 0, 0, 0, UI);
+    leave(&mut h, 400, 0, UI, 0, STATE_TERMINATED, 0);
+    let kind = EventKind::Owner {
+      thread: UI,
+      process: OTHER,
+    };
+    add(&mut h, 500, kind);
+    switch(&mut h, 600, 0, 0, UI);
+    switch(&mut h, 1_000, 0, UI, 0);
+
+    assert_eq!(
+      parts(&h, 0, 1_000),
+      [
+        (ThreadWork::NotRecorded, Actor::Itself, 600),
+        (ThreadWork::Running, Actor::Itself, 400),
+      ]
+    );
+  }
+
+  #[test]
+  fn an_owner_reported_late_applies_to_what_was_already_seen() {
+    let mut h = ThreadHistory::new(1_000_000);
+    h.add_target(OWN);
+    switch(&mut h, 0, 0, 0, UI);
+    let kind = EventKind::Owner {
+      thread: UI,
+      process: OWN,
+    };
+    add(&mut h, 500, kind);
+    switch(&mut h, 1_000, 0, UI, 0);
+    assert_eq!(
+      parts(&h, 0, 1_000),
+      [(ThreadWork::Running, Actor::Itself, 1_000)]
+    );
+  }
+
+  #[test]
+  fn time_outside_the_history_is_reported_as_not_recorded() {
+    let mut h = history();
+    switch(&mut h, 0, 0, 0, UI);
+    let end = 30_000_000;
+    switch(&mut h, end, 1, 0, HELPER);
+
+    let (from, to) = h.covered().unwrap();
+    assert_eq!((from, to), (20_000_000, end));
+    assert_eq!(
+      parts(&h, from - 50, from + 100),
+      [
+        (ThreadWork::Running, Actor::Itself, 100),
+        (ThreadWork::NotRecorded, Actor::Itself, 50),
+      ]
+    );
+    assert_eq!(
+      parts(&h, to, to + 10),
+      [(ThreadWork::NotRecorded, Actor::Itself, 10)]
+    );
+  }
+
+  #[test]
+  fn a_very_busy_pc_shortens_the_history_instead_of_using_more_memory() {
+    let mut h = history();
+    h.max_spans = 1_000;
+    for i in 0..20_000 {
+      switch(&mut h, i * 1_000, 0, UI, HELPER);
+      switch(&mut h, i * 1_000 + 500, 0, HELPER, UI);
+    }
+    // One second of events can arrive between two checks.
+    assert!(h.spans <= h.max_spans + 4_004, "{}", h.spans);
+    let (from, to) = h.covered().unwrap();
+    assert!(to - from < 2_000_000);
+    let parts = h.explain(UI, from, to).parts;
+    assert!(parts.iter().all(|p| p.work != ThreadWork::NotRecorded));
+  }
+}

@@ -3,5 +3,7 @@
 #[cfg(any(target_os = "windows", test))]
 mod frame_rows;
 pub mod protocol;
+#[cfg(any(target_os = "windows", test))]
+mod thread_history;
 #[cfg(target_os = "windows")]
 pub mod windows;

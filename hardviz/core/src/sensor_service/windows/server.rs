@@ -9,7 +9,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use super::{
   MAX_CLIENTS,
-  capture::{self, CaptureSlot, FrameCapture},
+  capture::{self, CaptureSlot, FrameCapture, ThreadCapture},
   core_temperatures::CoreTemperatures,
   providers::Providers,
   security,
@@ -21,6 +21,12 @@ const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
 const PROVIDER_GATE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Within the time the service asks Windows for when it stops.
 const CAPTURE_STOP_TIMEOUT: Duration = Duration::from_secs(7);
+
+/// Frames and threads can be captured at the same time.
+struct Captures {
+  frames: CaptureSlot,
+  threads: CaptureSlot,
+}
 
 pub(super) fn invalidate() {
   INVALIDATE.store(true, Ordering::Release);
@@ -76,8 +82,11 @@ pub(super) async fn serve(
   let providers_gate = Arc::new(Semaphore::new(1));
   let core_temperatures = Arc::new(CoreTemperatures::default());
   let clients = Arc::new(Semaphore::new(MAX_CLIENTS));
-  let captures = Arc::new(CaptureSlot::new());
-  capture::remove_leftover_session();
+  let captures = Arc::new(Captures {
+    frames: CaptureSlot::new(),
+    threads: CaptureSlot::new(),
+  });
+  capture::remove_leftover_sessions();
   let mut pipe = security::server_pipe(true)?;
   // Only report SERVICE_RUNNING after the initial named pipe exists.
   on_ready();
@@ -161,8 +170,22 @@ pub(super) async fn serve(
     }
   }
 
-  captures.wait_until_free(CAPTURE_STOP_TIMEOUT).await;
+  tokio::join!(
+    captures.frames.wait_until_free(CAPTURE_STOP_TIMEOUT),
+    captures.threads.wait_until_free(CAPTURE_STOP_TIMEOUT),
+  );
   Ok(())
+}
+
+fn capture_caller(pipe: &NamedPipeServer) -> Result<security::Identity, CaptureRefusal> {
+  security::caller(pipe).map_err(|error| {
+    crate::log_warn!(
+      "capture_caller_unknown",
+      "sensor_service::capture_caller",
+      Some(error)
+    );
+    CaptureRefusal::CallerUnknown
+  })
 }
 
 fn has_waiting_frames(payload: &Payload) -> bool {
@@ -215,7 +238,7 @@ async fn connection(
   providers: Arc<Mutex<Providers>>,
   providers_gate: Arc<Semaphore>,
   core_temperatures: Arc<CoreTemperatures>,
-  captures: Arc<CaptureSlot>,
+  captures: Arc<Captures>,
   mut stop: watch::Receiver<bool>,
 ) -> Result<(), String> {
   let Some(hello_result) = wait_or_stop(
@@ -252,6 +275,7 @@ async fn connection(
 
   // Ends with the connection, however that ends.
   let mut capture: Option<FrameCapture> = None;
+  let mut thread_capture: Option<ThreadCapture> = None;
 
   loop {
     let Some(request_result) = wait_or_stop(
@@ -275,22 +299,15 @@ async fn connection(
         Payload::CpuCoreTemperatures(reading)
       }
       Operation::StartFrameCapture { executable } => {
-        let started = match security::caller(&pipe) {
+        let started = match capture_caller(&pipe) {
           Ok(caller) => {
-            let start = captures.start_frames(caller, executable);
+            let start = captures.frames.start_frames(caller, executable);
             let Some(started) = wait_or_stop(&mut stop, start).await else {
               return Ok(());
             };
             started
           }
-          Err(error) => {
-            crate::log_warn!(
-              "frame_capture_caller_unknown",
-              "sensor_service::connection",
-              Some(error)
-            );
-            Err(CaptureRefusal::CallerUnknown)
-          }
+          Err(refusal) => Err(refusal),
         };
         Payload::FrameCaptureStarted(started.map(|started| capture = Some(started)))
       }
@@ -304,6 +321,50 @@ async fn connection(
           return Ok(());
         }
         Payload::FrameCapture(capture.as_ref().map(|capture| Box::new(capture.read())))
+      }
+      Operation::StartThreadCapture { executable } => {
+        let started = match capture_caller(&pipe) {
+          Ok(caller) => {
+            let start = captures.threads.start_threads(caller, executable);
+            let Some(started) = wait_or_stop(&mut stop, start).await else {
+              return Ok(());
+            };
+            started
+          }
+          Err(refusal) => Err(refusal),
+        };
+        Payload::ThreadCaptureStarted(
+          started.map(|started| thread_capture = Some(started)),
+        )
+      }
+      operation @ (Operation::ExplainThread { .. }
+      | Operation::ListActiveThreads { .. }
+      | Operation::StopThreadCapture) => {
+        let report = match &mut thread_capture {
+          None => None,
+          Some(capture) => {
+            let answer = async {
+              match operation {
+                Operation::ExplainThread {
+                  thread_id,
+                  intervals,
+                } => capture.explain(thread_id, intervals).await,
+                Operation::ListActiveThreads { interval } => {
+                  capture.active(interval).await
+                }
+                _ => {
+                  capture.stop().await;
+                  capture.status().await
+                }
+              }
+            };
+            let Some(report) = wait_or_stop(&mut stop, answer).await else {
+              return Ok(());
+            };
+            Some(Box::new(report?))
+          }
+        };
+        Payload::ThreadCapture(report)
       }
       operation @ (Operation::Sample
       | Operation::Diagnostics

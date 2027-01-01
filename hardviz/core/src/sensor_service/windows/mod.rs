@@ -10,8 +10,9 @@ mod server;
 #[cfg(feature = "full")]
 pub(crate) use client::collect;
 pub use client::{
-  FrameCapture, SampleError, cpu_ccd_temperatures, cpu_core_temperatures, diagnostics,
-  motherboard, motherboard_result, power, status, temperature, temperature_result,
+  FrameCapture, SampleError, ThreadCapture, cpu_ccd_temperatures, cpu_core_temperatures,
+  diagnostics, motherboard, motherboard_result, power, status, temperature,
+  temperature_result,
 };
 pub use host::run;
 

@@ -1,4 +1,4 @@
-//! Captures for one client at a time.
+//! Captures of frames and of threads, each for one client at a time.
 //!
 //! Each capture has its own threads and never takes the sensor provider gate,
 //! so a slow or failed recorder cannot delay sensor readings.
@@ -7,6 +7,7 @@ mod frames;
 mod recorder;
 mod session;
 mod target;
+mod threads;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -18,6 +19,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use crate::sensor_service::protocol::{CaptureEnd, CaptureRefusal};
 pub(super) use frames::FrameCapture;
 use session::TraceSession;
+pub(super) use threads::ThreadCapture;
 
 /// How often a capture checks for a stop, a suspend or a failed recorder.
 const POLL: Duration = Duration::from_millis(100);
@@ -31,10 +33,11 @@ pub(super) fn suspend() {
   SUSPENDS.fetch_add(1, Ordering::AcqRel);
 }
 
-/// A trace session outlives the process that made it. This removes one that a
+/// A trace session outlives the process that made it. This removes those that a
 /// crashed service left behind.
-pub(super) fn remove_leftover_session() {
+pub(super) fn remove_leftover_sessions() {
   TraceSession::claim(recorder::SESSION_NAME);
+  TraceSession::claim(threads::SESSION_NAME);
 }
 
 type Started = oneshot::Sender<Result<(), CaptureRefusal>>;

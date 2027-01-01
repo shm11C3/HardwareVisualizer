@@ -208,13 +208,8 @@ impl FrameCapture {
   pub async fn start(
     executable: String,
   ) -> Result<Result<Self, CaptureRefusal>, PlatformError> {
-    let start = async {
-      let mut connection = handshake().await?;
-      let operation = Operation::StartFrameCapture { executable };
-      let reply = connection.request(operation).await?;
-      Ok::<_, String>((connection, reply))
-    };
-    match start.await.map_err(PlatformError::unavailable)? {
+    let operation = Operation::StartFrameCapture { executable };
+    match start_capture(operation).await? {
       (connection, Payload::FrameCaptureStarted(started)) => {
         Ok(started.map(|()| Self(connection)))
       }
@@ -241,10 +236,74 @@ impl FrameCapture {
   }
 }
 
+/// A thread capture that ends when this is dropped. The service also ends it when
+/// it is not asked anything for 15 seconds.
+pub struct ThreadCapture(Connection);
+
+impl ThreadCapture {
+  pub async fn start(
+    executable: String,
+  ) -> Result<Result<Self, CaptureRefusal>, PlatformError> {
+    let operation = Operation::StartThreadCapture { executable };
+    match start_capture(operation).await? {
+      (connection, Payload::ThreadCaptureStarted(started)) => {
+        Ok(started.map(|()| Self(connection)))
+      }
+      _ => Err(unexpected_capture_response()),
+    }
+  }
+
+  /// Explains up to `MAX_INTERVALS` intervals of one thread. Without any, this
+  /// only returns the state of the capture.
+  pub async fn explain(
+    &mut self,
+    thread_id: u32,
+    intervals: Vec<Interval>,
+  ) -> Result<ThreadReport, PlatformError> {
+    let operation = Operation::ExplainThread {
+      thread_id,
+      intervals,
+    };
+    self.report(operation).await
+  }
+
+  pub async fn active(
+    &mut self,
+    interval: Interval,
+  ) -> Result<ThreadReport, PlatformError> {
+    self.report(Operation::ListActiveThreads { interval }).await
+  }
+
+  /// Stops recording. The history can still be asked about.
+  pub async fn stop(&mut self) -> Result<ThreadReport, PlatformError> {
+    self.report(Operation::StopThreadCapture).await
+  }
+
+  async fn report(
+    &mut self,
+    operation: Operation,
+  ) -> Result<ThreadReport, PlatformError> {
+    let reply = self.0.request(operation).await;
+    match reply.map_err(PlatformError::unavailable)? {
+      Payload::ThreadCapture(Some(report)) => Ok(*report),
+      _ => Err(unexpected_capture_response()),
+    }
+  }
+}
+
+async fn start_capture(
+  operation: Operation,
+) -> Result<(Connection, Payload), PlatformError> {
+  let start = async {
+    let mut connection = handshake().await?;
+    let reply = connection.request(operation).await?;
+    Ok::<_, String>((connection, reply))
+  };
+  start.await.map_err(PlatformError::unavailable)
+}
+
 fn unexpected_capture_response() -> PlatformError {
-  PlatformError::fault(
-    "Unexpected frame capture response from the Windows sensor service",
-  )
+  PlatformError::fault("Unexpected capture response from the Windows sensor service")
 }
 
 pub(super) async fn handshake() -> Result<Connection, String> {
@@ -267,9 +326,10 @@ async fn exchange(
 ) -> Result<Reply, String> {
   let limit = match operation {
     // The service answers once the recorder has started or fully stopped.
-    Operation::StartFrameCapture { .. } | Operation::StopFrameCapture => {
-      Duration::from_secs(10)
-    }
+    Operation::StartFrameCapture { .. }
+    | Operation::StopFrameCapture
+    | Operation::StartThreadCapture { .. }
+    | Operation::StopThreadCapture => Duration::from_secs(10),
     _ => Duration::from_secs(2),
   };
   tokio::time::timeout(limit, async {
