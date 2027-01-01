@@ -15,10 +15,6 @@ workspace = true
 name = "hardviz_persistence"
 path = "src/lib.rs"
 
-[features]
-default = ["duckdb-archive"]
-duckdb-archive = ["dep:duckdb", "dep:sha2", "dep:sysinfo"]
-
 [dependencies]
 hardviz-core = { path = ".." }
 tokio = { version = "1.52.3", features = [
@@ -35,9 +31,9 @@ serde_json = "1.0.150"
 thiserror = "2.0.18"
 tracing = "0.1.44"
 chrono = "0.4.44"
-sysinfo = { version = "0.40.5", optional = true }
+sysinfo = "0.40.5"
 tempfile = "3.27.0"
-sha2 = { version = "0.11.1", optional = true }
+sha2 = "0.11.1"
 sqlx = { version = "0.9.1", features = [
     "sqlite",
     "runtime-tokio",
@@ -47,7 +43,7 @@ sqlx = { version = "0.9.1", features = [
 ] }
 duckdb = { version = "=1.20001.0", default-features = false, features = [
     "bundled",
-], optional = true }
+] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

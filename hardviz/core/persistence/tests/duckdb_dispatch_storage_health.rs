@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Dispatch routing (#2134) for the Storage Health family.
 //!
 //! Companion to `duckdb_dispatch.rs` and

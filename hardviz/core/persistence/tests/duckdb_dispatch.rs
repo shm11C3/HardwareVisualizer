@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! The dispatch boundary itself (#2134): which backend answers, and when the
 //! answer is allowed to change.
 //!

@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Finalization of a #2088 candidate into the stable native schema, and the
 //! behavior of the blocking owner that serves the result.
 

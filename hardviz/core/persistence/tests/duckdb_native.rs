@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 // The umbrella intentionally loads the App wrapper once for its tests and the
 // definitions-only support module for the other Core fixtures. Clippy sees
 // those path-based test modules as duplicate file loads; this narrow

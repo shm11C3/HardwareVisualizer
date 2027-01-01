@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! The Cooling Insight projections, native beside SQLite.
 //!
 //! Same differential discipline as `duckdb_ambient_fan`: one fixture seeded

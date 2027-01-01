@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Restoring, or starting empty, when the history cannot be opened, and the backup
 //! before an upgrade (#3314).
 

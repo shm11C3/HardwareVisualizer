@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Shutdown must close the dispatch boundary to late database consumers.
 
 use hardviz_persistence::database::db;

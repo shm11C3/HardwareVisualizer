@@ -251,19 +251,14 @@ two-engine requirement to existing families: a persisted family added after it
 is implemented on the native database only. While SQLite is authoritative, a
 feature backed by such a family reports that it needs the native database,
 instead of returning empty data: its dispatch function answers
-`dispatch::NativeOnly::NeedsNativeDatabase`, as every build without
-`duckdb-archive` does.
-`duckdb-archive` is a default Cargo feature on `main`, so release builds
-built from `main` compile with it today (PR #2224, merged); the latest
-published release, v1.10.1, predates that change and does not include it.
+`dispatch::NativeOnly::NeedsNativeDatabase`.
 
 Persistence is split:
 
 - Core (`hardviz-persistence`) owns persistence workers and DB operations
   that are independent of Tauri, and the `dispatch` boundary every one of
   those consumers calls through instead of reaching either engine directly.
-  Its `database/` module holds database initialization, `dispatch`, and,
-  behind the `duckdb-archive` feature, `native_database` (the native DuckDB
+  Its `database/` module holds database initialization, `dispatch` and `native_database` (the native DuckDB
   schema, conversion primitives, and the single-owner runtime).
 - A durable selection record, not a per-call flag, decides which engine
   `dispatch` answers from. The record is written to the native database's own
@@ -1210,10 +1205,6 @@ For Core-only checks:
 cargo build -p hardviz-core -p hardviz-persistence
 cargo nextest run -p hardviz-core -p hardviz-persistence
 ```
-
-`duckdb-archive` is a default feature of `hardviz-persistence`, so no
-`--features` flag is needed; pass `--no-default-features` to build the
-SQLite-only fallback kept until ADR 0025 removes it in v2.0.0.
 
 `test-core`, `test-persistence` and `test-gpui` in CI use cargo-nextest with
 the `ci` profile from `.config/nextest.toml`, which runs every test in its own

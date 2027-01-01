@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! The `AMBIENT_ARCHIVE` and `FAN_ARCHIVE` families, native beside SQLite.
 //!
 //! Every test here is a differential one: one fixture is seeded through the

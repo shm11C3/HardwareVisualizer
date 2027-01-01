@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! A hand-off that expects the selected native database must leave dispatch
 //! refusing consumers when the files report anything else, without ever
 //! answering from SQLite in between.

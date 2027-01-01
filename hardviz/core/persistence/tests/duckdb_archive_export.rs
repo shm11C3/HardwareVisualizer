@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Archive Export (#3314) through the dispatch boundary: minutes written by the
 //! production archive writers, read back from the CSV files.
 //!

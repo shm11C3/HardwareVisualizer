@@ -568,7 +568,6 @@ mod tests {
   /// the gate and taking its candidate snapshot while this write is still
   /// in flight. Refusing when no permit is granted needs no pool at all:
   /// the function returns before it ever reaches a dispatch call.
-  #[cfg(feature = "duckdb-archive")]
   #[tokio::test]
   async fn store_storage_health_collection_refuses_the_write_while_converting() {
     let _guard = dispatch::test_support::lock_write_gate().await;

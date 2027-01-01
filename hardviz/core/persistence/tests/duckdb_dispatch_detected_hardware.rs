@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Detected Changes through the dispatch boundary: a change that the user
 //! recorded by hand is settled, so going back to the former part is suggested as
 //! a change of its own.

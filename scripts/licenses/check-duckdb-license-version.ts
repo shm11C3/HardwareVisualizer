@@ -14,25 +14,24 @@ const pinnedVersion = (crate: string) =>
   )?.[1];
 
 /**
- * The features Cargo actually resolves for the `duckdb` package in a
- * duckdb-archive build, sorted. Which vendored C/C++ libraries compile into
+ * The features Cargo actually resolves for the `duckdb` package,
+ * sorted. Which vendored C/C++ libraries compile into
  * the engine depends on these, not only on the pinned versions: enabling an
  * extension such as `json` or `parquet` changes the compiled set at unchanged
  * versions.
  *
  * Read from the resolved graph rather than from the dependency declaration in
  * `hardviz/core/persistence/Cargo.toml`, because a feature can also be turned
- * on by forwarding from the `[features]` table (`duckdb-archive = ["dep:duckdb",
- * "duckdb/json"]`), which leaves that declaration untouched. `--locked` keeps
+ * on by forwarding from a `[features]` table (`name = ["duckdb/json"]`), which leaves that declaration untouched. `--locked` keeps
  * the check from silently resolving against an updated lockfile; a failure
  * here propagates and fails the guard.
  */
 const resolvedFeatures = () => {
   const metadata = JSON.parse(
-    execSync(
-      "cargo metadata --format-version 1 --features duckdb-archive --locked",
-      { encoding: "utf8", maxBuffer: 100 * 1024 * 1024 },
-    ),
+    execSync("cargo metadata --format-version 1 --locked", {
+      encoding: "utf8",
+      maxBuffer: 100 * 1024 * 1024,
+    }),
   );
 
   const version = pinnedVersion("duckdb");
@@ -41,9 +40,7 @@ const resolvedFeatures = () => {
       pkg.name === "duckdb" && pkg.version === version,
   );
   if (!duckdb) {
-    throw new Error(
-      `cargo metadata reports no duckdb ${version} package for a duckdb-archive build`,
-    );
+    throw new Error(`cargo metadata reports no duckdb ${version} package`);
   }
 
   const node = metadata.resolve.nodes.find(
@@ -93,7 +90,7 @@ if (!coveredFeatures) {
 
 if (features !== coveredFeatures) {
   throw new Error(
-    `DuckDB bundled-library notice covers duckdb features ${coveredFeatures}, but a duckdb-archive build resolves ${features}. A different feature set compiles a different set of vendored C/C++ libraries, so re-review the archive before changing the features.`,
+    `DuckDB bundled-library notice covers duckdb features ${coveredFeatures}, but the workspace resolves ${features}. A different feature set compiles a different set of vendored C/C++ libraries, so re-review the archive before changing the features.`,
   );
 }
 

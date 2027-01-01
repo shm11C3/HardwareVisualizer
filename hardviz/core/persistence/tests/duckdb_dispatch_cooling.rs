@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! Dispatch routing (#2134) for Cooling: the six rolled-up projections,
 //! written as one transaction, and both pinned baselines.
 //!

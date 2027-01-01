@@ -1154,7 +1154,6 @@ mod tests {
   /// - see that test's doc for why this exercises the resolver's
   /// select/derive/gate/insert shape directly against an isolated pool
   /// instead of driving `resolve_delta_baseline_state` itself.
-  #[cfg(feature = "duckdb-archive")]
   #[tokio::test]
   async fn a_read_during_conversion_does_not_pin_the_delta_baseline_and_pins_normally_after()
    {

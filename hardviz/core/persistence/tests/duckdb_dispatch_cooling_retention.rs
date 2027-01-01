@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! The cooling rollup's retention cleanup through the dispatch boundary
 //! (#2331): every ambient source's first qualifying ΔT days survive
 //! `cooling_rollup::cleanup_old_data`, on SQLite and on the native database

@@ -1133,12 +1133,6 @@ mod tests {
   /// the same select/derive/permit/insert shape directly against an
   /// isolated pool, using the real, shared `dispatch` write gate the
   /// production resolver reads.
-  ///
-  /// `dispatch::test_support` (and the gate it guards) only exists with
-  /// `duckdb-archive` on - the default, and the one every other build
-  /// enables (see `docs/architecture/backend.md`) - since there is no
-  /// conversion lifecycle to race without it.
-  #[cfg(feature = "duckdb-archive")]
   #[tokio::test]
   async fn a_read_during_conversion_does_not_pin_and_pins_normally_once_the_window_closes()
    {

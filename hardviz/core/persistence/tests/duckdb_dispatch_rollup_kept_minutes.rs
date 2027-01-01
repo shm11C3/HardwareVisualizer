@@ -1,4 +1,3 @@
-#![cfg(feature = "duckdb-archive")]
 //! The minutes of a change day outlive the daily rollup (ADR 0034). The
 //! catch-up must not take them for a day that a projection has missed: it would
 //! roll up the whole archive again on every start, and replace the row of the

@@ -17,7 +17,6 @@ pub mod database;
 pub mod archive;
 pub mod archive_data;
 pub mod archive_export;
-#[cfg(feature = "duckdb-archive")]
 pub mod backup;
 pub mod baseline_period;
 pub mod change_day;
