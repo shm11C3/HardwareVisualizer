@@ -8,12 +8,16 @@ use hardviz_core::models::SensorSupport;
 
 use super::performance::{seconds, span};
 use crate::{
-  format,
-  i18n::{Text, message, t},
-  live::{KEPT, Live, Ring},
-  panels::Panel,
-  settings::{Load, Settings},
-  theme::{Palette, color, metric},
+  appearance::theme::{Palette, color, metric},
+  monitoring::{
+    live::{KEPT, Live, Ring},
+    panels::Panel,
+  },
+  saved::settings::{Load, Settings},
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
     label::label,

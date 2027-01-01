@@ -12,14 +12,14 @@ use gpui_component::{
 };
 
 use crate::{
-  i18n::{Text, message, t},
-  panels::{Layout, Panel},
-  theme::Palette,
+  appearance::theme::Palette,
+  monitoring::panels::{Layout, Panel},
+  saved::view_state::ViewState,
+  text::i18n::{Text, message, t},
   ui::{
     icon::Icon,
     parts::{opener, pill},
   },
-  view_state::ViewState,
 };
 
 pub struct PanelMenu {

@@ -9,8 +9,8 @@ use hardviz_product_analytics::settings::{
 
 use super::row;
 use crate::{
-  consent::{self, Sharing},
-  i18n::{Text, message, t},
+  notices::consent::{self, Sharing},
+  text::i18n::{Text, message, t},
   ui::parts::{failure_note, note},
 };
 

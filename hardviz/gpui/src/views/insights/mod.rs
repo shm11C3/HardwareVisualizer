@@ -31,16 +31,15 @@ use storage::StorageView;
 
 use crate::{
   backend::Backend,
-  history::Range,
-  i18n::{Language, Text, t},
-  live::{Inventory, Live},
-  settings::TemperatureUnit,
+  insights::history::Range,
+  monitoring::live::{Inventory, Live},
+  saved::{settings::TemperatureUnit, view_state::ViewState},
+  text::i18n::{Language, Text, t},
   ui::{
     chart::Axis,
     icon::Icon,
     parts::{screen_title, segmented},
   },
-  view_state::ViewState,
 };
 
 /// Saved under the names 1.x uses.

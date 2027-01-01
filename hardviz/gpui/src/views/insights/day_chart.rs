@@ -7,13 +7,15 @@ use gpui::{
 };
 
 use crate::{
+  appearance::theme::{Palette, color, metric},
   backend::Backend,
-  cooling_timeline::{Load, Timeline},
-  format,
-  i18n::{Text, t},
-  live::Loadable,
-  settings::{self, Settings},
-  theme::{Palette, color, metric},
+  insights::cooling_timeline::{Load, Timeline},
+  monitoring::live::Loadable,
+  saved::settings::{self, Settings},
+  text::{
+    format,
+    i18n::{Text, t},
+  },
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
     parts::{failure_note, note, skeleton},
@@ -207,7 +209,7 @@ impl Render for DayChart {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{backend::demo, history::Band};
+  use crate::{backend::demo, insights::history::Band};
 
   #[test]
   fn the_title_names_what_the_chart_shows() {

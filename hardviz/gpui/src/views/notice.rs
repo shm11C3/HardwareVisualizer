@@ -12,11 +12,12 @@ use gpui_component::{
 };
 
 use crate::{
-  crash,
-  i18n::{Text, message, t},
-  main_window,
-  theme::Palette,
+  appearance::theme::Palette,
+  startup::crash,
+  text::i18n::{Text, message, t},
   ui::label::{heading_label, label},
+  update::Package,
+  window::main_window,
 };
 
 pub struct Problem {
@@ -143,44 +144,61 @@ impl Render for Problem {
   }
 }
 
-/// The last 1.x version, the only kind that can still convert (ADR 0025).
-/// Until that one is out, the newest that converts.
-const CONVERTING_VERSION: &str = "1.14.0";
+/// The last 1.x version, which converts (ADR 0025).
+const CONVERTING_VERSION: &str = "1.15.0";
 
-/// The one file to install. `None` on Linux, where it has to be the package type
-/// that is installed, which this version does not know yet.
-fn installer() -> Option<String> {
-  let ending = if cfg!(windows) {
-    "x64_en-US.msi"
-  } else if cfg!(target_os = "macos") {
-    "aarch64.dmg"
-  } else {
-    return None;
+/// The file to install in place of this version. One of another kind could leave two
+/// versions side by side.
+fn installer(package: Package) -> String {
+  let (separator, ending) = match package {
+    #[cfg(windows)]
+    Package::Msi => ('_', "_x64_en-US.msi"),
+    #[cfg(target_os = "macos")]
+    Package::App => ('_', "_aarch64.dmg"),
+    #[cfg(target_os = "linux")]
+    Package::AppImage => ('_', "_amd64.AppImage"),
+    #[cfg(target_os = "linux")]
+    Package::Deb => ('_', "_amd64.deb"),
+    #[cfg(target_os = "linux")]
+    Package::Rpm => ('-', "-1.x86_64.rpm"),
   };
-  Some(format!("HardwareVisualizer_{CONVERTING_VERSION}_{ending}"))
+  format!("HardwareVisualizer{separator}{CONVERTING_VERSION}{ending}")
 }
 
 /// Leads to the version that converts the SQLite history of 1.x. The release
 /// page lists more than twenty files, so the notice names the right one.
-pub struct Unconverted;
+pub struct Unconverted {
+  /// `None` when no package, or one of pacman, installed this version.
+  file: Option<String>,
+}
+
+impl Unconverted {
+  pub fn new() -> Self {
+    Self {
+      file: Package::of_this_app().map(installer),
+    }
+  }
+}
 
 impl Render for Unconverted {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     const RELEASES: &str = "https://github.com/shm11C3/HardwareVisualizer/releases";
     let palette = Palette::get(cx);
     let all_files = format!("{RELEASES}/tag/v{CONVERTING_VERSION}");
-    let file = installer();
+    let file = self.file.clone();
+    let any = message::convert_download_any(cx, CONVERTING_VERSION);
     let (install, button, url) = match &file {
       Some(file) => (
-        t(cx, Text::ConvertDownload).to_owned(),
+        // Not every Linux desktop installs a package that is opened.
+        if cfg!(target_os = "linux") {
+          any
+        } else {
+          t(cx, Text::ConvertDownload).to_owned()
+        },
         t(cx, Text::Download),
         format!("{RELEASES}/download/v{CONVERTING_VERSION}/{file}"),
       ),
-      None => (
-        message::convert_download_any(cx, CONVERTING_VERSION),
-        t(cx, Text::OpenDownloads),
-        all_files.clone(),
-      ),
+      None => (any, t(cx, Text::OpenDownloads), all_files.clone()),
     };
     let download = Button::new("download")
       .primary()
@@ -224,6 +242,7 @@ impl Render for Unconverted {
             .child(
               div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap_3()
                 .when_some(file, |row, file| {

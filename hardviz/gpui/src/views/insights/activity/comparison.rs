@@ -14,11 +14,13 @@ use hardviz_persistence::workload_period::{MetricSummary, WorkloadPeriod};
 
 use super::{Activity, ActivityView, clock_span, notes};
 use crate::{
-  activity::{self, Day},
-  format,
-  i18n::{Text, language, message, t},
-  settings::{Settings, TemperatureUnit},
-  theme::Palette,
+  appearance::theme::Palette,
+  insights::activity::{self, Day},
+  saved::settings::{Settings, TemperatureUnit},
+  text::{
+    format,
+    i18n::{Text, language, message, t},
+  },
   ui::{
     icon::{Icon, icon},
     label::named,

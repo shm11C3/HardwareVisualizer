@@ -58,14 +58,14 @@ Web サイト: <https://hardviz.com/>
 
 #### インストーラを使用する
 
-1. ダウンロードページから `HardwareVisualizer_x.x.x_x64_en-US.msi`（推奨）または `HardwareVisualizer_x.x.x_x64-setup.exe` をダウンロードします。
-2. インストーラー（`.msi` または `.exe` ファイル）を実行します。
+1. ダウンロードページから `HardwareVisualizer_x.x.x_x64_en-US.msi` をダウンロードします。
+2. インストーラーを実行します。
 3. インストールウィザードの指示に従います。
 4. スタートメニューまたはデスクトップのショートカットから **HardwareVisualizer** を起動します。
 
-`.msi` インストーラーの利用を推奨します。`.msi` は HardwareVisualizer を Program Files 配下にインストールし、新規・更新時にWindowsセンサーサービスを含めます。
+インストーラーは HardwareVisualizer を Program Files 配下にインストールし、新規・更新時にWindowsセンサーサービスを含めます。
 
-`.msi` インストーラーでは、CPU 温度・消費電力とマザーボードのセンサーを取得できるようにする [PawnIO](https://pawnio.eu/) のセットアップを選択できます。この項目は既定で選択されており、選択を外すこともできます。選択した場合、インストーラーは固定されたバージョンの PawnIO をダウンロードして検証し、不足しているものだけをインストールします。この項目は、HardwareVisualizer を Program Files 配下（既定のインストール先）にインストールする場合に選択できます。HardwareVisualizer をアンインストールしても PawnIO は削除されません。`.exe` インストーラーを使う場合や後からセットアップする場合は、**設定 → 高度な設定** から実行してください。
+インストーラーでは、CPU 温度・消費電力とマザーボードのセンサーを取得できるようにする [PawnIO](https://pawnio.eu/) のセットアップを選択できます。この項目は既定で選択されており、選択を外すこともできます。選択した場合、インストーラーは固定されたバージョンの PawnIO をダウンロードして検証し、不足しているものだけをインストールします。この項目は、HardwareVisualizer を Program Files 配下（既定のインストール先）にインストールする場合に選択できます。HardwareVisualizer をアンインストールしても PawnIO は削除されません。後からセットアップする場合は、**設定 → 高度な設定** から実行してください。
 
 MSI のサイレントインストールでは、明示的に指定した場合のみ PawnIO をセットアップします。
 

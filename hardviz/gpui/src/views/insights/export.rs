@@ -12,10 +12,10 @@ use hardviz_persistence::archive_export::ArchiveExportKind;
 use tokio::task::AbortHandle;
 
 use crate::{
+  appearance::theme::Palette,
   backend::Backend,
-  history::{Period, Range, Selection},
-  i18n::{Text, message, t},
-  theme::Palette,
+  insights::history::{Period, Range, Selection},
+  text::i18n::{Text, message, t},
   ui::parts::{announced_note, note},
 };
 
@@ -246,7 +246,7 @@ mod tests {
 
   use super::*;
   use crate::{
-    settings::Settings,
+    saved::settings::Settings,
     views::tests::{launch, settle},
   };
 

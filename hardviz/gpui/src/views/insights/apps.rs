@@ -18,13 +18,18 @@ use gpui_component::{
 use hardviz_persistence::process_usage::{AppProcessUsage, AppUsage, PeriodUsage};
 
 use crate::{
+  appearance::theme::Palette,
   backend::{AppHistory, Backend},
-  format,
-  history::Range,
-  i18n::{Text, message, t},
-  live::Loadable,
-  settings::{Load, Settings},
-  theme::Palette,
+  insights::history::Range,
+  monitoring::live::Loadable,
+  saved::{
+    settings::{Load, Settings},
+    view_state,
+  },
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     icon::{Icon, icon},
     label::named,
@@ -33,7 +38,6 @@ use crate::{
       reading_cell, sorted_header,
     },
   },
-  view_state,
 };
 
 const ROW_HEIGHT: f32 = 32.;

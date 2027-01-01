@@ -16,12 +16,17 @@ use hardviz_persistence::backup::BackupContents;
 
 use super::row;
 use crate::{
+  appearance::theme::Palette,
   backend::{Backend, UnusableBackup},
-  backup::{self, RestoreFailure},
-  format, history_problem,
-  i18n::{Text, language, message, t},
-  settings::Settings,
-  theme::Palette,
+  notices::history_problem,
+  saved::{
+    backup::{self, RestoreFailure},
+    settings::Settings,
+  },
+  text::{
+    format,
+    i18n::{Text, language, message, t},
+  },
   ui::parts::{announced_note, failure_note, note},
 };
 
@@ -338,7 +343,7 @@ mod tests {
   use serde_json::json;
 
   use super::*;
-  use crate::{backend::HistoryProblem, view_state::ViewState};
+  use crate::{backend::HistoryProblem, saved::view_state::ViewState};
 
   #[gpui::test]
   fn a_restore_warns_of_the_records_that_the_retention_deletes(cx: &mut TestAppContext) {

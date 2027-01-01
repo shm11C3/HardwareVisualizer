@@ -6,12 +6,13 @@ use gpui::{
 };
 
 use crate::{
-  format,
-  i18n::{Text, message, t},
-  live::Live,
-  panels::Panel,
-  settings::{Load, PowerPart, Settings, Values},
-  theme::{Palette, color, metric},
+  appearance::theme::{Palette, color, metric},
+  monitoring::{live::Live, panels::Panel},
+  saved::settings::{Load, PowerPart, Settings, Values},
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
     panel::panel_heading,
@@ -328,9 +329,9 @@ mod tests {
 
   use super::*;
   use crate::{
-    i18n::Language,
-    live::tests::{gpu, snapshot},
-    settings::Settings,
+    monitoring::live::tests::{gpu, snapshot},
+    saved::settings::Settings,
+    text::i18n::Language,
     views::tests::launch,
   };
 

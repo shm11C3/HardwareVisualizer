@@ -1,11 +1,18 @@
 use gpui::{TestAppContext, WindowVisibility, px};
-use hardviz_core::models::{MotherboardNotAnswered, ProviderAttemptOutcome};
+use hardviz_core::models::{
+  ConfigurationSequence, MotherboardNotAnswered, ProviderAttemptOutcome,
+};
 use serde_json::json;
 use tempfile::tempdir;
 
 use super::*;
 use crate::{
-  backend::HistoryProblem, history_problem, i18n::Text, settings::ThemeChoice, tray,
+  backend::{HistoryProblem, demo_sensors},
+  monitoring::{live::Loadable, sensor_setup::SensorSetup},
+  notices::history_problem,
+  saved::settings::ThemeChoice,
+  text::i18n::Text,
+  tray,
 };
 
 fn saved(folder: &Path) -> Value {
@@ -344,6 +351,44 @@ fn pawnio_is_installed_once_and_then_wants_a_restart(cx: &mut TestAppContext) {
   assert_eq!(app.find("Button", "Install PawnIO"), None);
 }
 
+/// Only a report of the chip can lead to support for it.
+#[gpui::test]
+fn an_unknown_motherboard_chip_can_be_reported(cx: &mut TestAppContext) {
+  const REPORT: &str = "Hardware Compatibility Report";
+  const ADVICE: &str = "A motherboard chip was detected but not recognized, \
+                        so its temperatures and fan speeds are not shown.";
+
+  let mut app = Interface::open(cx);
+  app.press("secondary-,");
+  // Without PawnIO nothing asked the chip.
+  app.window.update(|_, cx| {
+    let setup = cx.global_mut::<SensorSetup>();
+    setup.sensors = Loadable::Ready(demo_sensors(true));
+  });
+  let mut offers = |reason| {
+    app.window.update(|_, cx| {
+      main_window::live(cx).update(cx, |live, cx| {
+        live.stay_at(
+          |snapshot| {
+            snapshot.optional_sensor_providers.motherboard_sensors =
+              Some(ProviderAttemptOutcome::NotAnswered(reason));
+          },
+          cx,
+        );
+      });
+    });
+    app.settle();
+    let is_explained = app.names("Label").iter().any(|text| text == ADVICE);
+    let buttons = app.names("Button");
+    let reports = buttons.iter().filter(|name| *name == REPORT).count();
+    (is_explained, reports)
+  };
+  // The other one is always there, at the end of the page.
+  assert_eq!(offers(MotherboardNotAnswered::NoChip), (false, 1));
+  let unknown = MotherboardNotAnswered::UnrecognizedChip(ConfigurationSequence::Ite);
+  assert_eq!(offers(unknown), (true, 2));
+}
+
 #[gpui::test]
 fn a_missing_sensor_service_leads_to_its_settings(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
@@ -449,24 +494,26 @@ fn an_opacity_that_was_not_saved_is_gone_with_its_slider(cx: &mut TestAppContext
   app.activate("Switch", "Transparent UI");
   let saved = app.get("Slider", "Window opacity");
   let held = |_: &mut gpui::Window, cx: &mut gpui::App| {
-    crate::transparency::preview(Some(40), cx);
-    crate::pictures::preview_opacity(Some(40), cx);
+    crate::appearance::transparency::preview(Some(40), cx);
+    crate::appearance::pictures::preview_opacity(Some(40), cx);
   };
   app.window.update(held);
   app.activate("Switch", "Transparent UI");
   assert!(
     !app
       .window
-      .update(|_, cx| crate::transparency::is_previewing(cx))
+      .update(|_, cx| crate::appearance::transparency::is_previewing(cx))
   );
   app.activate("Switch", "Transparent UI");
   assert_eq!(app.get("Slider", "Window opacity"), saved);
 
-  app.window.update(|_, cx| crate::pictures::choose(None, cx));
+  app
+    .window
+    .update(|_, cx| crate::appearance::pictures::choose(None, cx));
   assert!(
     !app
       .window
-      .update(|_, cx| crate::pictures::is_previewing(cx))
+      .update(|_, cx| crate::appearance::pictures::is_previewing(cx))
   );
 }
 

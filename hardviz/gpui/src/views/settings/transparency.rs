@@ -8,9 +8,9 @@ use gpui_component::{
 
 use super::{percent, percent_slider, row};
 use crate::{
-  i18n::{Text, t},
-  settings::Settings,
-  transparency::{self, Blur, LEAST_OPACITY, WindowOpacity},
+  appearance::transparency::{self, Blur, LEAST_OPACITY, WindowOpacity},
+  saved::settings::Settings,
+  text::i18n::{Text, t},
   ui::parts::segmented,
 };
 

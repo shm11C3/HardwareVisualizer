@@ -19,10 +19,10 @@ use super::{
   label::{heading_label, label},
 };
 use crate::{
+  appearance::theme::{CARD_RADIUS, Palette, numeric_font},
   backend::Backend,
-  i18n::{Text, t},
-  settings::shows_screen_titles,
-  theme::{CARD_RADIUS, Palette, numeric_font},
+  saved::settings::shows_screen_titles,
+  text::i18n::{Text, t},
 };
 
 /// On every side of a card.

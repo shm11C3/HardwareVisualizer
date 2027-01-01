@@ -174,6 +174,17 @@ work, waiting for another thread, and two kinds of frame cap gave the same frame
 values. The rules below therefore say what each value proves, what it does not
 prove, and when the answer is that the cause cannot be determined.
 
+[Recordings of one real game](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8249169865)
+showed three traps that the rules must avoid:
+
+- **An average hides a mix.** One run had a GPU share of 89%, but its slow
+  frames were not slow because of more GPU work. Another run at 66% was held by a
+  cap, and a third at 68% was not.
+- **Threads look busy when the GPU is the limit.** They ran for 98% of the frame in
+  the two runs that the GPU limited.
+- **A setting is not evidence.** A cap of 30 fps in the game's own settings had no
+  effect.
+
 ### From observation to answer
 
 1. **Check that the run can answer the question.** If it cannot, stop here and
@@ -183,7 +194,8 @@ prove, and when the answer is that the cause cannot be determined.
    meets the target, stop here: "target met" is the answer, and there is no limit
    to explain. It has no certainty level.
 3. **State the facts** for the slow frames, and for the ordinary frames of the
-   same run.
+   same run. Judge each frame first and then count. Never judge the average of the
+   run.
 4. **Judge each hypothesis.** Every one is judged, so more than one can be
    supported:
    - **Supported:** everything it needs was measured and is met.
@@ -200,6 +212,11 @@ When only some frames miss the budget, a hypothesis needs a contrast: its facts
 must be clearly more common in the slow frames than in the ordinary ones. A
 condition that is present all the time does not explain an occasional spike.
 
+Compare GPU busy time in milliseconds here, not only as a share. When it is equal in
+the slow and the ordinary frames, more GPU work is not why the slow frames took
+longer, and GPU work is contradicted as the cause of the difference. The GPU can
+still limit the ordinary frames, so the answer names both.
+
 ### What each observation proves
 
 | Observation                            | Proves                                                           | Does not prove                                                                                                                                                                                    |
@@ -208,11 +225,14 @@ condition that is present all the time does not explain an occasional spike.
 | GPU busy for a small part of the frame | The GPU spent little of that frame on this application's work    | That the GPU was free, or that the CPU was the limit                                                                                                                                              |
 | Long time before `Present` (`CPUBusy`) | The application had not presented yet                            | Any CPU load. Sleeping, a frame cap and waiting for the GPU are included                                                                                                                          |
 | Long time inside `Present` (`CPUWait`) | The application was held in `Present`                            | Whether the GPU queue, VSync or a cap held it                                                                                                                                                     |
+| Short time inside `Present`            | The application was not held in `Present`                        | That it did not wait for the GPU. A game that the GPU limited spent only 0.1 ms there                                                                                                             |
 | Zero for every GPU value               | Nothing. PresentMon writes zero when it saw no GPU work          | An idle GPU                                                                                                                                                                                       |
 | Render thread running                  | The thread occupied a logical processor                          | Useful work. A cap or a driver can busy-wait                                                                                                                                                      |
 | Render thread waiting                  | The thread could not continue                                    | The reason. The thread that woke it is a separate observation                                                                                                                                     |
+| The threads that wake it are running   | Those threads occupied logical processors                        | A CPU limit. The same is seen when the GPU is the limit                                                                                                                                           |
 | The thread that woke the render thread | Which thread to look at next, when it belongs to the application | The reason, when it belongs to another program. The desktop compositor woke the thread after GPU work and after VSync                                                                             |
 | Render thread ready but not running    | It waited for a processor                                        | Which program should be closed                                                                                                                                                                    |
+| A frame cap in the settings            | Nothing until the frame times show it                            | That the cap works                                                                                                                                                                                |
 | Low total CPU usage                    | Nothing about this frame                                         | Spare capacity. One thread can be the limit                                                                                                                                                       |
 | A thermal or power limit signal        | The device limited itself                                        | An effect on the frame rate                                                                                                                                                                       |
 
@@ -235,14 +255,15 @@ application then stays undecided, so both GPU hypotheses are shown as possible.
 When other programs did little GPU work in the interval, this problem does not
 arise.
 
-| Hypothesis                          | Needs                                                                                                                     | Evidence against it                                                                   | Easily confused with          | Experiment                                                                                                                                               |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **GPU work of this application**    | GPU busy for nearly the whole frame, and little GPU work from other programs                                              | Substantial GPU work from another program                                             | Shared GPU                    | Lower the rendering resolution. Frame time should fall if the work depends on the resolution. If it does not fall, other GPU work can still be the limit |
-| **GPU shared with another program** | GPU busy for nearly the whole frame, and substantial GPU work from another program in the same interval                   | The other program's work is absent from the intervals with slow frames                | GPU work of this application  | Close the other program                                                                                                                                  |
-| **CPU work of one thread**          | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it          | Frame times that cluster at a fixed interval                                          | A cap that busy-waits         | Turn off every frame cap. Frame time should not change. Then lower a setting that costs CPU time. It should fall                                         |
-| **Frame cap or VSync**              | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval             | Widely spread frame times                                                             | CPU work of constant length   | Turn off the cap or VSync. The frame rate should rise                                                                                                    |
-| **Waiting for a processor**         | Free GPU time, and the render thread, or the thread that wakes it, is ready but not running for a large part of the frame | When only some frames miss the budget: ready time equally long in the ordinary frames | CPU work of one thread        | Close the program that ran instead                                                                                                                       |
-| **Waiting for storage or memory**   | Free GPU time, a waiting thread, and a storage request or page read that ends when the thread wakes                       | The request belongs to unrelated work                                                 | A wait without a known reason | Depends on the request                                                                                                                                   |
+| Hypothesis                          | Needs                                                                                                                            | Evidence against it                                                                   | Easily confused with           | Experiment                                                                                                                                               |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **GPU work of this application**    | GPU busy for nearly the whole frame, and little GPU work from other programs                                                     | Substantial GPU work from another program                                             | Shared GPU                     | Lower the rendering resolution. Frame time should fall if the work depends on the resolution. If it does not fall, other GPU work can still be the limit |
+| **GPU shared with another program** | GPU busy for nearly the whole frame, and substantial GPU work from another program in the same interval                          | The other program's work is absent from the intervals with slow frames                | GPU work of this application   | Close the other program                                                                                                                                  |
+| **CPU work of one thread**          | Free GPU time, and one thread running for nearly the whole frame: the render thread, or the thread that wakes it                 | Frame times that cluster at a fixed interval                                          | A cap that busy-waits          | Turn off every frame cap. Frame time should not change. Then lower a setting that costs CPU time. It should fall                                         |
+| **CPU work of several threads**     | Free GPU time, and the threads that wake the render thread running for nearly the whole frame in turn, though no single one does | Waits without a known reason in that chain                                            | Waiting for the GPU by polling | Lower a setting that costs CPU time, or pause the game's simulation. Frame time should fall                                                              |
+| **Frame cap or VSync**              | Free GPU time, and frame times that cluster at a known cap or at a multiple of the display's refresh interval                    | Widely spread frame times                                                             | CPU work of constant length    | Turn off the cap or VSync. The frame rate should rise                                                                                                    |
+| **Waiting for a processor**         | Free GPU time, and the render thread, or the thread that wakes it, is ready but not running for a large part of the frame        | When only some frames miss the budget: ready time equally long in the ordinary frames | CPU work of one thread         | Close the program that ran instead                                                                                                                       |
+| **Waiting for storage or memory**   | Free GPU time, a waiting thread, and a storage request or page read that ends when the thread wakes                              | The request belongs to unrelated work                                                 | A wait without a known reason  | Depends on the request                                                                                                                                   |
 
 - **Limit signals are not hypotheses.** A thermal or power limit is added to a
   supported GPU or CPU work hypothesis when it affects that device in the same
@@ -273,17 +294,24 @@ never the cap alone.
 
 A run cannot be judged when:
 
-- events were lost in the interval, or the loss is unknown
+- events were lost in the interval, the rows do not join up there, or the loss is
+  unknown
 - generated frames cannot be told apart, so the application's frame rate is
   unknown
 - the application draws to several swap chains and the main one is unclear
 - the run misses the target, but has too few slow frames to compare
 - the scene changed during the run
 
-A GPU busy time between "nearly the whole frame" and "a small part" leaves no
-hypothesis supported. The saved MSFS 2024 and Cities: Skylines II recordings all
-lie there. The certainty levels do not solve this. It needs evidence from scheduler
-recordings of real games.
+A GPU busy time between "nearly the whole frame" and "a small part" is common in
+games. It does not support or contradict GPU work, which stays undecided. The other
+hypotheses are then judged without free GPU time:
+
+- **Frame cap or VSync** can still be supported. Frame times that hardly vary around
+  a known cap are strong evidence, whatever the GPU share is.
+- **The CPU, processor and storage hypotheses** can be supported by their thread
+  evidence, but are at most possible while GPU work is undecided. When GPU work is
+  contradicted by an equal GPU busy time in slow and ordinary frames, "likely" is
+  possible again.
 
 An indeterminate result is a normal answer. It names the reason and what would
 resolve it.
@@ -327,8 +355,9 @@ advice to buy hardware.
   these separated every CPU-side cause except CPU work and a cap that busy-waits
 - How the render thread was found. PresentMon does not report it. The thread that
   runs both at the start of each frame and at its `Present` call was the right one
-  in those loads. When two threads match equally well, the render thread is
-  unknown
+  in those loads. Look at the whole recording, because a second thread can match for a
+  while. When two threads match every frame, the render thread is unknown. This
+  happened in one of five recordings of a real game
 - GPU running time of each process, from the Windows `GPU Engine` counters. They
   [separate programs that share the GPU](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113256238),
   but only over about 100 ms. One slow frame cannot be matched to another
@@ -368,12 +397,251 @@ known cause is among those it names, so report how many it names too.
 ### Open questions
 
 - Which wrong rate is acceptable for release, for each cause and certainty level
-- Whether the render thread can be found the same way in games, where many threads
-  run at once, and how far to follow the threads that wake it
+- How to choose between two threads that both match every frame, and how far to
+  follow the threads that wake the render thread
 - What counts as "nearly the whole frame", "a small part" and "clearly more
-  common"
+  common". In the two runs that the GPU limited, half of the frames had a share
+  above 94% and 97%, and nine in ten were above 90%. That is one game on one PC, so
+  it is not a threshold yet
+- How to recognize a thread that waits for the GPU by polling, so that it is not
+  counted as CPU work
 - Whether these rules hold on other GPUs and with Direct3D 12, Vulkan and OpenGL.
   PresentMon has less information about the last two
+
+## Analysis logic for the latency goal (proposed)
+
+This section covers the Analysis Goal for an application that is slow while the PC
+looks idle. Nothing here is implemented. It uses the same judgements and certainty
+levels as the frame rate goal. The differences are below.
+
+The evidence so far comes from [one test program on one PC](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8270890289).
+It made its window wait about 0.2 seconds for one known reason at a time.
+
+### Finding the slow interval
+
+- **A window that does not respond can be measured from outside.** The app sends the
+  window an empty message every 10 ms and times the reply. In the test, this found
+  every operation that blocked the window, and its times were up to about 10 ms
+  too short. It needs no administrator rights.
+- This is the response time of the window, not the duration of an operation. The
+  result says so.
+- **Slow work behind a responsive window cannot be found this way.** The user then
+  marks the delay, and the result shows it as marked by the user, without a measured
+  duration.
+
+### From the interval to the reasons
+
+1. Start with the thread that owns the window. Split the interval into running, ready
+   and waiting.
+2. When a storage request or a page read of that thread ended just before the wait did,
+   name that request as a possible reason, next to "reason unknown". The timing does not
+   prove a link: a read in the background can end just before a timer does.
+3. When another thread ended the wait, continue with what that thread did during the
+   wait. Repeat for the threads that it waited for. The test followed up to four threads.
+4. When an interrupt ended the wait and no request explains it, the wait has no
+   known reason. A timer and a delayed answer from another program looked the same.
+5. Report every reason that covers a clear part of the interval, not only the largest.
+
+| What the chain shows                             | What it means for the user                                                      | What it does not prove                                                    |
+| ------------------------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| The window's thread, or one it waits for, runs   | The application computes                                                        | Useful work. A thread that checks in a loop for a result also runs        |
+| The window's thread, or one it waits for, sleeps | The application paused itself                                                   | That the pause is the cause. A loop can sleep while it waits for a result |
+| A thread in the chain is ready but not running   | It waited for a processor                                                       | Which program should be closed                                            |
+| A storage request or a page read                 | The application may have waited for data from a drive                           | That the wait was for this request, or that the drive is slow             |
+| A thread of another program runs                 | The application waited for that program. A program of another user is not named | Why that program took so long                                             |
+| A wait without a known reason                    | The application waited for something not recorded                               | That anything is wrong                                                    |
+| The window's thread waits for messages           | The window was responsive                                                       | That nothing was slow. The work can be in another thread                  |
+
+### Avoiding wrong answers
+
+- **Other activity is not a cause by itself.** It belongs in the answer only when the
+  chain leads to it, or when it occupied the processors during ready time. In the
+  test, an unrelated busy program was never named.
+- **A loop that checks for a result hides the real reason.** In the test, a window that
+  waited this way for a read looked as if it computed or paused. Another thread of the same
+  program was active the whole time. When that is the case, the answer names
+  both, and neither is ruled out.
+- **For now, one recording gives at most "possible".** Real applications have not been
+  measured, and the sign above has not been tested in them.
+- **An intended wait is not a fault.** A pause is described as a pause, without
+  advice to fix it.
+
+### Evidence that a latency run must keep
+
+- Each slow interval, and whether it was measured or marked by the user
+- The parts of each interval with their reasons, and the chain of threads that led
+  to them, including the part without a known reason
+- Other threads of the application that were active during the interval
+- For ready time, how much processor time other programs used in it. Programs of
+  other users are an unnamed total
+
+### Open questions for latency
+
+- Whether the rules hold in real applications, which have more threads, several windows
+  or a user interface in another process
+- Whether the window of an application that runs as administrator can be measured the
+  same way, and what the empty messages cost the application
+- How long a delay must be before it is shown
+- How far back to look from the moment when the user marks a delay
+- How to tell a timer from a delayed answer over the network
+- What links a wait to a storage request. Windows also records a kind for each wait, and
+  in the test it differed between direct reads and timers. Reads in the
+  background have not been tested
+- Waits for the GPU and low memory, which have not been measured
+- How to reduce the events while recording. The test kept every event of the PC,
+  about seven million in a minute, and analyzed them afterwards
+
+## Analysis logic for the benchmark goal (proposed)
+
+This section covers another Analysis Goal: why a benchmark score is lower than
+that of a comparable run. Nothing here is implemented. It uses the same
+judgements and certainty levels as the frame rate goal. The differences are below.
+
+A frame rate has a target. A score has none, and a benchmark is built to keep its
+device busy, so "the CPU was busy" explains nothing. One score alone therefore cannot
+be called low. The question needs **a reference**: earlier runs of the same test on
+the same PC. Without one, the result shows the score and the observations, and names
+no cause.
+
+The rules below need a score that is a rate, where higher is better. A completion time
+is first turned into one by dividing 1 by it. A result of another kind, such as a
+latency, is shown and compared, but not split.
+
+### From score to answer
+
+1. **Check that the runs can be compared.** The benchmark, its version, the test,
+   its settings, the selected device and the unit must be the same. If one differs or
+   is unknown, say which, and do not compare the scores.
+2. **Check the difference against the run variability.** This needs repeated runs of
+   both sides. Compare a typical score of each side, such as the median:
+   - There is a difference to explain only when it is larger than the usual difference
+     between runs of the same side, and the runs are enough to show that it is not chance.
+   - When the runs are enough to show that it is not larger, the answer is "no measurable
+     difference", and there is no cause to explain.
+   - Otherwise, the answer is indeterminate.
+3. **Split the difference** into the two values below.
+4. **Judge each hypothesis** and give the certainty level, as for the frame rate goal.
+   "Confirmed" still needs repeated runs with one change that the user made.
+
+### Two values separate the causes of a lower CPU score
+
+- **CPU time received:** how many logical processors the benchmark occupied on average.
+- **Work per unit of CPU time:** the score divided by that number.
+
+Measurements with a known cause showed the split with two benchmarks on one PC,
+[7-Zip](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8250019031) and
+Cinebench ([lower clock](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8267699048),
+[competing program](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8268504661)):
+
+| Imposed cause         | Benchmark | Score | CPU time received | Work per unit of CPU time | CPU clock |
+| --------------------- | --------- | ----- | ----------------- | ------------------------- | --------- |
+| A competing program   | 7-Zip     | -59%  | -61%              | +7%                       | No change |
+| A competing program   | Cinebench | -27%  | -28%              | +2%                       | No change |
+| A lower maximum clock | 7-Zip     | -37%  | -5%               | -34%                      | -39%      |
+| A lower maximum clock | Cinebench | -38%  | -5%               | -35%                      | -39%      |
+
+The competing load was not the same for the two benchmarks, so their sizes are not
+comparable. Total CPU usage was no help in any of these cases: it stayed close to that of a
+normal run.
+
+### The same two values for a GPU benchmark
+
+- **GPU time received:** the time that the work of the benchmark ran on the GPU, as a
+  share of the scored part.
+- **Work per unit of GPU time:** the score divided by that share.
+
+The Cinebench GPU test was measured with a
+[competing program](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8268962839) and with a
+[lower clock](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8269163448) on one GPU:
+
+| Imposed cause       | Score | GPU time received | Work per unit of GPU time | GPU clock |
+| ------------------- | ----- | ----------------- | ------------------------- | --------- |
+| A competing program | -23%  | -15%              | -9%                       | No change |
+| A lower clock       | -20%  | +2%               | -21%                      | -33%      |
+
+- **Total GPU usage was no help here either.** It stayed close to that of a normal run.
+- **The split is less clean than on the CPU.** The competing program lowered both values,
+  and why is not known. Less work per unit of GPU time therefore does not point to
+  the clock unless the clock itself is lower.
+- **The size of a clock change is not the size of its effect.** The score fell less than
+  the clock.
+- **The reason that NVML reports for the clock did not reveal the limit.** It was almost
+  always the same with and without the limit. So the clock itself is compared, and a
+  reported reason is shown as an observation, not as the cause.
+
+### Benchmark hypotheses
+
+| Hypothesis                       | Needs                                                                                                                            | Evidence against it                                                                                             | Easily confused with                                                                   | Experiment                                |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------- |
+| **Other programs took CPU time** | Clearly less CPU time received, and on the processors that the benchmark could use, clearly more CPU time used by other programs | None yet. Free time during the run leaves this undecided, because competition can happen in only one part of it | A benchmark that ran less in parallel, with fewer or blocked threads                   | Close the program that used the CPU time  |
+| **Lower CPU clock**              | Clearly less work per unit of CPU time, and a clearly lower clock while the test ran                                             | The same clock in both runs                                                                                     | Slower memory, other programs that use the memory, or threads that ran on slower cores | Depends on the reason for the lower clock |
+| **Other programs took GPU time** | Clearly less GPU time received, and clearly more GPU time used by other programs                                                 | None yet                                                                                                        | A benchmark that waited for the CPU or for data                                        | Close the program that used the GPU time  |
+| **Lower GPU clock**              | Clearly less work per unit of GPU time, and a clearly lower clock while the test ran                                             | The same clock in both runs                                                                                     | Another program on the GPU, or slower memory                                           | Depends on the reason for the lower clock |
+
+- **For now, one comparison gives at most "possible".** The answer names the easily
+  confused causes. "Likely" needs a way to rule them out, and none has been tested. The
+  same number of threads does not show that none was blocked, and the same memory speed
+  does not show that no other program used the memory.
+- **Competition is judged on the processors that the benchmark could use.** Their busy
+  time minus the CPU time of the benchmark is what the rest of the system used there.
+  When it is not known, this hypothesis is undecided.
+- **Other programs include system processes.** During one Cinebench run, a virus scan used
+  half a processor on average. After another series, the Windows desktop compositor was
+  using a whole one. Neither was planned. Time that no known process explains is shown
+  as such.
+- **Names come from the app, not from the service.** In these measurements, the Windows
+  performance counters gave the name and CPU time of system processes to a program
+  without administrator rights. The service still reports other users' processes only as
+  an unnamed total ([ADR 0036](../adr/0036-performance-capture-in-the-sensor-service.md)).
+- **Another program can be active in only one of the repeated runs.** The run during the
+  virus scan scored 4% less than the other run of its side. Such a run is marked, and never
+  dropped silently.
+- **A lower clock is not yet a reason.** A power plan, a power limit and a temperature
+  limit all lower it. The reason is named only when a signal identifies it.
+  Otherwise the answer is "a lower clock, reason unknown".
+- **Windows reports a performance limit flag for the CPU.** It was set in every run with a lower
+  maximum in the power plan, and in no normal run. What it reports for a power or
+  temperature limit is not known, so it does not name the reason.
+- **When neither value explains the difference**, the answer is indeterminate.
+- **Device-wide values describe the PC, not the benchmark.** The clock and the limit
+  flag count only for the time when the test ran.
+
+### What a benchmark run must keep
+
+- The benchmark, its version, the test, its settings, the device, the score, its
+  unit, whether higher or lower is better, and whether the score was read from the
+  program or entered by the user
+- The start and end of the scored part. When the program does not report them, the user
+  marks them. They are never guessed from the load, because preparation also loads the
+  CPU
+- The priority of the benchmark process. Cinebench runs at below normal priority, so a
+  competing program took whole processors from it instead of a share
+- The number of threads, which processors the benchmark could use, and how much of
+  its CPU time it spent on each kind of core
+- The busy time of each processor over the scored part
+- The memory speed
+- The CPU time of the benchmark and of every other process, the CPU clock and the limit
+  flag over that time
+- For a GPU benchmark, the GPU time of the benchmark and of every other process, and the
+  GPU clock over that time
+
+### Open questions for benchmarks
+
+- How many repeated runs are enough, and which statistical method decides it. One [Cinebench CPU test](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8257901000) took
+  five minutes, so repeats cost the user real time
+- How to keep a slow drift, such as a warming PC, from looking like an
+  effect
+- How to rule out the easily confused causes, so that an answer can be "likely". This
+  needs measurements that tell a thread waiting for a processor from a blocked one, and
+  slower memory from a lower clock
+- Which signal identifies a power or temperature limit of the CPU
+- Why a competing program also lowers work per unit of GPU time
+- How a lower GPU power limit shows. It was not tested, because on average the benchmark drew
+  less power than the lowest limit that the GPU accepts
+- The hypotheses for storage benchmarks. They have not been measured
+- Whether the split holds for other benchmarks, and on CPUs that mix fast and slow
+  cores. Only 7-Zip and Cinebench on one CPU, and Cinebench on one GPU, have been measured
+  with a known cause
 
 ## Windows capture (proposed)
 
@@ -430,6 +698,22 @@ the decisions. Nothing here is implemented. The measurements behind them are in
   not list. If an update removes it, loss is unknown, not zero.
 - The service sets PresentMon's buffer larger than the default. Every program
   that draws shares it, so a very fast one can cause loss for the target.
+- These counts can all be zero while rows are wrong.
+  [In tests](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8249722599), two
+  frames were missing just after a recording started under full CPU load, and rows
+  arrived at almost twice the real rate for about 2.5 seconds after the PC resumed.
+- The service therefore also checks that each row starts where the previous row of
+  the same swap chain ended. A break means that frames are missing or repeated there,
+  and is reported with its position. Whether the repeated rows shared one swap chain
+  is not known. If they did not, the rule for several swap chains applies instead.
+- The analysis leaves out the first second of a recording. Under full CPU load, rows
+  were wrong there in two test recordings, within about 0.1 seconds of the start.
+  In [one of them](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8270610822), the first rows
+  had no swap chain address and one frame between them and the normal rows was
+  missing. The check above compares rows of one swap chain only, so it did not see
+  this.
+- Rows without a swap chain address are not dropped in general. A program that uses
+  neither DXGI nor D3D9 may have no others.
 
 **Processing and transport**
 

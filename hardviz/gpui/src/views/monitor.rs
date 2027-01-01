@@ -15,17 +15,21 @@ use super::{
   performance::gpu_choice,
 };
 use crate::{
-  format,
-  i18n::{Text, t},
-  live::Live,
-  settings::{GraphMargin, Load, Settings},
-  theme::Palette,
+  appearance::theme::Palette,
+  monitoring::live::Live,
+  saved::{
+    settings::{GraphMargin, Load, Settings},
+    view_state::ViewState,
+  },
+  text::{
+    format,
+    i18n::{Text, t},
+  },
   ui::{
     icon::Icon,
     layout::{SCREEN_PADDING, content_width, is_compact},
     parts::{note, numeric, segmented},
   },
-  view_state::ViewState,
 };
 
 /// Height of the numbers, the height of what is beside them, and the width from

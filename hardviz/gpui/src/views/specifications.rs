@@ -24,12 +24,17 @@ use super::{
   settings::report::ReportPage,
 };
 use crate::{
+  appearance::theme::{Palette, color, metric},
   backend::{Backend, StorageHealth},
-  format,
-  i18n::{Text, language, message, t},
-  live::{Inventory, Live, Loadable, memory_type},
-  settings::{Load, Settings, TemperatureUnit},
-  theme::{Palette, color, metric},
+  monitoring::live::{Inventory, Live, Loadable, memory_type},
+  saved::{
+    settings::{Load, Settings, TemperatureUnit},
+    view_state::ViewState,
+  },
+  text::{
+    format,
+    i18n::{Text, language, message, t},
+  },
   ui::{
     icon::{Icon, icon},
     label::{heading_label, label, named},
@@ -39,7 +44,6 @@ use crate::{
       skeleton,
     },
   },
-  view_state::ViewState,
 };
 
 /// A Storage Health Record older than this no longer describes the drive.

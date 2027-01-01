@@ -8,12 +8,18 @@ use gpui::{
 
 use super::{column, drives::DrivesView};
 use crate::{
+  appearance::theme::Palette,
   backend::Backend,
-  format, history_problem,
-  i18n::{Language, Text, message, t},
-  live::Loadable,
-  settings::Settings,
-  theme::Palette,
+  insights::volume_capacity::{
+    CapacityPeriod, LastRecorded, Times, Volume, VolumeCapacity,
+  },
+  monitoring::live::Loadable,
+  notices::history_problem,
+  saved::{settings::Settings, view_state::ViewState},
+  text::{
+    format,
+    i18n::{Language, Text, message, t},
+  },
   ui::{
     chart::{Axis, Chart, ChartEvent, Series},
     icon::Icon,
@@ -22,8 +28,6 @@ use crate::{
       card, heading, load_failure, note, numeric, placeholder, segmented, skeleton,
     },
   },
-  view_state::ViewState,
-  volume_capacity::{CapacityPeriod, LastRecorded, Times, Volume, VolumeCapacity},
 };
 
 const CHART_HEIGHT: f32 = 210.;

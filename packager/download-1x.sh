@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-version=1.14.0
+version=1.15.0
 url=https://github.com/shm11C3/HardwareVisualizer/releases/download/v$version
 
 mkdir -p "$1"

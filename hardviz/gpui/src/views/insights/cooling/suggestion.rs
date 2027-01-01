@@ -18,10 +18,10 @@ use super::{
   hardware_change::{self, when},
 };
 use crate::{
+  appearance::theme::Palette,
   backend::Backend,
-  hardware_changes::HardwareChanges,
-  i18n::{Text, message, t},
-  theme::Palette,
+  insights::hardware_changes::HardwareChanges,
+  text::i18n::{Text, message, t},
   ui::{
     icon::Icon,
     label::label,

@@ -214,7 +214,7 @@ installed and its fallbacks unchanged.
   _Unprotected install folders (#2216)._ The action elevates `current_exe()`
   through `ShellExecuteExW` with `runas`, like "restart as administrator" and
   Elevated Startup Mode. When the executable's folder is writable without
-  elevation (the NSIS per-user install, or an MSI installed outside Program
+  elevation (`setup.exe` of 1.x, or an MSI installed outside Program
   Files), a same-user process could replace the executable before the prompt,
   and the UAC prompt would still look legitimate. Core therefore refuses
   every elevated launch unless the executable's resolved folder is under
@@ -222,7 +222,8 @@ installed and its fallbacks unchanged.
   `get_elevation_availability`). A failure to resolve the folder also refuses.
   Elevated Startup Mode keeps its saved value and simply does not relaunch.
   Planting a DLL next to the executable is closed separately by linking with
-  `/DEPENDENTLOADFLAG:0x800`, and #2215 recommends the MSI to NSIS users.
+  `/DEPENDENTLOADFLAG:0x800`. v2.0.0 is installed only by the MSI
+  ([ADR 0043](../adr/0043-one-windows-installer.md)).
 
   _Elevated relaunch handoff (#2216 follow-up)._ "Restart as administrator"
   and Elevated Startup Mode launch the elevated child before anything stops,
@@ -254,6 +255,7 @@ installed and its fallbacks unchanged.
   check still decides whether the opened process is the parent. If the retry
   still fails, the fail-closed exit above applies. That the child then runs
   with the other account's profile (settings, app data) predates the handoff.
+
 - **MSI (implemented, #2118).** The WiX fragment
   `hardviz/app/windows/wix/external-component-setup.wxs` adds an optional
   components dialog with one checkbox per component, inserted between
@@ -283,17 +285,17 @@ installed and its fallbacks unchanged.
   not exclude them: the new package has a different ProductCode. They use
   only the commit-time refresh described below, so no module replacement can
   happen through the deferred setup path before an upgrade succeeds.
-- **NSIS (not offered).** The NSIS installer does not offer the setup. Its
+- **NSIS (1.x only, not offered).** v2.0.0 has no NSIS installer
+  ([ADR 0043](../adr/0043-one-windows-installer.md)). That of 1.x does not offer
+  the setup. Its
   default `currentUser` install puts the executable under the user's
   LocalAppData, which medium-integrity processes can modify, so elevating the
   installed copy from the installer would elevate a file that a same-user
   process could have swapped while the question was open. Keeping the option
   out of the installer avoids adding a new elevation entry point on top of
-  the existing Settings path; NSIS users set PawnIO up from Settings. The
-  `.exe` installer is kept for compatibility and almost all Windows users
-  install the MSI, so the MSI is where the installer option matters.
-- **Installer verification.** CI (`package.yml`) builds both
-  packages when `hardviz/app/windows/**`, `packager/**` or the workflow changes,
+  the existing Settings path; NSIS users set PawnIO up from Settings.
+- **Installer verification.** CI (`package.yml`) builds the
+  MSI when `hardviz/app/windows/**`, `packager/**` or the workflow changes,
   and asserts the MSI tables with
   `hardviz/app/windows/wix/check-external-component-setup.ps1`, which sits next
   to the fragment it checks. The MSI template is a copy of Tauri's
@@ -320,7 +322,7 @@ installed and its fallbacks unchanged.
     `REBOOTPROMPT=S`, unattended like NSIS `/P`), when `UPGRADINGPRODUCTCODE` is set (the
     old version being removed by an upgrade), and outside Program Files,
     because an uninstall started from an elevated prompt runs it elevated.
-  - **NSIS:** `NSIS_HOOK_PREUNINSTALL` in `hardviz/app/windows/nsis/hooks.nsh`,
+  - **NSIS (1.x):** `NSIS_HOOK_PREUNINSTALL` in `hardviz/app/windows/nsis/hooks.nsh`,
     skipped for `/S`, `/P`, `/UPDATE`, and when the command line carries
     `_?=` (Tauri's `PageLeaveReinstall` runs the old uninstaller that way
     when a newer `*-setup.exe` is run by hand, and Apps & features never
@@ -388,7 +390,7 @@ The Core slice (steps 2 and 4 of the setup plan above), the Settings slice
   policy or property); such an update keeps the outdated files, and Settings
   offers the refresh as it does after any failed refresh. It never installs
   the runtime and never adds a missing file, and `Return="ignore"` keeps a
-  refresh failure from failing the update. The NSIS updater does not run it.
+  refresh failure from failing the update.
 - **Settings.** Outdated files show as "update available", and the existing
   setup action fills missing files and replaces outdated ones in one
   elevated run.

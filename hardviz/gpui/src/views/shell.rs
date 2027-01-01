@@ -20,15 +20,16 @@ use super::{
   specifications::Specifications,
 };
 use crate::{
-  app_menu,
+  appearance::{
+    burn_in::{self, BurnInShift},
+    motion, pictures,
+    theme::{self, Palette},
+    transparency,
+  },
   backend::Backend,
-  burn_in::{self, BurnInShift},
-  i18n::{Text, message, t},
-  live::{Inventory, Live},
-  main_window, motion, pictures,
-  settings::Settings,
-  theme::{self, Palette},
-  transparency,
+  monitoring::live::{Inventory, Live},
+  saved::{settings::Settings, view_state::ViewState},
+  text::i18n::{Text, message, t},
   ui::{
     icon::{Icon, icon},
     layout::{
@@ -37,7 +38,7 @@ use crate::{
     parts::expander,
   },
   update,
-  view_state::ViewState,
+  window::{app_menu, main_window},
 };
 
 actions!(
@@ -184,7 +185,7 @@ impl Shell {
       }
     })
     .detach();
-    cx.observe_window_appearance(window, |_, _, cx| crate::theme::apply(cx))
+    cx.observe_window_appearance(window, |_, _, cx| crate::appearance::theme::apply(cx))
       .detach();
     cx.observe_window_bounds(window, |this, window, cx| {
       main_window::follow_placement(window, cx);

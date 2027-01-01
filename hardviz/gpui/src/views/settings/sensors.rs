@@ -20,11 +20,13 @@ use hardviz_core::{
 use super::row;
 use crate::{
   backend::{Backend, Sensors, SetupEnd},
-  i18n::{Language, Text, language, message, t},
-  live::{Live, Loadable},
-  main_window,
-  sensor_setup::{self, Run, SensorSetup, Step},
+  monitoring::{
+    live::{Live, Loadable},
+    sensor_setup::{self, Run, SensorSetup, Step},
+  },
+  text::i18n::{Language, Text, language, message, t},
   ui::parts::{failure_note, load_failure, note},
+  window::main_window,
 };
 
 pub struct SensorSettings {

@@ -24,21 +24,25 @@ use super::{
   range_form::{Applied, RangeForm},
 };
 use crate::{
+  appearance::theme::{Palette, color, metric},
   backend::Backend,
-  format,
-  history::{Band, History, Period, Range, Selection},
-  history_problem,
-  i18n::{Text, language, message, t},
-  live::{Inventory, Live, Loadable},
-  settings::{Load, Settings},
-  theme::{Palette, color, metric},
+  insights::history::{Band, History, Period, Range, Selection},
+  monitoring::live::{Inventory, Live, Loadable},
+  notices::history_problem,
+  saved::{
+    settings::{Load, Settings},
+    view_state::{self, ViewState},
+  },
+  text::{
+    format,
+    i18n::{Text, language, message, t},
+  },
   ui::{
     chart::{Axis, ChartEvent, Wheel},
     icon::Icon,
     layout::content_width,
     parts::{load_failure, note, numeric, placeholder, segmented, skeleton},
   },
-  view_state::{self, ViewState},
 };
 
 /// From this width the charts are in two columns.

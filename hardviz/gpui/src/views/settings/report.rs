@@ -13,9 +13,11 @@ use gpui_component::{
 use super::page_title;
 use crate::{
   backend::Backend,
-  i18n::{Text, t},
-  live::{Inventory, Live},
-  report,
+  monitoring::{
+    live::{Inventory, Live},
+    report,
+  },
+  text::i18n::{Text, t},
   ui::{
     label::label,
     parts::{announced_note, card, failure_note, note},

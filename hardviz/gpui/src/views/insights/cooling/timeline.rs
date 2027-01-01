@@ -9,12 +9,16 @@ use hardviz_core::models::SensorSupport;
 
 use super::{CoolingView, Subject, mark_label, part_names, show_change};
 use crate::{
-  cooling_timeline::{Load, Timeline, has_value},
-  format,
-  hardware_changes::HardwareChanges,
-  i18n::{Text, language, t},
-  settings::{self, Settings, TemperatureUnit},
-  theme::{Palette, color, metric},
+  appearance::theme::{Palette, color, metric},
+  insights::{
+    cooling_timeline::{Load, Timeline, has_value},
+    hardware_changes::HardwareChanges,
+  },
+  saved::settings::{self, Settings, TemperatureUnit},
+  text::{
+    format,
+    i18n::{Text, language, t},
+  },
   ui::{
     chart::{Axis, Chart, ChartEvent, Series, mark_labels},
     icon::Icon,
@@ -533,7 +537,7 @@ fn times(timeline: &Timeline, cx: &App) -> Vec<(usize, SharedString)> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{backend::demo, cooling_timeline::CoolingPeriod};
+  use crate::{backend::demo, insights::cooling_timeline::CoolingPeriod};
 
   #[test]
   fn a_baseline_starts_the_day_after_its_change() {

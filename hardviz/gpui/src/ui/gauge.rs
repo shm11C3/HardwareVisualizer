@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::icon::{Icon, icon};
-use crate::theme::Palette;
+use crate::appearance::theme::Palette;
 
 /// Proportions of the existing SVG, relative to the outer disc's radius of 70.
 const RING_RADIUS: f32 = 55. / 70.;

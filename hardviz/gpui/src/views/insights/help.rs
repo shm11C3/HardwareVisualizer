@@ -11,8 +11,8 @@ use gpui_component::{
 
 use super::Tab;
 use crate::{
-  i18n::{Text, message, t},
-  theme::Palette,
+  appearance::theme::Palette,
+  text::i18n::{Text, message, t},
 };
 
 /// The texts about one tab. The lists have one entry per line.
@@ -167,7 +167,7 @@ fn terms(topic: &Topic, cx: &App) -> Div {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::i18n::Language;
+  use crate::text::i18n::Language;
 
   #[test]
   fn every_language_has_the_same_lists_and_explains_every_term() {

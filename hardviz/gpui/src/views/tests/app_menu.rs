@@ -3,8 +3,8 @@
 use gpui::{Action, App, OwnedMenuItem, TestAppContext};
 
 use super::*;
-use crate::app_menu::{CloseWindow, Quit};
 use crate::views::shell::{ShowAbout, ShowInsights};
+use crate::window::app_menu::{CloseWindow, Quit};
 
 /// The names of the menus with those of their items.
 fn menus(cx: &App) -> Vec<(String, Vec<String>)> {
@@ -104,7 +104,7 @@ fn the_menu_bar_shows_screens(cx: &mut TestAppContext) {
   app.choose(ShowAbout);
   app.is_at_about();
   // The question is answered first.
-  app.window.update(crate::consent::ask);
+  app.window.update(crate::notices::consent::ask);
   app.settle();
   app.choose(ShowInsights);
   app.activate("Button", "Share");
@@ -162,7 +162,7 @@ impl Interface {
 #[gpui::test]
 fn command_q_ends_the_app(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
-  app.window.update(crate::consent::ask);
+  app.window.update(crate::notices::consent::ask);
   app.settle();
   app.press("cmd-q");
   assert!(!app.is_open());

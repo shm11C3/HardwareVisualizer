@@ -7,11 +7,13 @@ use gpui::{
 
 use super::{moment, stretch, temperature_axis};
 use crate::{
-  format,
-  history::{Band, History, Read},
-  i18n::{Text, message, t},
-  settings::{Settings, TemperatureUnit},
-  theme::Palette,
+  appearance::theme::Palette,
+  insights::history::{Band, History, Read},
+  saved::settings::{Settings, TemperatureUnit},
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     chart::{Axis, Chart, ChartEvent, Series, Wheel},
     icon::Icon,

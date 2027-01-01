@@ -26,8 +26,9 @@ cargo nextest run -p hardviz-gpui # on Linux after `dbus-run-session --`, for a 
 cargo nextest run -p hardviz-gpui --test start --run-ignored only
 ```
 
-The second command opens the app and takes a picture of the whole screen to check that something is
-drawn. On macOS and Linux it then ends the app with SIGTERM. CI runs both on Windows, macOS and Ubuntu.
+The second command opens the app with an empty data folder and takes a picture of the whole screen to
+check that something is drawn. It lets the app record for a few seconds, ends it, starts it again, and
+then reads what the first run recorded. CI runs both on Windows, macOS and Ubuntu.
 
 The tests in `src/views/tests/` open the main window on generated data, without a display. They find
 a control by its role and name in the accessibility tree and use it with the keyboard, so they also
@@ -111,14 +112,12 @@ otherwise skip the days they had reported. `--demo` does not ask, and forgets th
 After the window has opened the app shows at most one of them at a time, before the question about usage
 statistics:
 
-- When the history could not be opened, nothing is recorded, and the app says so (`history_problem.rs`).
+- When the history could not be opened, nothing is recorded, and the app says so (`src/notices/history_problem.rs`).
   Try again restarts the app. Starting with an empty history asks once more and moves the old files to
   `hv-database-unopened-<time>` in the data folder. Restoring a backup leads to Settings > History, where
   the backups that the app made itself are listed too; the restore then moves the old files the same way.
   For a history of a newer version it leads to the download page instead of trying again. A start at
   sign-in opens the window for this instead of staying in the tray. Insights leads back to it.
-- An installation of `setup.exe` is advised to change to the MSI, until the user chooses "Never show
-  again". `--demo` does not show it.
 - Performance says which readings need the sensor service or PawnIO. It can be hidden until the next
   start or for good.
 
@@ -127,7 +126,7 @@ Specifications, in place of the dialog of 1.x.
 
 ## Updates
 
-The packages look for a newer version at the start and every six hours (`src/update.rs`). They read
+The packages look for a newer version at the start and every six hours (`src/update/mod.rs`). They read
 `latest-v2.json` of the newest stable release on GitHub, which lists the file for each kind of package. An
 installed prerelease looks at all releases, so it also learns of the next prerelease.
 
@@ -180,7 +179,7 @@ the app.
 
 ## Started by an installer
 
-On Windows the MSI and `setup.exe` start the app with these arguments. It then opens no window and ends
+On Windows the MSI starts the app with these arguments. It then opens no window and ends
 with an exit code.
 
 | Arguments                               | What it does                                                                                                                                               |
@@ -188,6 +187,8 @@ with an exit code.
 | `--external-component-setup pawnio`     | Installs PawnIO ([ADR 0024](../../docs/adr/0024-external-component-setup.md)). Needs administrator rights                                                  |
 | `--external-component-refresh pawnio`   | Replaces outdated PawnIO files after an upgrade ([ADR 0026](../../docs/adr/0026-refresh-outdated-external-component-files.md)). Needs administrator rights |
 | `--external-component-notice uninstall` | Says before an uninstall that PawnIO stays, if it is installed                                                                                             |
+| `--replace-setup user`                  | Removes what `setup.exe` of 1.x has installed for this user, see `src/startup/former_setup.rs`                                                             |
+| `--replace-setup machine`               | Changes the entry that starts 1.x with the system for every user. Needs administrator rights                                                               |
 
 "Install PawnIO" in Settings starts the app as administrator with the first of them, and only when it is
 installed under Program Files. Where the Sensors panel lacks readings because of the sensor service or
@@ -226,25 +227,25 @@ screen or end the app.
 
 ## Layout
 
-- `src/app_menu.rs`: the menu bar on macOS and its shortcuts.
-- `src/autostart.rs`: starting with the system.
+- `src/appearance/`: how the window looks: theme, transparency, pictures, burn-in protection, less motion.
 - `src/backend/`: data sources. `machine.rs` runs Core's collector and archive, `demo.rs`
   generates a fictional machine, `database.rs` reads history.
-- `lang/`: the texts, one folder per language. `lang/README.md` says how to add one.
-- `src/elevation.rs`: running as administrator on Windows.
-- `src/installer.rs`: the arguments an installer starts the app with.
-- `src/instance/`: one running app per user, found the same way as by 1.x.
-- `src/live.rs`: live state shared by the screens.
-- `src/main_window.rs`: opening and closing the window while the app keeps running.
-- `src/placement.rs`: on which display a window opens, and where on it.
-- `src/motion.rs`: whether the system asks for less motion.
-- `src/msi_notice.rs`: the advice to change from `setup.exe` to the MSI.
-- `src/panels.rs`: which panels Performance shows, and what 1.x saved about them.
-- `src/tray.rs`: the tray icon and its menu.
-- `src/tray/widget.rs`: the live readings at the icon.
-- `src/tray/flyout.rs`: the small window with the readings on Windows.
+- `src/clock.rs`: what time it is.
+- `src/insights/`: recorded data and what it says.
+- `src/monitoring/`: current readings (`live.rs`, shared by the screens), which panels Performance shows
+  (`panels.rs`), and what is missing.
+- `src/notices/`: what the app says or asks at the start.
+- `src/saved/`: the settings, the view state and what else the app keeps, and where.
+- `src/startup/`: how the process starts: with the system, as administrator, from an installer, or as the
+  second one (`instance/`). Also the log file and the crash screen.
+- `src/text/`: language and number formats. The texts are in `lang/`, one folder per language.
+  `lang/README.md` says how to add one.
+- `src/tray/`: the icon and its menu, the live readings at the icon (`widget.rs`), and the small window
+  with the readings on Windows (`flyout.rs`).
 - `src/ui/`: gauge, chart and other drawing parts.
+- `src/update/`: looking for a newer version and installing it.
 - `src/views/`: the screens.
+- `src/window/`: the main window, where it opens, and the menu bar on macOS.
 
 The icons in `assets/icons/` are from [Phosphor Icons](https://phosphoricons.com/) under the MIT
 license in `assets/icons/LICENSE-phosphor`.

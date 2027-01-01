@@ -6,50 +6,20 @@
 #![cfg_attr(not(test), deny(unused_crate_dependencies))]
 #![cfg_attr(not(test), warn(clippy::disallowed_methods, clippy::string_slice))]
 
-mod activity;
-mod app_menu;
-mod autostart;
+mod appearance;
 mod backend;
-mod backup;
-mod burn_in;
 mod clock;
-mod consent;
-mod cooling_timeline;
-mod crash;
-mod document;
-#[cfg(windows)]
-mod elevation;
-mod folders;
-mod format;
-mod hardware_changes;
-mod history;
-mod history_problem;
-mod i18n;
-#[cfg(windows)]
-mod installer;
-mod instance;
-mod live;
-mod logging;
-mod main_window;
-mod motion;
-mod msi_notice;
-mod panels;
-mod pictures;
-mod placement;
-mod plural;
-mod report;
-mod sensor_setup;
-mod settings;
-mod storage_history;
-mod theme;
-mod transparency;
+mod insights;
+mod monitoring;
+mod notices;
+mod saved;
+mod startup;
+mod text;
 mod tray;
-mod trend;
 mod ui;
 mod update;
-mod view_state;
 mod views;
-mod volume_capacity;
+mod window;
 
 use std::{
   fs::{File, TryLockError},
@@ -70,19 +40,31 @@ use tokio::{
   task::JoinHandle,
 };
 
+#[cfg(windows)]
+use crate::startup::{elevation, former_setup, installer};
 use crate::{
+  appearance::{motion, pictures, theme},
   backend::{Backend, SharedBackend},
-  folders::{Folders, IDENTIFIER},
-  i18n::Text,
-  instance::Launch,
-  live::Live,
-  settings::Settings,
+  monitoring::live::Live,
+  notices::history_problem,
+  saved::{
+    backup,
+    folders::{Folders, IDENTIFIER},
+    settings::Settings,
+    view_state::ViewState,
+  },
+  startup::{
+    autostart, crash,
+    instance::{self, Launch},
+    logging,
+  },
+  text::i18n::Text,
   ui::icon::Assets,
-  view_state::ViewState,
   views::{
     notice::{Problem, Unconverted},
     shell,
   },
+  window::{app_menu, main_window, placement},
 };
 
 /// Why no window could be opened. Read after the event loop has ended.
@@ -187,6 +169,9 @@ fn start(
   // A folder given by hand is somebody's copy, which has nothing to do with the
   // instance that owns the usual one.
   if options.data_directory.is_none() {
+    // Before the claim, which would hand over to a former version that still runs.
+    #[cfg(windows)]
+    former_setup::remove_at_start();
     match instance::claim(IDENTIFIER)? {
       Launch::First(launches) => *shown_again = Some(launches),
       Launch::HandedOver => return Ok(Start::HandedOver),
@@ -282,7 +267,9 @@ fn main() -> Result<(), String> {
     .map(|argument| argument.to_string_lossy().into_owned())
     .collect();
   #[cfg(windows)]
-  if let Some(exit_code) = installer::handle(&arguments) {
+  if let Some(exit_code) =
+    installer::handle(&arguments).or_else(|| former_setup::handle(&arguments))
+  {
     std::process::exit(exit_code);
   }
   if !has_display() {
@@ -336,7 +323,7 @@ fn main() -> Result<(), String> {
     Ok(Start::HandedOver) => {}
     Ok(Start::Unconverted(settings)) => {
       tracing::warn!("the history is still SQLite");
-      show_notice(settings, shown_again, px(420.), |_| Unconverted);
+      show_notice(settings, shown_again, px(420.), |_| Unconverted::new());
     }
     Err(problem) => {
       tracing::error!(%problem, "could not start");
@@ -554,7 +541,7 @@ fn prepare(settings: Settings, cx: &mut App) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::i18n::Language;
+  use crate::text::i18n::Language;
 
   fn arguments(list: &[&str]) -> Result<Options, String> {
     parse(list.iter().map(|argument| (*argument).to_owned()))

@@ -1,10 +1,21 @@
 use std::time::Duration;
 
 use gpui::{TestAppContext, px, size};
+use hardviz_persistence::cooling_verdict::{Level, Reading};
 use tempfile::tempdir;
 
 use super::*;
-use crate::{hardware_changes::Edit, i18n::Text, views::insights::export::ExportForm};
+use crate::{
+  backend::{Cooling, demo},
+  insights::hardware_changes::Edit,
+  text::i18n::Text,
+  views::insights::export::ExportForm,
+};
+
+const ESTABLISHING: Level = Level::Establishing {
+  qualifying_days: 3,
+  required_days: 7,
+};
 
 #[gpui::test]
 fn stepping_back_in_time_leaves_the_latest_period_and_returns(cx: &mut TestAppContext) {
@@ -484,6 +495,87 @@ fn cooling_answers_whether_it_became_worse(cx: &mut TestAppContext) {
     ),
     None
   );
+}
+
+/// A baseline that is still being established is not a problem of the cooling.
+#[gpui::test]
+fn cooling_says_why_there_is_no_answer_yet(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  let backend = app.window.read(Backend::get);
+  let stage = |change: fn(&mut Cooling)| {
+    let mut cooling = demo::cooling();
+    change(&mut cooling);
+    backend.staged.lock().unwrap().cooling = Some(cooling);
+  };
+  app.press("secondary-3");
+  stage(|cooling| {
+    cooling.changes.list.clear();
+    cooling.verdict.level = ESTABLISHING;
+  });
+  app.activate("Tab", "Cooling");
+  app.get(
+    "Status",
+    "Establishing baseline (3 / 7 days with enough idle time)",
+  );
+
+  // Every other period reads it again.
+  stage(|cooling| cooling.verdict.level = ESTABLISHING);
+  app.activate("Tab", "24h");
+  let answers = app.names("Status");
+  let after_change = |answer: &String| {
+    answer.starts_with("Establishing the baseline after the hardware change on")
+      && answer.contains("(CPU cooler, Thermal paste): 3 / 7 days")
+  };
+  assert!(answers.iter().any(after_change), "{answers:?}");
+
+  stage(|cooling| cooling.verdict.level = Level::NotComparable);
+  app.activate("Tab", "7d");
+  app.get(
+    "Status",
+    "Not comparable — recent idle samples are insufficient.",
+  );
+
+  stage(|cooling| {
+    cooling.verdict.level = Level::Rise;
+    cooling.verdict.reading = Reading::Idle;
+    cooling.verdict.days = 9;
+  });
+  app.activate("Tab", "24h");
+  app.get(
+    "Status",
+    "Idle temperature has been +1.1°C above baseline for 9 recorded days. \
+     A warmer room can be the reason.",
+  );
+
+  // The room was recorded all the same.
+  stage(|cooling| {
+    cooling.has_no_temperature = true;
+    cooling.verdict.level = ESTABLISHING;
+  });
+  app.activate("Tab", "7d");
+  app.get(
+    "Status",
+    "No CPU temperature was recorded, so cooling cannot be observed on this PC.",
+  );
+  app.get("Image", "Room temperature");
+  assert_eq!(app.find("Tab", "CPU Temperature"), None);
+}
+
+/// Otherwise a year that is mostly empty looks like lost data.
+#[gpui::test]
+fn a_period_that_begins_before_the_kept_history_says_so(cx: &mut TestAppContext) {
+  const NOTE: &str = "History is kept from";
+  let folder = tempdir().unwrap();
+  let file = r#"{ "hardwareArchive": { "enabled": true, "retentionDays": 30 } }"#;
+  std::fs::write(folder.path().join("settings.json"), file).unwrap();
+  let mut app = Interface::open_in(folder.path(), cx);
+  app.press("secondary-3");
+  let is_noted =
+    |app: &mut Interface| app.names("Label").iter().any(|text| text.starts_with(NOTE));
+  assert!(!is_noted(&mut app));
+  app.activate("Tab", "1y");
+  app.pause(Duration::from_secs(1));
+  assert!(is_noted(&mut app));
 }
 
 #[gpui::test]

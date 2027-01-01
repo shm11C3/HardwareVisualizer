@@ -13,16 +13,17 @@
 /// The app's test override that turns a window close into close-to-tray.
 pub const CLOSE_TO_BACKGROUND_ENV: &str = "HARDVIZ_CLOSE_TO_BACKGROUND";
 
-/// The Win32 class tauri-runtime-wry gives every Tauri window. The app process
-/// also owns top-level windows that report themselves visible but are not app
-/// windows (the single-instance plugin's and tao's event target), so
-/// visibility alone neither finds the window to close nor tells when it hid.
+/// The Win32 classes that tauri-runtime-wry and GPUI give every window of the
+/// app. The app process also owns top-level windows that report themselves
+/// visible but are not app windows (the single-instance plugin's and tao's
+/// event target), so visibility alone neither finds the window to close nor
+/// tells when it hid.
 #[cfg(any(test, target_os = "windows"))]
-const TAURI_WINDOW_CLASS: &str = "Tauri Window";
+const APP_WINDOW_CLASSES: [&str; 2] = ["Tauri Window", "Zed::Window"];
 
 #[cfg(any(test, target_os = "windows"))]
 fn is_visible_app_window(class_name: &str, visible: bool) -> bool {
-  visible && class_name == TAURI_WINDOW_CLASS
+  visible && APP_WINDOW_CLASSES.contains(&class_name)
 }
 
 #[cfg(target_os = "windows")]
@@ -48,7 +49,7 @@ mod windows_impl {
     windows: Vec<HWND>,
   }
 
-  /// Posts `WM_CLOSE` to every visible Tauri window `pid` owns. Hidden
+  /// Posts `WM_CLOSE` to every visible app window `pid` owns. Hidden
   /// windows, such as the tray flyout, are not touched.
   pub fn request_close(pid: u32) -> Result<(), String> {
     let windows = visible_app_windows(pid)?;
@@ -131,9 +132,11 @@ mod tests {
   use super::*;
 
   #[test]
-  fn only_visible_tauri_windows_are_app_windows() {
-    assert!(is_visible_app_window("Tauri Window", true));
-    assert!(!is_visible_app_window("Tauri Window", false));
+  fn only_visible_windows_of_the_app_are_app_windows() {
+    for class_name in APP_WINDOW_CLASSES {
+      assert!(is_visible_app_window(class_name, true));
+      assert!(!is_visible_app_window(class_name, false));
+    }
     assert!(!is_visible_app_window("HardwareVisualizer-sic", true));
     assert!(!is_visible_app_window("Tao Thread Event Target", true));
   }

@@ -26,10 +26,10 @@ use jiff::civil;
 
 use super::day_chart::{DayChart, Picked};
 use crate::{
+  appearance::theme::Palette,
   backend::Backend,
-  hardware_changes::{AfterDelete, Edit, HardwareChanges, OnDate},
-  i18n::{Text, language, message, t},
-  theme::Palette,
+  insights::hardware_changes::{AfterDelete, Edit, HardwareChanges, OnDate},
+  text::i18n::{Text, language, message, t},
   ui::{
     label::label,
     parts::{failure_note, note, opener},
@@ -733,7 +733,7 @@ mod tests {
   use gpui::TestAppContext;
 
   use super::*;
-  use crate::{settings::Settings, views::tests::launch};
+  use crate::{saved::settings::Settings, views::tests::launch};
 
   #[test]
   fn a_date_survives_the_calendar() {

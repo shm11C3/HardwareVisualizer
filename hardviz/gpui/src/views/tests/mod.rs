@@ -8,6 +8,7 @@ mod app_menu;
 mod assistive;
 mod consent;
 mod drawn;
+mod failures;
 mod insights;
 mod notices;
 mod performance;
@@ -35,11 +36,10 @@ use tokio::{
 
 use crate::{
   backend::{Backend, SharedBackend},
-  i18n::Language,
-  live::Live,
-  main_window, placement,
-  settings::Settings,
-  view_state::ViewState,
+  monitoring::live::Live,
+  saved::{settings::Settings, view_state::ViewState},
+  text::i18n::Language,
+  window::{main_window, placement},
 };
 
 /// More steps than any screen has controls.
@@ -77,13 +77,13 @@ pub fn launch(
     cx.observe_global::<Settings>(crate::follow_settings)
       .detach();
     ViewState::follow(cx, crate::follow_view_state);
-    crate::pictures::start(folder.map(Into::into), cx);
+    crate::appearance::pictures::start(folder.map(Into::into), cx);
     super::shell::bind_keys(cx);
     // Whatever the system of this machine speaks.
     Settings::update(cx, |values| {
       values.language.get_or_insert(Language::En);
     });
-    crate::app_menu::start(true, cx);
+    crate::window::app_menu::start(true, cx);
     let live = cx.new(|cx| Live::new(receiver, cx));
     main_window::save_at_quit(cx);
     main_window::start(live, by_system, None, requests, cx);

@@ -16,11 +16,13 @@ use hardviz_persistence::{
 
 use super::{CoolingView, dates, establishing};
 use crate::{
+  appearance::theme::{Palette, color, metric},
   backend::Cooling,
-  format,
-  i18n::{Text, message, t},
-  settings::{Settings, TemperatureUnit},
-  theme::{Palette, color, metric},
+  saved::settings::{Settings, TemperatureUnit},
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     icon::Icon,
     label::named,
@@ -381,7 +383,7 @@ mod tests {
   use gpui::TestAppContext;
 
   use super::*;
-  use crate::{backend::demo, i18n::Language};
+  use crate::{backend::demo, text::i18n::Language};
 
   fn bands() -> [BandComparison; 4] {
     match demo::cooling().bands {

@@ -25,11 +25,13 @@ use super::{
   part_names, when,
 };
 use crate::{
+  appearance::theme::Palette,
   backend::Cooling,
-  format,
-  i18n::{Text, message, t},
-  settings::{Settings, TemperatureUnit},
-  theme::Palette,
+  saved::settings::{Settings, TemperatureUnit},
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     icon::{Icon, icon},
     label::named,
@@ -658,7 +660,7 @@ mod tests {
   use gpui::TestAppContext;
 
   use super::*;
-  use crate::{backend::demo, i18n::Language};
+  use crate::{backend::demo, text::i18n::Language};
 
   fn with_app(cx: &mut TestAppContext, test: impl FnOnce(&App)) {
     cx.update(|cx| {

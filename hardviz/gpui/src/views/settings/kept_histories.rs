@@ -14,9 +14,11 @@ use hardviz_persistence::backup::{KeptHistory, KeptReason};
 use super::{backups::BackupSettings, row};
 use crate::{
   backend::Backend,
-  format,
-  i18n::{Text, language, message, t},
-  live::Loadable,
+  monitoring::live::Loadable,
+  text::{
+    format,
+    i18n::{Text, language, message, t},
+  },
   ui::parts::{failure_note, load_failure, note},
 };
 

@@ -9,7 +9,7 @@ use super::{
   icon::{Icon, icon},
   parts::heading,
 };
-use crate::{i18n::t, panels::Panel, theme::Palette};
+use crate::{appearance::theme::Palette, monitoring::panels::Panel, text::i18n::t};
 
 /// The heading of a panel, which the pointer moves the panel by. The Panels menu
 /// does the same with the keyboard.

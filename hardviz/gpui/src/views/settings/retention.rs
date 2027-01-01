@@ -13,8 +13,8 @@ use gpui_component::{
 
 use super::explained_row;
 use crate::{
-  i18n::{Text, language, message, t},
-  settings::{Settings, Values},
+  saved::settings::{Settings, Values},
+  text::i18n::{Text, language, message, t},
   ui::parts::note,
 };
 

@@ -14,18 +14,20 @@ use hardviz_core::models::MetricsSnapshot;
 
 use super::performance::{bar, gpu_choice, span};
 use crate::{
-  format,
-  i18n::{Text, t},
-  live::Live,
-  main_window,
-  settings::{Load, Settings},
-  theme::Palette,
+  appearance::theme::Palette,
+  monitoring::live::Live,
+  saved::settings::{Load, Settings},
+  text::{
+    format,
+    i18n::{Text, t},
+  },
   ui::{
     chart::Sparkline,
     icon::Icon,
     label::label,
     parts::{note, numeric},
   },
+  window::main_window,
 };
 
 /// From this width the text is large enough to read from a distance.

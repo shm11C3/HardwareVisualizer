@@ -27,20 +27,23 @@ use super::{
   hardware_change::{self, Subject, part_names, when},
 };
 use crate::{
+  appearance::theme::{Palette, color, metric},
   backend::{Backend, Cooling},
-  cooling_timeline::{CoolingPeriod, Timeline},
-  format,
-  hardware_changes::HardwareChanges,
-  history_problem,
-  i18n::{Text, language, message, t},
-  live::{Live, Loadable},
-  settings::Settings,
-  theme::{Palette, color, metric},
+  insights::{
+    cooling_timeline::{CoolingPeriod, Timeline},
+    hardware_changes::HardwareChanges,
+  },
+  monitoring::live::{Live, Loadable},
+  notices::history_problem,
+  saved::{settings::Settings, view_state::ViewState},
+  text::{
+    format,
+    i18n::{Text, language, message, t},
+  },
   ui::{
     label::heading_label,
     parts::{card, load_failure, note, segmented, skeleton},
   },
-  view_state::ViewState,
 };
 
 /// In the order the Core lists them.
@@ -408,7 +411,7 @@ mod tests {
   use gpui::TestAppContext;
 
   use super::*;
-  use crate::{backend::demo, i18n::Language};
+  use crate::{backend::demo, text::i18n::Language};
 
   #[gpui::test]
   fn the_answer_says_what_a_rise_was_compared_with(cx: &mut TestAppContext) {

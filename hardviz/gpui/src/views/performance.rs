@@ -26,15 +26,22 @@ use super::per_core::PerCore;
 use super::process_table::{ProcessTable, Row};
 use super::sensors::Sensors;
 use crate::{
+  appearance::theme::{CARD_RADIUS, Palette, numeric_font},
   backend::Cpu,
-  format,
-  i18n::{Text, message, t},
-  live::{
-    Gpu, Inventory, Live, Loadable, ProcessesRead, Reads, Slide, WINDOW, memory_type,
+  monitoring::{
+    live::{
+      Gpu, Inventory, Live, Loadable, ProcessesRead, Reads, Slide, WINDOW, memory_type,
+    },
+    panels::Panel,
   },
-  panels::Panel,
-  settings::{Load, Settings},
-  theme::{CARD_RADIUS, Palette, numeric_font},
+  saved::{
+    settings::{Load, Settings},
+    view_state::ViewState,
+  },
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     chart::{Span, Sparkline},
     gauge::Gauge,
@@ -47,7 +54,6 @@ use crate::{
       placeholder, screen_title, segmented, skeleton,
     },
   },
-  view_state::ViewState,
 };
 
 /// From this width two panels sit side by side.
@@ -937,10 +943,10 @@ mod tests {
 
   use super::*;
   use crate::{
-    live::tests::{gpu, snapshot},
-    main_window::live,
-    settings::Settings,
+    monitoring::live::tests::{gpu, snapshot},
+    saved::settings::Settings,
     views::tests::{Interface, launch, settle},
+    window::main_window::live,
   };
 
   /// The base clock must not look like a live one.

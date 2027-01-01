@@ -22,13 +22,17 @@ use serde::{Deserialize, Serialize};
 
 use super::shell::ShowSensorSettings;
 use crate::{
+  appearance::theme::Palette,
   backend::{Backend, CpuTemperatures, Fetch},
-  format,
-  i18n::{Text, message, t},
-  live::Live,
-  panels::Panel,
-  settings::{Settings, TemperatureUnit},
-  theme::Palette,
+  monitoring::{live::Live, panels::Panel},
+  saved::{
+    settings::{Settings, TemperatureUnit},
+    view_state::ViewState,
+  },
+  text::{
+    format,
+    i18n::{Text, message, t},
+  },
   ui::{
     icon::{Icon, icon},
     label::label,
@@ -36,7 +40,6 @@ use crate::{
     panel::panel_heading,
     parts::{card, expander, note, numeric, pill, skeleton},
   },
-  view_state::ViewState,
 };
 
 const CPU_INTERVAL: Duration = Duration::from_secs(3);
@@ -546,7 +549,7 @@ mod tests {
   use hardviz_core::event_bus::EventBus;
 
   use super::*;
-  use crate::{backend::demo, live::tests::snapshot, views::tests::launch};
+  use crate::{backend::demo, monitoring::live::tests::snapshot, views::tests::launch};
 
   fn sensors(cx: &mut TestAppContext) -> Entity<Sensors> {
     launch(Settings::in_memory(), None, false, cx);

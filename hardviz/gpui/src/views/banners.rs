@@ -18,14 +18,15 @@ use super::{
   shell::{ShowCompatibilityReport, ShowSensorSettings},
 };
 use crate::{
-  i18n::{Text, message, t},
-  live::Live,
-  panels::Panel,
-  sensor_setup::{Run, SensorSetup},
-  settings::Settings,
-  theme::Palette,
+  appearance::theme::Palette,
+  monitoring::{
+    live::Live,
+    panels::Panel,
+    sensor_setup::{Run, SensorSetup},
+  },
+  saved::{settings::Settings, view_state::ViewState},
+  text::i18n::{Text, message, t},
   ui::icon::{Icon, icon},
-  view_state::ViewState,
 };
 
 /// Hidden until the next start.
@@ -92,7 +93,7 @@ fn banner(
 /// Says that the app does not run as administrator although the user wants it to.
 #[cfg(windows)]
 pub fn elevation(cx: &App) -> Option<AnyElement> {
-  use crate::elevation;
+  use crate::startup::elevation;
 
   let turn_off = Button::new("elevation-off")
     .outline()

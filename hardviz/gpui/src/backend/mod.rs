@@ -64,17 +64,19 @@ use tokio::{
 };
 
 use crate::{
-  cooling_timeline::{CoolingPeriod, Timeline},
-  hardware_changes::{Edit, HardwareChanges},
-  history::{History, Range},
-  report::Evidence,
-  settings::{Settings, Values},
-  storage_history::StorageHistory,
+  insights::{
+    cooling_timeline::{CoolingPeriod, Timeline},
+    hardware_changes::{Edit, HardwareChanges},
+    history::{History, Range},
+    storage_history::StorageHistory,
+    volume_capacity::VolumeCapacity,
+  },
+  monitoring::report::Evidence,
+  saved::settings::{Settings, Values},
   update::{
     self, Package,
     release::{self, Release},
   },
-  volume_capacity::VolumeCapacity,
 };
 
 /// Why a file cannot be restored.
@@ -293,6 +295,19 @@ pub struct Backend {
   /// What the next read of the history waits for, for tests of a late answer.
   #[cfg(test)]
   pub history_gate: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+  #[cfg(test)]
+  pub staged: std::sync::Mutex<Staged>,
+}
+
+/// What tests put in place of the generated data.
+#[cfg(test)]
+#[derive(Default)]
+pub struct Staged {
+  /// Why every read and every change fails.
+  pub error: Option<&'static str>,
+  pub cooling: Option<Cooling>,
+  pub cpu_temperatures: Option<CpuTemperatures>,
+  pub old_copy: Option<Option<OldCopy>>,
 }
 
 #[derive(Clone)]
@@ -305,11 +320,30 @@ impl Global for SharedBackend {}
 macro_rules! fetch {
   ($self:ident, |$machine:ident| $read:expr, $demo:expr) => {{
     #[cfg(test)]
-    $self.reads.lock().unwrap().push(stringify!($read));
+    {
+      $self.reads.lock().unwrap().push(stringify!($read));
+      if let Some(error) = $self.staged.lock().unwrap().error {
+        return Fetch::new($self.runtime.spawn(async { Err(error.to_owned()) }));
+      }
+    }
     match &$self.source {
       Source::Machine($machine) => Fetch::new($self.runtime.spawn($read)),
       Source::Demo(_) => Fetch::new($self.runtime.spawn(async move { Ok($demo) })),
     }
+  }};
+}
+
+/// Generates data, unless a test put something in its place.
+macro_rules! generated {
+  ($self:ident, $field:ident, $demo:expr) => {{
+    #[cfg(not(test))]
+    let generate = $demo;
+    #[cfg(test)]
+    let generate = {
+      let staged = $self.staged.lock().unwrap().$field.clone();
+      move || staged.unwrap_or_else($demo)
+    };
+    generate
   }};
 }
 
@@ -329,6 +363,8 @@ impl Backend {
       edits: Default::default(),
       #[cfg(test)]
       history_gate: Default::default(),
+      #[cfg(test)]
+      staged: Default::default(),
     };
     (backend, receiver)
   }
@@ -363,6 +399,8 @@ impl Backend {
       edits: Default::default(),
       #[cfg(test)]
       history_gate: Default::default(),
+      #[cfg(test)]
+      staged: Default::default(),
     };
     (backend, receiver)
   }
@@ -544,7 +582,8 @@ impl Backend {
 
   /// The database that 1.x set aside when it converted the history.
   pub fn old_copy(&self) -> Fetch<Option<OldCopy>> {
-    fetch!(self, |machine| machine.old_copy(), None)
+    let generate = generated!(self, old_copy, || None);
+    fetch!(self, |machine| machine.old_copy(), generate())
   }
 
   /// Deletes it for good, so only after the user agreed.
@@ -606,11 +645,8 @@ impl Backend {
   }
 
   pub fn cpu_temperatures(&self) -> Fetch<CpuTemperatures> {
-    fetch!(
-      self,
-      |_machine| machine::cpu_temperatures(),
-      demo::cpu_temperatures()
-    )
+    let generate = generated!(self, cpu_temperatures, demo::cpu_temperatures);
+    fetch!(self, |_machine| machine::cpu_temperatures(), generate())
   }
 
   pub fn cooling_devices(&self) -> Fetch<ExternalSensorDeviceCollection> {
@@ -770,8 +806,9 @@ impl Backend {
       &self.source,
       Source::Demo(state) if state.has_dismissed_change.load(Ordering::Relaxed)
     );
+    let generate = generated!(self, cooling, demo::cooling);
     fetch!(self, |machine| machine.cooling(), {
-      let mut cooling = demo::cooling();
+      let mut cooling = generate();
       cooling.detected.retain(|_| has_suggestion);
       cooling
     })

@@ -18,8 +18,8 @@ use gpui_component::{
 
 use super::hardware_change::{from_calendar, to_calendar};
 use crate::{
-  history::{Range, RangeError, Selection},
-  i18n::{Language, Text, language, message, t},
+  insights::history::{Range, RangeError, Selection},
+  text::i18n::{Language, Text, language, message, t},
   ui::parts::{failure_note, note, opener},
 };
 
