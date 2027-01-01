@@ -322,6 +322,13 @@ async fn connection(
         };
         Payload::Threads(report.map(Box::new))
       }
+      Operation::CountRunningThreads { times } => {
+        let report = match &capture {
+          Some(capture) => capture.running_threads(times).await?,
+          None => None,
+        };
+        Payload::Threads(report.map(Box::new))
+      }
       Operation::StopCapture => match &mut capture {
         Some(capture) => {
           let Some(end) = wait_or_stop(&mut stop, capture.stop()).await else {

@@ -166,6 +166,15 @@ impl Capture {
       .await
   }
 
+  pub(super) async fn running_threads(
+    &self,
+    times: Vec<i64>,
+  ) -> Result<Option<ThreadReport>, String> {
+    self
+      .ask_threads(move |threads, state| threads.running(state, &times))
+      .await
+  }
+
   /// Long intervals take milliseconds, which must not delay sensor requests.
   async fn ask_threads(
     &self,

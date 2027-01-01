@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use super::protocol::{
-  ActiveThread, Actor, MAX_ACTIVE_THREADS, MAX_THREAD_PARTS, ThreadExplanation,
-  ThreadPart, ThreadWork,
+  ActiveThread, Actor, MAX_ACTIVE_THREADS, MAX_THREAD_PARTS, RunningThread,
+  ThreadExplanation, ThreadPart, ThreadWork,
 };
 
 const HISTORY: Duration = Duration::from_secs(10);
@@ -379,6 +379,30 @@ impl ThreadHistory {
     active.sort_unstable_by_key(|thread| std::cmp::Reverse(thread.ticks()));
     active.truncate(MAX_ACTIVE_THREADS);
     active
+  }
+
+  /// How often each thread of the target was running at the given times.
+  pub(super) fn running(&self, times: &[i64]) -> Vec<RunningThread> {
+    let targets = self.threads.iter().filter(|(_, thread)| thread.is_target);
+    let mut running = targets
+      .map(|(&thread_id, _)| RunningThread {
+        thread_id,
+        times: times
+          .iter()
+          .filter(|&&time| {
+            self
+              .spans(thread_id, time, time.saturating_add(1))
+              .any(|(span, ..)| {
+                span.state == State::Running && self.targets.contains(&span.process)
+              })
+          })
+          .count(),
+      })
+      .filter(|thread| thread.times > 0)
+      .collect::<Vec<_>>();
+    running.sort_unstable_by_key(|thread| std::cmp::Reverse(thread.times));
+    running.truncate(MAX_ACTIVE_THREADS);
+    running
   }
 
   /// The spans of a thread, cut to the part of the interval that is covered.
@@ -786,5 +810,29 @@ mod tests {
       }
     }
     assert!(capacity(&h) <= 4 * h.max_spans, "{}", capacity(&h));
+  }
+
+  #[test]
+  fn running_threads_are_counted_at_the_given_times() {
+    let mut h = history();
+    switch(&mut h, 100, 0, 0, UI);
+    switch(&mut h, 200, 0, UI, HELPER);
+    switch(&mut h, 250, 1, 0, FOREIGN);
+    switch(&mut h, 300, 0, HELPER, UI);
+    switch(&mut h, 400, 0, UI, 0);
+
+    let running = |times: &[i64]| {
+      let running = h.running(times);
+      let pairs = running.iter().map(|r| (r.thread_id, r.times));
+      pairs.collect::<Vec<_>>()
+    };
+    assert_eq!(running(&[100, 199, 260, 300]), [(UI, 3), (HELPER, 1)]);
+    assert_eq!(
+      running(&[200]),
+      [(HELPER, 1)],
+      "a switch belongs to the new one"
+    );
+    // Before the history, after it, and while no thread of the target runs.
+    assert_eq!(running(&[-5, 400, 9_000, i64::MAX]), []);
   }
 }

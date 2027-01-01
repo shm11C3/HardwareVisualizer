@@ -72,6 +72,13 @@ impl Shared {
     }
   }
 
+  pub(super) fn running(&self, state: CaptureState, times: &[i64]) -> ThreadReport {
+    ThreadReport {
+      running: self.history.running(times),
+      ..self.report(state)
+    }
+  }
+
   fn report(&self, state: CaptureState) -> ThreadReport {
     ThreadReport {
       state,
@@ -88,6 +95,7 @@ impl Shared {
       unidentified_processes: self.unidentified.len() as u64,
       explanations: Vec::new(),
       active: Vec::new(),
+      running: Vec::new(),
     }
   }
 }

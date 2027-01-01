@@ -45,6 +45,11 @@ pub enum Operation {
   ListActiveThreads {
     interval: Interval,
   },
+  /// Count how often each thread of the target was running at the given times.
+  /// The thread that presents runs at every `Present` call.
+  CountRunningThreads {
+    times: Vec<i64>,
+  },
   /// Frames and threads that were recorded can still be read afterwards.
   StopCapture,
 }
@@ -69,6 +74,9 @@ impl Request {
           || !intervals.iter().all(Interval::is_valid) =>
       {
         Err("Invalid capture intervals")
+      }
+      Operation::CountRunningThreads { times } if times.len() > MAX_TIMES => {
+        Err("Too many capture times")
       }
       Operation::ListActiveThreads { interval } if !interval.is_valid() => {
         Err("Invalid capture interval")
@@ -358,6 +366,14 @@ pub struct ActiveThread {
   pub read_ticks: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunningThread {
+  pub thread_id: u32,
+  /// At how many of the requested times it was running.
+  pub times: usize,
+}
+
 /// Totals since the capture started. With any loss, a wait can have the wrong
 /// reason.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -374,6 +390,7 @@ pub struct ThreadLoss {
 pub const MAX_INTERVALS: usize = 64;
 pub const MAX_THREAD_PARTS: usize = 12;
 pub const MAX_ACTIVE_THREADS: usize = 64;
+pub const MAX_TIMES: usize = 256;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -389,6 +406,8 @@ pub struct ThreadReport {
   /// One for each requested interval, in the same order.
   pub explanations: Vec<ThreadExplanation>,
   pub active: Vec<ActiveThread>,
+  /// Most often first.
+  pub running: Vec<RunningThread>,
 }
 
 /// A provider result timed on the monotonic clock shared by both processes.
@@ -655,6 +674,13 @@ mod tests {
     assert!(accepted(&explain(MAX_INTERVALS, valid)));
     assert!(!accepted(&explain(MAX_INTERVALS + 1, valid)));
     assert!(!accepted(&explain(1, r#"{"from_qpc":1,"to_qpc":0}"#)));
+
+    let count = |times: usize| {
+      let times = vec!["1"; times].join(",");
+      format!(r#"{{"CountRunningThreads":{{"times":[{times}]}}}}"#)
+    };
+    assert!(accepted(&count(MAX_TIMES)));
+    assert!(!accepted(&count(MAX_TIMES + 1)));
   }
 
   #[test]
@@ -675,10 +701,15 @@ mod tests {
       ready_ticks: i64::MAX,
       read_ticks: i64::MAX,
     };
-    // One reply carries either explanations or active threads.
-    for (explanations, active) in [
-      (vec![explanation; MAX_INTERVALS], Vec::new()),
-      (Vec::new(), vec![active; MAX_ACTIVE_THREADS]),
+    let running = RunningThread {
+      thread_id: u32::MAX,
+      times: MAX_TIMES,
+    };
+    // One reply carries only one of the lists.
+    for (explanations, active, running) in [
+      (vec![explanation; MAX_INTERVALS], Vec::new(), Vec::new()),
+      (Vec::new(), vec![active; MAX_ACTIVE_THREADS], Vec::new()),
+      (Vec::new(), Vec::new(), vec![running; MAX_ACTIVE_THREADS]),
     ] {
       let reply = Reply {
         version: VERSION,
@@ -698,6 +729,7 @@ mod tests {
           unidentified_processes: u64::MAX,
           explanations,
           active,
+          running,
         }))),
       };
 

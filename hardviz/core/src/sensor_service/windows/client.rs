@@ -252,6 +252,14 @@ impl PerformanceCapture {
       .await
   }
 
+  /// Counts how often each thread ran at up to `MAX_TIMES` times.
+  pub async fn running_threads(
+    &mut self,
+    times: Vec<i64>,
+  ) -> Result<ThreadReport, PlatformError> {
+    self.threads(Operation::CountRunningThreads { times }).await
+  }
+
   /// Stops recording. Waiting frames can still be read, and the history of the
   /// threads can still be asked about.
   pub async fn stop(&mut self) -> Result<CaptureEnd, PlatformError> {
