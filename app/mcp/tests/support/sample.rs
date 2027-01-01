@@ -75,7 +75,11 @@ impl QueryService for Sample {
       platform: Platform::Windows,
       time_zone: Some("Asia/Tokyo".into()),
       metrics: Metric::ALL
-        .map(|metric| MetricCapability::new(metric, support(metric)))
+        .map(|metric| MetricCapability {
+          // As on Windows, wherever the tests run.
+          has_history: metric.has_history() && metric != Metric::GpuPower,
+          ..MetricCapability::new(metric, support(metric))
+        })
         .into(),
       history: HistoryCapability {
         available: true,

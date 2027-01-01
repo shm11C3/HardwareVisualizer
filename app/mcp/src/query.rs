@@ -215,12 +215,14 @@ impl Metric {
     }
   }
 
-  /// Whether its readings are recorded.
+  /// Whether its readings are recorded on this system.
   pub fn has_history(self) -> bool {
-    !matches!(
-      self,
-      Self::GpuClockLimits | Self::GpuFanLevel | Self::MotherboardTemperature
-    )
+    match self {
+      // Only the GPU power of the whole PC is recorded.
+      Self::GpuPower => cfg!(target_os = "macos"),
+      Self::GpuClockLimits | Self::GpuFanLevel | Self::MotherboardTemperature => false,
+      _ => true,
+    }
   }
 
   /// As clients write it.

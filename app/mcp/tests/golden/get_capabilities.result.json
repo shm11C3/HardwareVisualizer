@@ -52,7 +52,7 @@
     },
     {
       "description": "Power of one GPU and its board. On macOS it is the GPU power of the whole PC, and only there it is recorded.",
-      "has_history": true,
+      "has_history": false,
       "metric": "gpu.power",
       "support": "supported",
       "unit": "watt"

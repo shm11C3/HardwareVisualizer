@@ -232,6 +232,16 @@ mod tests {
     }
   }
 
+  /// Elsewhere it is the power of each GPU, which is not recorded.
+  #[test]
+  fn the_gpu_power_has_a_history_only_on_macos() {
+    let query = HistoryQuery {
+      metrics: vec![Metric::GpuPower],
+      ..query()
+    };
+    assert_eq!(query.validate().is_ok(), cfg!(target_os = "macos"));
+  }
+
   #[test]
   fn a_time_without_an_offset_is_refused() {
     let parse = |start: &str| {
