@@ -218,8 +218,7 @@ impl Selection {
     let length = range.end.timestamp_millis() - start;
     // A longer period that the user entered may stay, but not grow.
     let longest = length.max(Period::Year.length().num_milliseconds());
-    let scaled = (length + (length as f64 * steps::share_of(factor - 1., length)) as i64)
-      .clamp(SHORTEST_MS, longest);
+    let scaled = ((length as f64 * factor) as i64).clamp(SHORTEST_MS, longest);
     if scaled == length {
       return self;
     }

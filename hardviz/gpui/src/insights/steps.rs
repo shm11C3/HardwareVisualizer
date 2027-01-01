@@ -15,10 +15,12 @@ pub const NOTCH_MOVE: f64 = 0.02;
 pub const TOUCHPAD_MOVE: f64 = 1.;
 /// How much shorter the period becomes with one press of "+". "−" undoes it.
 pub const ZOOM: f64 = 0.05;
-/// The same for one notch of a mouse wheel, or as long a way on a touchpad.
+/// The same for one notch of a mouse wheel.
 pub const NOTCH_ZOOM: f64 = 0.05;
+/// The same for 60 pixels on a touchpad, which reports many small ways.
+pub const TOUCHPAD_ZOOM: f64 = 0.21;
 /// A period shorter than this changes by as much time as one of this length. A share of
-/// ten minutes would hardly be seen.
+/// ten minutes would hardly be seen. A touchpad has no such limit.
 pub const SHORT: Duration = Duration::from_secs(30 * 60);
 /// A button that is held this long goes on until it is released.
 pub const HOLD: Duration = Duration::from_millis(300);

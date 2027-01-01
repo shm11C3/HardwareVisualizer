@@ -283,6 +283,17 @@ impl HistoryView {
     self.pass_to(self.after(step), cx);
   }
 
+  /// Milliseconds on screen.
+  fn length(&self) -> i64 {
+    let range = self.selection.resolve(crate::clock::now());
+    (range.end - range.start).num_milliseconds()
+  }
+
+  /// A zoom that is not too small for a short period.
+  fn at_least(&self, factor: f64) -> f64 {
+    1. + steps::share_of(factor - 1., self.length())
+  }
+
   fn after(&self, step: Step) -> Selection {
     let now = crate::clock::now();
     match step {
@@ -292,7 +303,7 @@ impl HistoryView {
         let range = self.selection.resolve(now);
         let middle = range.start + (range.end - range.start) / 2;
         let middle = middle.timestamp_millis();
-        self.selection.scaled(now, middle, factor)
+        self.selection.scaled(now, middle, self.at_least(factor))
       }
     }
   }
@@ -459,8 +470,15 @@ impl HistoryView {
         drag.to = range.bucket_start(index);
         self.hover = Some(range.share_of(index));
       }
-      ChartEvent::Zoom { at, notches } => {
-        let factor = steps::factor(steps::NOTCH_ZOOM, notches.into());
+      ChartEvent::Zoom { at, turned } => {
+        let factor = match turned {
+          Turned::Notches(notches) => {
+            self.at_least(steps::factor(steps::NOTCH_ZOOM, notches.into()))
+          }
+          Turned::Fingers { way, .. } => {
+            steps::factor(steps::TOUCHPAD_ZOOM, f64::from(way / px(60.)))
+          }
+        };
         // The chart still shows the period from before the wheel was turned.
         let anchor = range.time_at(at);
         let zoomed = self.selection.scaled(crate::clock::now(), anchor, factor);
@@ -469,11 +487,9 @@ impl HistoryView {
       ChartEvent::Pan(turned) => {
         let share = match turned {
           Turned::Notches(notches) => {
-            let Range { start, end, .. } = self.selection.resolve(crate::clock::now());
-            let length = (end - start).num_milliseconds();
-            steps::share_of(f64::from(notches) * steps::NOTCH_MOVE, length)
+            steps::share_of(f64::from(notches) * steps::NOTCH_MOVE, self.length())
           }
-          Turned::Share(share) => f64::from(share) * steps::TOUCHPAD_MOVE,
+          Turned::Fingers { way, width } => f64::from(way / width) * steps::TOUCHPAD_MOVE,
         };
         let moved = self.selection.moved(crate::clock::now(), share);
         self.pass_to(moved, cx);

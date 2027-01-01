@@ -121,7 +121,7 @@ pub enum ChartEvent {
   /// Away from the user is positive.
   Zoom {
     at: f32,
-    notches: f32,
+    turned: Turned,
   },
   /// The wheel with Shift or sideways. Later times are positive.
   Pan(Turned),
@@ -132,8 +132,12 @@ pub enum ChartEvent {
 pub enum Turned {
   /// Notches of a mouse wheel.
   Notches(f32),
-  /// The way of the fingers on a touchpad, as a share of the width.
-  Share(f32),
+  /// The way of the fingers on a touchpad.
+  Fingers {
+    way: Pixels,
+    /// Of the chart.
+    width: Pixels,
+  },
 }
 
 /// What a chart does with the wheel. What it does not take scrolls the page.
@@ -602,18 +606,21 @@ fn listen_to_wheel(
     // Some systems turn the wheel sideways while Shift is held.
     let is_sideways = delta.x.abs() > delta.y.abs();
     let turned = if is_sideways { delta.x } else { delta.y };
-    let notches = turned / px(WHEEL_LINE * NOTCH_LINES);
+    let turned_by = |way: Pixels| match event.delta {
+      ScrollDelta::Lines(_) => Turned::Notches(way / px(WHEEL_LINE * NOTCH_LINES)),
+      ScrollDelta::Pixels(_) => Turned::Fingers {
+        way,
+        width: plot.size.width,
+      },
+    };
     let is_free = wheel == Wheel::Always;
     let action = if event.modifiers.shift || is_free && is_sideways {
-      ChartEvent::Pan(match event.delta {
-        ScrollDelta::Lines(_) => Turned::Notches(-notches),
-        ScrollDelta::Pixels(_) => Turned::Share(-(turned / plot.size.width)),
-      })
+      ChartEvent::Pan(turned_by(-turned))
     } else if event.modifiers.secondary(cx) || is_free {
       let at = (event.position.x - plot.left()) / plot.size.width;
       ChartEvent::Zoom {
         at: at.clamp(0., 1.),
-        notches,
+        turned: turned_by(turned),
       }
     } else {
       return;
