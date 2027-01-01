@@ -323,18 +323,16 @@ mod tests {
 
   impl Drop for Identifier {
     fn drop(&mut self) {
+      let remove = |parent: std::path::PathBuf| {
+        let _ = std::fs::remove_dir_all(parent.join(self.0));
+      };
       let home = std::env::home_dir().unwrap();
-      let mut parents = vec![
-        home.join(".config"),
-        home.join("Library/Application Support"),
-      ];
+      remove(home.join(".config"));
+      remove(home.join("Library/Application Support"));
       #[cfg(target_os = "linux")]
       if let Ok(process) = std::fs::metadata("/proc/self") {
         let user = std::os::unix::fs::MetadataExt::uid(&process);
-        parents.push(format!("/run/user/{user}").into());
-      }
-      for parent in parents {
-        let _ = std::fs::remove_dir_all(parent.join(self.0));
+        remove(format!("/run/user/{user}").into());
       }
     }
   }
