@@ -722,7 +722,9 @@ service on one PC and explained 79 of 80 imposed delays as expected.
 - A question names a thread and times, nothing else. Time that the history does not
   cover is answered as "not recorded", never as waiting.
 - Only threads of the target are explained. When the target waited for another program,
-  the answer says "another program", without a name.
+  the answer names that program if it has the same user and Windows session as the
+  caller. Any other program is reported as "another program", without a name. What a
+  named program did is not explained either. The prototype names none yet.
 - Events arrive up to about a second late. Questions therefore follow the frames or the
   delay by a second or two, while the recording runs. The application keeps the
   answers, because the service cannot give them again later.
