@@ -3,9 +3,9 @@
 Status: accepted
 
 Implementation status: no release can capture yet. Acceptance settles the
-direction. It does not say that capture is ready for users: the checks in the
-list below are conditions for the release. If one of them fails, the affected
-part is not released or this decision is revised.
+direction. It does not say that capture is ready for users: the open checks in
+the checklist linked below are conditions for the release. If one of them fails,
+the affected part is not released or this decision is revised.
 
 This amends the scope of [ADR 0029](0029-windows-sensor-service.md), which
 limits the service to PawnIO-backed readings and keeps process data out of its
