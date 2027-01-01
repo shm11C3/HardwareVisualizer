@@ -13,12 +13,13 @@
 | --- | --- | --- |
 | S1 | NVIDIA, `nvml.h` (NVML API version 13) as published in [go-nvml](https://github.com/NVIDIA/go-nvml/blob/d8926450596cd05419bc23354cccea439d663680/gen/nvml/nvml.h), commit `d8926450596cd05419bc23354cccea439d663680`: `nvmlDeviceGetPowerUsage`, `nvmlDeviceGetNumFans`, `nvmlDeviceGetFanSpeed`, `nvmlDeviceGetFanSpeed_v2`, `nvmlDeviceGetFanSpeedRPM`, result codes | Primary vendor header |
 | S2 | NVIDIA, [`nvapi.h`](https://github.com/NVIDIA/nvapi/blob/51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e/nvapi.h), commit `51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e`: performance state structures | Primary vendor header, used only for the voltage disposition |
+| S3 | NVIDIA, GeForce display driver packages for 64-bit Windows 10 (475.14 and 572.83 also for Windows 11), from `us.download.nvidia.com/Windows/<version>/`, read 2027-01-01: the `DestinationDirs` and `CopyFiles` sections of every `Display.Driver/*.inf` that installs NVML. Standard packages 391.35, 430.64, 441.87, 461.92 and 471.41; DCH packages 416.16, 425.31 (notebook), 441.87, 471.41, 475.14 and 572.83. The names in `nvml.dll` of standard 391.35 and 441.87 | Primary vendor installer data |
 
 ## Detection
 
 | Condition | Gate kind | Source |
 | --- | --- | --- |
-| The driver-installed NVML library loads through the application's existing restricted path (`nvml.dll` from the Windows system directory; the Linux provider's existing library) and initializes | mechanism: the driver provides this interface | Existing application policy |
+| The driver-installed NVML library loads from a location in [Library location](#library-location) and initializes | mechanism: the driver provides this interface | S3 (Windows); existing application policy (Linux) |
 | The device handle is resolved from the PCI address of the GPU the application already lists | mechanism: attributes each reading to the right GPU | Existing application policy |
 | Linux: the GPU passes the provider's existing runtime-power check, unchanged. A GPU listed through DRM is skipped while `power/runtime_status` is `suspended` or `suspending`; a GPU found only on the PCI bus must report `active` | safety: a query must not wake a sleeping GPU | Existing application policy |
 | The needed function is exported by the library | mechanism, per channel: older drivers lack newer functions | S1 (result code 13) |
@@ -31,6 +32,28 @@
 | Fan RPM | S1: Maxwell or newer, through a versioned structure whose layout is not recorded here. | Unsupported in this revision |
 | GPU core voltage | S1 has no GPU voltage reading. S2 gives the voltages set for each performance state, which is a table and not a measurement. | Unsupported |
 | Hotspot and memory-junction temperature | S1 documents no such reading for consumer GPUs. | Unsupported |
+
+### Library location
+
+On Linux, use the provider's existing library. On Windows, the location
+depends on the kind of driver package, not only on its version:
+
+| Windows driver package | Where it installs `nvml.dll` | Source |
+| --- | --- | --- |
+| DCH, in every examined version from 416.16 (October 2018) to 572.83 | The Windows system directory | S3 |
+| Standard, in every examined version from 391.35 (March 2018) to 471.41 (July 2021) | `NVIDIA Corporation\NVSMI` under the 64-bit Program Files folder, and not the system directory | S1, S3 |
+
+Try the system directory first, then the `NVSMI` folder. Each attempt is
+one absolute path:
+
+- Get the Program Files folder from the Windows known-folder API, not
+  from an environment variable or the registry.
+- Resolve the library's own dependencies from the system directory only.
+- Do not search the application folder, the working directory or `PATH`.
+
+Both folders are writable only by an administrator in a default Windows
+installation, so the second path does not let a standard user supply the
+library.
 
 ## Register map (facts)
 
@@ -62,6 +85,8 @@
 4. If the indexed call or the fan count is missing or not supported, read
    the unindexed call once and publish one fan. If a card has several
    fans, publish each one; a single display value uses the highest.
+   Standard driver 391.35 has neither the fan count nor the indexed call,
+   and standard driver 441.87 has no fan count (S3).
 5. Result 3 or 13 makes that channel Unsupported for the GPU. Any other
    failure makes it Unavailable for the cycle. Neither becomes 0.
 6. A successful 0 percent is a stopped fan, which is a valid reading.
@@ -87,7 +112,8 @@
 ## Safety notes
 
 - All listed calls are queries. Never call an NVML set function.
-- Load the library only from the path the application already admits.
+- Load the library only from the paths in
+  [Library location](#library-location).
 - Native NVML calls can stall. Keep the bounded wait and the per-device
   claim described in
   [Bound NVML Waits in the Collector](../../agents/lessons/bound-nvml-waits-in-the-collector.md).
@@ -98,12 +124,6 @@
    The header lists "newer than Maxwell" among the reasons for result 3
    on the indexed fan call, which reads like a wording error because the
    call is described for all discrete products with fans.
-2. Non-blocking for #2978 and #2979: a missing library already leaves NVML channels unavailable.
-   The header describes `nvml.dll` under the NVIDIA program folder, while
-   the application loads it only from the system directory. The oldest
-   driver that installs it in the system directory is not documented here.
-   On Windows, a driver without it there also leaves the fan unavailable,
-   even where NVAPI gave a value before revision 3.
 
 ## Revision history
 
@@ -111,4 +131,4 @@
 | --- | --- | --- |
 | 1 | 2026-12-28 | Initial version, implementation-ready for the Experimental scopes above |
 | 2 | 2026-12-29 | Record why GPU core voltage (#2983) is Unsupported. No reading changes. |
-| 3 | 2027-01-01 | Move Windows fan percent from Unsupported to Experimental with NVML as its only source, replacing the NVAPI cooler level. This is the maintainer's decision of 2027-01-01 on the former Open question 2. No hardware fact changes. |
+| 3 | 2027-01-01 | Move Windows fan percent from Unsupported to Experimental with NVML as its only source, replacing the NVAPI cooler level. This is the maintainer's decision of 2027-01-01 on the former Open question 2. Resolve the former Open question 3: record where Windows drivers install NVML, and add the `NVSMI` folder as the second load path. |
