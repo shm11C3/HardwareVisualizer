@@ -13,7 +13,8 @@ use super::protocol::{
 };
 
 const HISTORY: Duration = Duration::from_secs(10);
-/// Bounds memory. Older history is given up first when a PC is very busy.
+/// Bounds memory. Older history is given up first when a PC is very busy. The
+/// last span of every thread is kept beyond this, a few thousand on a usual PC.
 const MAX_SPANS: usize = 3_000_000;
 /// Spans that a thread can keep room for after it became quiet.
 const MIN_CAPACITY: usize = 4;
@@ -82,16 +83,22 @@ struct Span {
   process: u32,
   /// The thread that ended this wait. Zero when none is known.
   waker: u32,
+  life: u16,
+  waker_life: u16,
   state: State,
 }
 
 #[derive(Default)]
 struct Thread {
   process: u32,
+  /// Tells the threads apart that had this ID one after the other.
+  life: u16,
   /// Has belonged to the target. Its ID can belong to another program now.
   is_target: bool,
   spans: VecDeque<Span>,
-  last_read: Option<(i64, ReadKind)>,
+  /// When the last read of each kind ended.
+  last_page_read: Option<i64>,
+  last_storage_read: Option<i64>,
 }
 
 #[derive(Default)]
@@ -104,8 +111,15 @@ struct Processor {
 /// Lasts until the next run on the same processor starts.
 struct Run {
   start: i64,
-  /// The process of the threads that ran. `None` while idle.
-  process: Option<u32>,
+  user: User,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum User {
+  Idle,
+  Process(u32),
+  /// A thread whose process is not known yet.
+  Thread(u32),
 }
 
 pub(super) struct ThreadHistory {
@@ -196,21 +210,39 @@ impl ThreadHistory {
           Some(processor) if !by_interrupt => processor.thread,
           _ => 0,
         };
-        let waiting = self
+        let waker_life = self.threads.get(&waker).map_or(0, |thread| thread.life);
+        let last = self
           .threads
           .get_mut(&thread)
-          .and_then(|thread| thread.spans.back_mut())
-          .filter(|span| matches!(span.state, State::Waiting { .. }));
-        if let Some(wait) = waiting {
-          wait.waker = waker;
-          self.begin(thread, time, State::Ready);
+          .and_then(|thread| thread.spans.back_mut());
+        match last {
+          Some(span) if matches!(span.state, State::Running | State::Ready) => {}
+          last => {
+            if let Some(wait) = last {
+              (wait.waker, wait.waker_life) = (waker, waker_life);
+            }
+            self.begin(thread, time, State::Ready);
+          }
         }
       }
-      EventKind::Owner { thread, process } => {
-        let thread = self.threads.entry(thread).or_default();
-        if thread.process == 0 {
+      // Windows also reports the idle thread of every processor, which is no thread
+      // that could use one.
+      EventKind::Owner { thread: 0, .. } => {}
+      EventKind::Owner {
+        thread: id,
+        process,
+      } => {
+        let thread = self.threads.entry(id).or_default();
+        if thread.has_ended() {
+          thread.life = thread.life.wrapping_add(1);
+        } else if thread.process == 0 && !thread.spans.is_empty() {
           for span in &mut thread.spans {
             span.process = process;
+          }
+          for run in self.processors.iter_mut().flat_map(|p| &mut p.runs) {
+            if run.user == User::Thread(id) {
+              run.user = User::Process(process);
+            }
           }
         }
         thread.process = process;
@@ -237,16 +269,22 @@ impl ThreadHistory {
       state: State::Waiting { read, .. },
       ..
     }) = thread.spans.back_mut()
-      && let Some((ended, kind)) = thread.last_read
-      && ended >= *start
-      && explains(ended, time, before, after)
     {
-      *read = Some(kind);
+      let ended_with = |read: Option<i64>| {
+        read.is_some_and(|ended| ended >= *start && explains(ended, time, before, after))
+      };
+      if ended_with(thread.last_page_read) {
+        *read = Some(ReadKind::Page);
+      } else if ended_with(thread.last_storage_read) {
+        *read = Some(ReadKind::Storage);
+      }
     }
     thread.spans.push_back(Span {
       start: time,
       process: thread.process,
       waker: 0,
+      life: thread.life,
+      waker_life: 0,
       state,
     });
     self.spans += 1;
@@ -256,18 +294,15 @@ impl ThreadHistory {
     if self.processors.len() <= cpu {
       self.processors.resize_with(cpu + 1, Processor::default);
     }
-    let process = self.threads.get(&thread).map(|thread| thread.process);
+    let user = match self.threads.get(&thread) {
+      None => User::Idle,
+      Some(Thread { process: 0, .. }) => User::Thread(thread),
+      Some(Thread { process, .. }) => User::Process(*process),
+    };
     let processor = &mut self.processors[cpu];
     processor.thread = thread;
-    if processor
-      .runs
-      .back()
-      .is_none_or(|run| run.process != process)
-    {
-      processor.runs.push_back(Run {
-        start: time,
-        process,
-      });
+    if processor.runs.back().is_none_or(|run| run.user != user) {
+      processor.runs.push_back(Run { start: time, user });
     }
   }
 
@@ -276,7 +311,10 @@ impl ThreadHistory {
     let Some(thread) = self.threads.get_mut(&id) else {
       return;
     };
-    thread.last_read = Some((ended, kind));
+    match kind {
+      ReadKind::Page => thread.last_page_read = Some(ended),
+      ReadKind::Storage => thread.last_storage_read = Some(ended),
+    }
     // The wait may have ended already.
     for i in (1..thread.spans.len()).rev() {
       let wait_ended = thread.spans[i].start;
@@ -317,7 +355,7 @@ impl ThreadHistory {
       sleeps: 0,
       ready: Vec::new(),
     };
-    self.follow(thread, from, to, 0, &mut found);
+    self.follow(thread, None, from, to, 0, &mut found);
 
     let while_ready = self.used_while(&found.ready);
     let mut parts = found
@@ -335,9 +373,21 @@ impl ThreadHistory {
     }
   }
 
-  fn follow(&self, id: u32, from: i64, to: i64, depth: u32, found: &mut Found) {
+  /// Without a `life`, all threads that had the ID in the interval count.
+  fn follow(
+    &self,
+    id: u32,
+    life: Option<u16>,
+    from: i64,
+    to: i64,
+    depth: u32,
+    found: &mut Found,
+  ) {
     let mut explained = 0;
     for (span, start, end) in self.spans(id, from, to) {
+      if life.is_some_and(|life| life != span.life) {
+        continue;
+      }
       let ticks = end - start;
       let actor = if !self.targets.contains(&span.process) {
         if depth == 0 {
@@ -380,7 +430,8 @@ impl ThreadHistory {
         State::Waiting { .. }
           if span.waker != 0 && span.waker != id && depth < MAX_DEPTH =>
         {
-          self.follow(span.waker, start, end, depth + 1, found);
+          let life = Some(span.waker_life);
+          self.follow(span.waker, life, start, end, depth + 1, found);
           continue;
         }
         State::Waiting { .. } => ThreadWork::WaitingUnknown,
@@ -418,13 +469,13 @@ impl ThreadHistory {
           }
           let end = runs.get(i + 1).map_or(latest, |next| next.start);
           let ticks = end.min(to) - run.start.max(from);
-          match run.process {
-            None => {}
-            Some(process) if self.targets.contains(&process) => used.application += ticks,
-            Some(process) if self.named.contains(&process) => {
-              *programs.entry(process).or_default() += ticks;
+          match run.user {
+            User::Idle => {}
+            User::Process(id) if self.targets.contains(&id) => used.application += ticks,
+            User::Process(id) if self.named.contains(&id) => {
+              *programs.entry(id).or_default() += ticks;
             }
-            Some(_) => used.others += ticks,
+            User::Process(_) | User::Thread(_) => used.others += ticks,
           }
         }
       }
@@ -502,6 +553,14 @@ impl ThreadHistory {
   }
 }
 
+impl Thread {
+  /// Whether no other thread has received the ID since.
+  fn has_ended(&self) -> bool {
+    let last = self.spans.back();
+    last.is_some_and(|span| span.state == State::Ended && span.life == self.life)
+  }
+}
+
 impl ActiveThread {
   fn ticks(&self) -> i64 {
     self.running_ticks + self.ready_ticks + self.read_ticks
@@ -544,9 +603,12 @@ fn drop_before(
     while thread.spans.get(1).is_some_and(|next| next.start <= time) {
       thread.spans.pop_front();
     }
-    left += thread.spans.len();
     release(&mut thread.spans);
-    !matches!(thread.spans.front(), Some(span) if span.state == State::Ended && span.start <= time)
+    let is_gone = thread.has_ended() && thread.spans[0].start <= time;
+    if !is_gone {
+      left += thread.spans.len();
+    }
+    !is_gone
   });
   left
 }
@@ -735,14 +797,24 @@ mod tests {
       [ReadKind::Page, ReadKind::Storage],
       [ReadKind::Storage, ReadKind::Page],
     ] {
-      let mut h = history();
-      switch(&mut h, 0, 0, UI, 0);
-      ready(&mut h, 1_000, 0, UI, true);
-      for kind in order {
-        read(&mut h, 1_000, UI, kind);
+      for reads_before_the_end in 0..=2 {
+        let mut h = history();
+        switch(&mut h, 0, 0, UI, 0);
+        let (before, after) = order.split_at(reads_before_the_end);
+        for &kind in before {
+          read(&mut h, 1_000, UI, kind);
+        }
+        ready(&mut h, 1_000, 0, UI, true);
+        for &kind in after {
+          read(&mut h, 1_000, UI, kind);
+        }
+        let wait = h.explain(UI, 0, 1_000);
+        assert_eq!(
+          wait.parts[0].work,
+          ThreadWork::PageRead,
+          "{before:?} {after:?}"
+        );
       }
-      let wait = h.explain(UI, 0, 1_000);
-      assert_eq!(wait.parts[0].work, ThreadWork::PageRead, "{order:?}");
     }
   }
 
@@ -829,6 +901,100 @@ mod tests {
         (ThreadWork::NotRecorded, Actor::Itself, 600),
         (ThreadWork::Running, Actor::Itself, 400),
       ]
+    );
+  }
+
+  fn owner(history: &mut ThreadHistory, time: i64, thread: u32, process: u32) {
+    add(history, time, EventKind::Owner { thread, process });
+  }
+
+  #[test]
+  fn a_thread_that_is_ready_before_anything_else_is_recorded() {
+    let mut h = history();
+    ready(&mut h, 100, 0, UI, true);
+    ready(&mut h, 200, 0, UI, true);
+    switch(&mut h, 1_000, 0, 0, UI);
+    switch(&mut h, 1_050, 0, UI, 0);
+    assert_eq!(
+      parts(&h, 0, 1_050),
+      [
+        (ThreadWork::Ready, Actor::Itself, 900),
+        (ThreadWork::NotRecorded, Actor::Itself, 100),
+        (ThreadWork::Running, Actor::Itself, 50),
+      ]
+    );
+  }
+
+  #[test]
+  fn an_earlier_thread_with_the_id_of_the_waker_explains_nothing() {
+    // The explained interval ends with the wait, or before the ID was reused.
+    for to in [900, 400] {
+      let mut h = history();
+      switch(&mut h, 0, 0, UI, 0);
+      switch(&mut h, 100, 1, 0, HELPER);
+      leave(&mut h, 300, 1, HELPER, 0, STATE_TERMINATED, 0);
+      owner(&mut h, 500, HELPER, OTHER);
+      switch(&mut h, 600, 1, 0, HELPER);
+      ready(&mut h, 900, 1, UI, false);
+
+      let found = parts(&h, 0, to);
+      let not_recorded = (ThreadWork::NotRecorded, Actor::Itself, to.min(600));
+      assert!(found.contains(&not_recorded), "{found:?}");
+      let helper = Actor::Application(HELPER);
+      assert!(found.iter().all(|part| part.1 != helper), "{found:?}");
+    }
+  }
+
+  #[test]
+  fn a_thread_with_a_reused_id_outlives_the_history_of_the_earlier_one() {
+    // The new thread runs before the earlier one is dropped, or only after it.
+    for runs_at in [12_000_000, 25_000_000] {
+      let mut h = history();
+      switch(&mut h, 0, 0, 0, FOREIGN);
+      leave(&mut h, 1_000, 0, FOREIGN, 0, STATE_TERMINATED, 0);
+      owner(&mut h, 11_999_999, FOREIGN, OWN);
+      let mut is_running = false;
+      for second in 12..=30 {
+        let time = second * 1_000_000;
+        switch(&mut h, time, 1, 0, 0);
+        if time >= runs_at && !is_running {
+          switch(&mut h, time, 0, 0, FOREIGN);
+          is_running = true;
+        }
+      }
+      let (_, to) = h.covered().unwrap();
+      let work = h.explain(FOREIGN, to - 1_000, to).parts[0].work;
+      assert_eq!(work, ThreadWork::Running, "{runs_at}");
+    }
+  }
+
+  #[test]
+  fn ended_threads_do_not_count_as_kept_history() {
+    let mut h = history();
+    for thread in 10..50 {
+      switch(&mut h, 0, 0, 0, thread);
+      leave(&mut h, 1, 0, thread, 0, STATE_TERMINATED, 0);
+    }
+    switch(&mut h, 20_000_000, 0, 0, UI);
+    let kept = h.threads.values().map(|thread| thread.spans.len());
+    assert_eq!(h.spans, kept.sum::<usize>());
+  }
+
+  #[test]
+  fn an_owner_reported_late_applies_to_the_processors_too() {
+    let mut h = history();
+    leave(&mut h, 0, 0, UI, 10, 0, 0);
+    switch(&mut h, 300, 0, 10, 11);
+    owner(&mut h, 500, 10, SAME_USER);
+    owner(&mut h, 500, 11, OTHER);
+    switch(&mut h, 1_000, 0, 11, UI);
+    assert_eq!(
+      h.explain(UI, 0, 1_000).while_ready,
+      ProcessorUse {
+        application: 0,
+        programs: vec![(SAME_USER, 300)],
+        others: 700,
+      }
     );
   }
 
@@ -938,6 +1104,26 @@ mod tests {
     );
     let busy = h.explain(UI, 0, 100).while_ready;
     assert_eq!(busy, ProcessorUse::default(), "it ran the whole time");
+  }
+
+  #[test]
+  fn an_idle_processor_is_not_used_by_another_program() {
+    let mut h = history();
+    // Windows reports these when a recording starts, once per processor.
+    owner(&mut h, 0, 0, 0);
+    leave(&mut h, 0, 0, UI, FOREIGN, 0, 0);
+    switch(&mut h, 0, 1, 0, FRIEND);
+    switch(&mut h, 200, 1, FRIEND, 0);
+    switch(&mut h, 500, 0, FOREIGN, UI);
+
+    assert_eq!(
+      h.explain(UI, 0, 500).while_ready,
+      ProcessorUse {
+        application: 0,
+        programs: vec![(SAME_USER, 200)],
+        others: 500,
+      }
+    );
   }
 
   #[test]
