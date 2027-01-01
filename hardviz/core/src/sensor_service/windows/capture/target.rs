@@ -31,7 +31,8 @@ pub(super) enum Verdict {
 }
 
 struct Process {
-  identity: Identity,
+  /// `None` when Windows did not tell, as for some system processes.
+  identity: Option<Identity>,
   executable: String,
   created_qpc: i64,
   /// Keeps Windows from giving the process ID to another process.
@@ -69,8 +70,11 @@ impl Selector {
       let Some(process) = (self.inspect)(process_id) else {
         return Verdict::Unidentified;
       };
-      let target = process.identity == self.caller
-        && process.executable.to_lowercase() == self.executable;
+      let target = process.executable.to_lowercase() == self.executable
+        && match &process.identity {
+          Some(identity) => *identity == self.caller,
+          None => return Verdict::Unidentified,
+        };
       self.checked.insert(process_id, Checked { target, process });
     }
 
@@ -111,7 +115,7 @@ fn inspect(process_id: u32) -> Option<Process> {
     let age = i128::from(age) * i128::from(qpc_frequency()) / FILETIME_TICKS_PER_SECOND;
 
     Some(Process {
-      identity: process_identity(raw).ok()?,
+      identity: process_identity(raw).ok(),
       executable: path.rsplit('\\').next()?.to_string(),
       created_qpc: qpc() - i64::try_from(age).ok()?,
       _handle: Some(handle),
@@ -153,7 +157,7 @@ mod tests {
 
   fn process(identity: Identity, executable: &str) -> Option<Process> {
     Some(Process {
-      identity,
+      identity: Some(identity),
       executable: executable.into(),
       created_qpc: 100,
       _handle: None,
@@ -184,6 +188,21 @@ mod tests {
   }
 
   #[test]
+  fn an_unknown_owner_matters_only_for_a_process_with_the_name_of_the_target() {
+    let mut selector = selector(|id| {
+      Some(Process {
+        identity: None,
+        ..process(
+          current_process_identity().unwrap(),
+          if id == 1 { "game.exe" } else { "system.exe" },
+        )?
+      })
+    });
+    assert_eq!(selector.check(1, 100), Verdict::Unidentified);
+    assert_eq!(selector.check(2, 100), Verdict::Other);
+  }
+
+  #[test]
   fn an_event_older_than_the_process_belongs_to_an_earlier_one() {
     let mut selector =
       selector(|_| process(current_process_identity().unwrap(), "game.exe"));
@@ -198,7 +217,7 @@ mod tests {
     let path = std::env::current_exe().unwrap();
 
     assert_eq!(own.executable, path.file_name().unwrap().to_str().unwrap());
-    assert!(own.identity == current_process_identity().unwrap());
+    assert!(own.identity == current_process_identity().ok());
     assert!(own.created_qpc < before);
     assert!(before - own.created_qpc < 600 * qpc_frequency());
   }
