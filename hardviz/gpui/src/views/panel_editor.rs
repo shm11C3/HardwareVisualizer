@@ -69,6 +69,8 @@ enum By {
   Pointer {
     /// Where the button went down, from where the panels begin.
     start: Point<Pixels>,
+    /// How far down in the window that was, which stays when the page scrolls.
+    pressed: Pixels,
     /// In the window.
     now: Point<Pixels>,
     /// Where the panels were then. They would move away from the pointer otherwise.
@@ -202,12 +204,15 @@ impl PanelEditor {
 
   fn grab(&mut self, panel: Panel, pointer: Point<Pixels>, cx: &mut Context<Self>) {
     self.put_down(cx);
+    // The new order, or the next frame would take it for a change from elsewhere.
+    self.shown = self.visible(&ViewState::get(cx).panels());
     let place = |panel: &Panel| (*panel, self.places[*panel as usize].bounds);
     self.raised = Some(panel);
     self.moving = Some(Moving {
       panel,
       by: By::Pointer {
         start: pointer - self.origin,
+        pressed: pointer.y,
         now: pointer,
         places: self.shown.iter().map(place).collect(),
       },
@@ -243,15 +248,14 @@ impl PanelEditor {
   /// Moves the page while a panel is held near its edge. Says whether one is held.
   fn scroll_at_edge(&mut self, passed: Duration, cx: &mut Context<Self>) -> bool {
     let Some(Moving {
-      by: By::Pointer { start, now, .. },
+      by: By::Pointer { pressed, now, .. },
       ..
     }) = &self.moving
     else {
       return false;
     };
     let page = self.scroll.bounds();
-    let moved = now.y - self.origin.y - start.y;
-    let speed = scroll_speed(page.top(), page.bottom(), now.y, moved);
+    let speed = scroll_speed(page.top(), page.bottom(), now.y, now.y - *pressed);
     let step = speed * passed.as_secs_f32();
     let mut offset = self.scroll.offset();
     let y = (offset.y - step).clamp(-self.scroll.max_offset().y, px(0.));
@@ -307,7 +311,9 @@ impl PanelEditor {
   fn target(&self, moving: &Moving) -> Panel {
     match &moving.by {
       By::Keyboard { target, .. } => *target,
-      By::Pointer { start, now, places } => {
+      By::Pointer {
+        start, now, places, ..
+      } => {
         let moved = *now - self.origin - *start;
         nearest(moving.panel, moved, places)
       }
@@ -381,7 +387,9 @@ impl PanelEditor {
     place.bounds = Bounds::new(to, bounds.size);
     match &mut self.moving {
       Some(moving) if moving.panel == panel => match &mut moving.by {
-        By::Pointer { start, now, places } => {
+        By::Pointer {
+          start, now, places, ..
+        } => {
           let home = places.iter().find(|(other, _)| *other == panel);
           let home = home.map_or(to, |(_, bounds)| bounds.origin);
           place.slide = None;

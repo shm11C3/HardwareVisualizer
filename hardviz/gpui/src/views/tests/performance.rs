@@ -276,12 +276,66 @@ fn the_pointer_drags_a_panel_to_a_place(cx: &mut TestAppContext) {
   app.pause(Duration::from_millis(250));
 
   // The button came up where the window did not hear of it.
-  drag(&mut app, "reorder-Usage", "reorder-Processes", None);
+  let at = drag(&mut app, "reorder-Usage", "reorder-Processes", left);
+  app.window.simulate_mouse_move(at, None, Modifiers::none());
+  app.settle();
+  assert_eq!(order(&mut app)[..3], [Usage, Processes, Power]);
+  app.pause(Duration::from_millis(250));
+  let rest = app.place("reorder-Usage");
+  let away = Point::default();
   app
     .window
-    .simulate_mouse_move(Point::default(), MouseButton::Left, Modifiers::none());
+    .simulate_mouse_move(away, left, Modifiers::none());
   app.settle();
-  assert_eq!(order(&mut app)[..3], [Processes, Power, Usage]);
+  assert_eq!(app.place("reorder-Usage"), rest);
+}
+
+#[gpui::test]
+fn the_pointer_takes_over_from_the_keyboard(cx: &mut TestAppContext) {
+  use Panel::*;
+  let mut app = Interface::open(cx);
+  app.resize(size(px(1_400.), px(2_400.)));
+  app.activate("Button", "Edit panels");
+  app.focus("Button", "Reorder Usage graphs");
+  app.press("space right");
+  app.pause(Duration::from_millis(250));
+  let (from, none) = (app.place("reorder-Power"), Modifiers::none());
+  app
+    .window
+    .simulate_mouse_down(from, MouseButton::Left, none);
+  app.settle();
+  // That puts the first one down.
+  assert_eq!(order(&mut app)[..3], [Processes, Usage, Power]);
+  let to = app.place("reorder-Processes");
+  app.window.simulate_mouse_move(to, MouseButton::Left, none);
+  app.settle();
+  app.window.simulate_mouse_up(to, MouseButton::Left, none);
+  app.settle();
+  assert_eq!(order(&mut app)[..3], [Power, Processes, Usage]);
+}
+
+/// The page also scrolls back while the same panel is held.
+#[gpui::test]
+fn the_page_scrolls_both_ways_in_one_drag(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.resize(size(px(900.), px(900.)));
+  app.activate("Button", "Edit panels");
+  let (from, none) = (app.place("reorder-Usage"), Modifiers::none());
+  app
+    .window
+    .simulate_mouse_down(from, MouseButton::Left, none);
+  app.settle();
+  let mut hold_at = |y: f32| {
+    let at = point(from.x, px(y));
+    app.window.simulate_mouse_move(at, MouseButton::Left, none);
+    for _ in 0..30 {
+      app.pause(Duration::from_millis(50));
+    }
+    app.place("reorder-Processes").y
+  };
+  let (down, up) = (hold_at(890.), hold_at(10.));
+  assert!(down < px(0.), "{down:?}");
+  assert!(up > px(0.), "{up:?}");
 }
 
 /// 1.x hid what an update added, and so many users never saw it.
