@@ -475,7 +475,8 @@ pub mod tests {
 
   #[test]
   fn every_metric_has_a_support_state() {
-    let snapshot = snapshot();
+    let mut snapshot = snapshot();
+    snapshot.power_draw = PowerDraw::default();
     let capabilities = capabilities(&snapshot);
     assert_eq!(capabilities.metrics.len(), Metric::ALL.len());
     let of = |metric| {
