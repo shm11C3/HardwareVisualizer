@@ -37,6 +37,7 @@ use crate::{
       CARD_PADDING, card, expander, heading, load_failure, note, numeric, placeholder,
       reading_cell, sorted_header,
     },
+    scroll_hold::ScrollHold,
   },
 };
 
@@ -302,6 +303,7 @@ pub struct AppsView {
   sort: Sort,
   search: Entity<InputState>,
   scroll: UniformListScrollHandle,
+  hold: ScrollHold,
   width: f32,
   _search_changed: Subscription,
 }
@@ -351,6 +353,7 @@ impl AppsView {
       sort: left.sort,
       search,
       scroll: UniformListScrollHandle::new(),
+      hold: ScrollHold::default(),
       width: 0.,
       _search_changed: search_changed,
     }
@@ -692,6 +695,7 @@ impl AppsView {
       placeholder(t(cx, Text::NoMatchingApp), cx)
     } else {
       div()
+        .debug_selector(|| "apps".into())
         .relative()
         .flex_1()
         .min_h_0()
@@ -708,6 +712,7 @@ impl AppsView {
           .track_scroll(&self.scroll)
           .size_full(),
         )
+        .child(self.hold.over(&self.scroll))
         // Without it the page behind the list scrolls along with it.
         .child(ScrollableMask::new(Axis::Vertical, &self.scroll))
         .vertical_scrollbar(&self.scroll)
