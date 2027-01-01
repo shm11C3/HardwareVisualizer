@@ -166,11 +166,6 @@ pub enum HardwareChangeRejection {
 pub enum HardwareChangeWriteError {
   #[error(transparent)]
   Rejected(#[from] HardwareChangeRejection),
-  /// The conversion lifecycle closed the write gate.
-  #[error(
-    "the database is unavailable for writing right now (a conversion is in progress)"
-  )]
-  WritesPaused,
   #[error(transparent)]
   Dispatch(#[from] DispatchError),
 }
@@ -246,15 +241,9 @@ pub async fn delete(date: NaiveDate) -> Result<NativeOnly<()>, HardwareChangeWri
   write(dispatch::hardware_change::delete(date)).await
 }
 
-/// Run one guarded write. The permit is held across the write, as the
-/// Storage Health writes do, because these writes come from the user at any
-/// time rather than from a producer the conversion pauses.
 async fn write(
   operation: impl Future<Output = Result<NativeOnly<HardwareChangeWrite>, DispatchError>>,
 ) -> Result<NativeOnly<()>, HardwareChangeWriteError> {
-  let Some(_permit) = dispatch::acquire_write_permit().await else {
-    return Err(HardwareChangeWriteError::WritesPaused);
-  };
   match operation.await? {
     NativeOnly::NeedsNativeDatabase => Ok(NativeOnly::NeedsNativeDatabase),
     NativeOnly::Available(HardwareChangeWrite::Saved) => Ok(NativeOnly::Available(())),
@@ -373,9 +362,6 @@ mod tests {
   /// database.
   #[tokio::test]
   async fn while_sqlite_answers_records_need_the_native_database() {
-    // The writes take a permit, so a parallel test that closes the
-    // process-wide write gate would answer `WritesPaused` instead.
-    let _guard = dispatch::test_support::lock_write_gate().await;
     let change =
       HardwareChange::new(today(), HardwareChangeParts::new([Cooler]).unwrap(), None);
 

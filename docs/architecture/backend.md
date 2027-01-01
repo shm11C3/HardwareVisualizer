@@ -675,9 +675,7 @@ row's date (`HardwareChangeRejection::DateTaken`). Moving a row to a free date
 deletes and re-inserts it in one transaction. A date is recordable from the
 oldest day `cooling_daily_summary` keeps (`COOLING_DAILY_SUMMARY_RETENTION_DAYS`)
 to now, so a record never points at a day no Cooling Insight period can
-show. The rows are user-entered, so no retention cleanup removes them, and
-writes take the write permit like every other write: during a conversion they
-answer `WritesPaused`. While SQLite is authoritative, reads and writes answer
+show. The rows are user-entered, so no retention cleanup removes them. While SQLite is authoritative, reads and writes answer
 `NativeOnly::NeedsNativeDatabase`.
 
 Baseline Periods (#2544, [ADR 0034](../adr/0034-baseline-periods-after-hardware-changes.md))
