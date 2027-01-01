@@ -23,7 +23,7 @@ use super::live_graph::{LiveGraph, Shown};
 use super::mini_monitor::{self, readings};
 use super::monitor::Monitor;
 use super::network;
-use super::panel_editor::{PanelEditor, Slot, panel_controls};
+use super::panel_editor::{HEADER, PanelEditor, Slot, panel_controls};
 use super::per_core::PerCore;
 use super::process_table::{ProcessTable, Row};
 use super::sensors::Sensors;
@@ -200,12 +200,15 @@ impl Performance {
   pub fn set_visible(&mut self, visible: bool, compact: bool, cx: &mut Context<Self>) {
     self.is_visible = visible;
     self.is_compact = compact || self.is_mini;
-    if !visible {
-      self
-        .editor
-        .update(cx, |editor, cx| editor.set_editing(false, cx));
-    }
     self.sync(cx);
+  }
+
+  /// Another screen takes its place. A window that is only out of sight comes back as it
+  /// was.
+  pub fn leave(&self, cx: &mut App) {
+    self
+      .editor
+      .update(cx, |editor, cx| editor.set_editing(false, cx));
   }
 
   fn enlarge(&mut self, is_enlarged: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -453,21 +456,12 @@ impl Performance {
         self.table.update(cx, |table, _| {
           table.set_width(width - 2. * CARD_PADDING);
         });
-        let processes = self.processes(self.live.read(cx), window, cx).size_full();
-        let list = filling(
+        let live = self.live.read(cx);
+        let processes = self.processes(live, window, cx).size_full();
+        filling(
           if is_wide { 420. } else { 400. },
           processes.into_any_element(),
-        );
-        // The heading of the list has controls of its own.
-        let controls = panel_controls(panel, cx).map(|controls| {
-          let row = div().flex().flex_none().justify_end().px_4().py_2();
-          row.child(controls)
-        });
-        div()
-          .flex()
-          .flex_col()
-          .children(controls)
-          .child(list.relative().flex_1())
+        )
       }
       Panel::Power => filling(240., self.power.clone().into_any_element()),
       Panel::Cores => {
@@ -597,43 +591,52 @@ impl Performance {
         ViewState::update(cx, |state| state.processes_by_app = by_app);
       },
     );
-    let controls = div()
+    // In the edit mode the controls for that take the place of those of the list, for which
+    // there is often no room beside them.
+    let editing = (!self.is_enlarged).then(|| panel_controls(Panel::Processes, cx));
+    let controls = editing.flatten().unwrap_or_else(|| {
+      div()
+        .flex()
+        .flex_1()
+        .items_center()
+        .justify_end()
+        .gap_2()
+        // They are higher than a heading, which is level with the one beside it.
+        .my(px(-4.))
+        .child(grouping)
+        .child(self.table.read(cx).search_field())
+        .child(self.enlarge_button(cx))
+    });
+    let title = div()
       .flex()
-      .flex_1()
       .items_center()
-      .justify_end()
       .gap_2()
-      .child(grouping)
-      .child(self.table.read(cx).search_field())
-      .child(self.enlarge_button(cx));
-    card(cx)
-      .child(
+      .h(px(HEADER))
+      .child(heading(
+        Panel::Processes.symbol(),
+        Panel::Processes.hue(cx),
+        t(cx, Panel::Processes.title()),
+        cx,
+      ))
+      .children(count.map(|count| {
         div()
-          .flex()
-          .flex_wrap()
-          .items_center()
-          .justify_between()
-          .gap_2()
-          .child(
-            div()
-              .flex()
-              .items_baseline()
-              .gap_2()
-              .child(heading(
-                Panel::Processes.symbol(),
-                Panel::Processes.hue(cx),
-                t(cx, Panel::Processes.title()),
-                cx,
-              ))
-              .children(count.map(|count| {
-                div()
-                  .text_size(px(12.))
-                  .text_color(Palette::get(cx).muted_foreground)
-                  .child(label(count))
-              })),
-          )
-          .child(controls),
-      )
+          .text_size(px(12.))
+          .text_color(Palette::get(cx).muted_foreground)
+          .child(label(count))
+      }));
+    let header = div()
+      .flex()
+      .flex_none()
+      .flex_wrap()
+      .items_center()
+      .justify_between()
+      .gap_x_2()
+      .gap_y_3()
+      .mb_1()
+      .child(title)
+      .child(controls);
+    card(cx)
+      .child(header)
       .child(div().flex_1().min_h_0().mt_2().child(body))
   }
 }

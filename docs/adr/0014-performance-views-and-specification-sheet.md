@@ -273,6 +273,14 @@ Decision:
 - A panel is dragged by its grip. It follows the pointer and the others make room before
   it is released. Space on the grip picks it up for the arrow keys, Space puts it down
   and Escape cancels.
+- A panel that is moved up or down in two columns moves only the panels of its own
+  column, and one that is moved to the other column changes places with the panel there.
+  1.x moved everything between the two places one further, so that the others crossed
+  from column to column.
+- The controls of the edit mode are in the heading of every panel at the same height. 1.x
+  put them above the list of processes, which then began lower than the panel beside it.
+  They take the place of the search, the grouping and the button that enlarges the list,
+  which come back with "Done".
 - The menu could restore the default layout. 1.x has no such control, so it goes away.
 
 ## Revision: Monitor shows the values and holds its options in v2.0.0

@@ -156,12 +156,15 @@ impl Layout {
     }
   }
 
-  /// Puts `panel` in the place of `target`, and those between them one further.
-  pub fn move_to(&mut self, panel: Panel, target: Panel) {
-    let place = |wanted| self.order.0.iter().position(|panel| *panel == wanted);
-    if let (Some(from), Some(to)) = (place(panel), place(target)) {
-      let panel = self.order.0.remove(from);
-      self.order.0.insert(to, panel);
+  /// Puts `panels`, which are visible, in this order. The others keep their places.
+  pub fn reorder(&mut self, panels: &[Panel]) {
+    let mut ordered = panels.iter();
+    for place in &mut self.order.0 {
+      if panels.contains(place)
+        && let Some(panel) = ordered.next()
+      {
+        *place = *panel;
+      }
     }
   }
 }
@@ -219,28 +222,14 @@ mod tests {
   }
 
   #[test]
-  fn a_moved_panel_takes_the_place_of_the_other() {
+  fn the_hidden_and_the_new_panels_keep_their_places() {
     use Panel::*;
-    let mut layout = Layout::default();
-    let first = |layout: &Layout| layout.order()[..5].to_vec();
-    layout.move_to(Usage, Power);
-    assert_eq!(first(&layout), [Processes, Power, Usage, GpuClocks, Cores]);
-    layout.move_to(Sensors, Processes);
-    let moved = [Sensors, Processes, Power, Usage, GpuClocks];
-    assert_eq!(first(&layout), moved);
-    layout.move_to(Power, Power);
-    assert_eq!(first(&layout), moved);
-  }
-
-  #[test]
-  fn moving_a_panel_does_not_hide_that_another_one_is_new() {
-    let mut layout = layout(json!({ "order": ["power", "usage"], "hidden": [] }));
-    layout.move_to(Panel::Usage, Panel::Power);
-    assert_eq!(layout.order()[..2], [Panel::Usage, Panel::Power]);
-    assert!(layout.is_new(Panel::Cores));
-    // It is not on screen and so has no place yet.
-    layout.move_to(Panel::Cores, Panel::Usage);
-    assert!(layout.is_new(Panel::Cores));
+    let saved = json!({ "order": ["power", "usage", "cores"], "hidden": ["usage"] });
+    let mut layout = layout(saved);
+    layout.reorder(&[Cores, Power]);
+    assert_eq!(layout.order()[..3], [Cores, Usage, Power]);
+    assert!(!layout.is_visible(Usage));
+    assert!(layout.is_new(Sensors));
   }
 
   #[test]
