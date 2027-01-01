@@ -458,17 +458,15 @@ higher with the competing program, and the same with the lower clock.
 
 ### Benchmark hypotheses
 
-| Hypothesis                       | Needs                                                                                                                                             | Evidence against it                                               | Easily confused with                               | Experiment                                |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------- |
-| **Other programs took CPU time** | Clearly less CPU time received, and on the processors that the benchmark could use, clearly more CPU time used by other programs and no free time | Processors that the benchmark could use were free during the test | A test that used fewer threads                     | Close the program that used the CPU time  |
-| **Lower CPU clock**              | Clearly less work per unit of CPU time, and a clearly lower clock while the test ran                                                              | The same clock in both runs                                       | Slower memory, or threads that ran on slower cores | Depends on the reason for the lower clock |
+| Hypothesis                       | Needs                                                                                                                                             | Evidence against it                                                               | Easily confused with                                                                   | Experiment                                |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------- |
+| **Other programs took CPU time** | Clearly less CPU time received, and on the processors that the benchmark could use, clearly more CPU time used by other programs and no free time | None yet. Free time in one part of a run does not rule out competition in another | A benchmark that ran less in parallel, with fewer or blocked threads                   | Close the program that used the CPU time  |
+| **Lower CPU clock**              | Clearly less work per unit of CPU time, and a clearly lower clock while the test ran                                                              | The same clock in both runs                                                       | Slower memory, other programs that use the memory, or threads that ran on slower cores | Depends on the reason for the lower clock |
 
-- **The easily confused causes must be ruled out for "likely".** Otherwise the answer is
-  at most "possible", and names them:
-  - Fewer threads are ruled out when the test used the same number of threads in both runs.
-  - Slower memory is ruled out when the memory speed was the same in both runs.
-  - Slower cores are ruled out when the CPU has only one kind of core, or each kind
-    had a similar share of the CPU time of the benchmark in both runs.
+- **For now, one comparison gives at most "possible".** The answer names the easily
+  confused causes. "Likely" needs a way to rule them out, and none has been tested. The
+  same number of threads does not show that none was blocked, and the same memory speed
+  does not show that no other program used the memory.
 - **Competition is judged on the processors that the benchmark could use.** Their busy
   time minus the CPU time of the benchmark is what the rest of the system used there.
   When it is not known, this hypothesis is undecided.
@@ -503,6 +501,9 @@ higher with the competing program, and the same with the lower clock.
   five minutes, so repeats cost the user real time
 - How to keep a slow drift, such as a warming PC, from looking like an
   effect
+- How to rule out the easily confused causes, so that an answer can be "likely". This
+  needs measurements that tell a thread waiting for a processor from a blocked one, and
+  slower memory from a lower clock
 - Which signal identifies a power or temperature limit of the CPU
 - The hypotheses for GPU and storage benchmarks. They have not been measured
 - Whether the split holds for other benchmarks, and on CPUs that mix fast and slow
