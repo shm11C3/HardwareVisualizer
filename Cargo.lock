@@ -3826,6 +3826,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "core-graphics 0.24.0",
+ "gif",
  "gpui",
  "gpui-base",
  "gpui-component",

@@ -23,7 +23,9 @@ gpui-base = "=1.1.0"
 gpui-kit-assets = "=1.1.0"
 async-trait = "0.1"
 # The version of GPUI, whose pictures are made of its frames.
-image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png"] }
+# Counts the frames of a GIF without decoding them.
+gif = "0.14.2"
 uuid = { version = "1.23.2", features = ["serde", "v7"] }
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 serde = { version = "1.0.228", features = ["derive"] }
