@@ -30,6 +30,10 @@ const ICON_FOLDERS: [&str; 8] = [
 ];
 
 pub(crate) fn icons(executables: HashSet<PathBuf>) -> HashMap<PathBuf, AppIcon> {
+  // Most lists of processes bring no new app, and the entries are many files.
+  if executables.is_empty() {
+    return HashMap::new();
+  }
   let commands = env::var_os("PATH").unwrap_or_default();
   let commands: Vec<PathBuf> = env::split_paths(&commands).collect();
   icons_in(executables, &data_folders(), &commands)
@@ -53,9 +57,10 @@ fn icons_in(
     let matches = launchers.iter().filter_map(|launcher| {
       let closeness = launcher.closeness(&executable)?;
       // The plain start of a suite, not that of one of its parts.
-      Some(((closeness, Reverse(launcher.arguments)), launcher))
+      Some(((Reverse(closeness), launcher.arguments), launcher))
     });
-    let (_, launcher) = matches.max_by_key(|(rank, _)| *rank)?;
+    // The first of equal ones, so that the user's own entry wins.
+    let (_, launcher) = matches.min_by_key(|(rank, _)| *rank)?;
     let icon = read(&icon_file(&launcher.icon, data)?)?;
     Some((executable, icon))
   });
@@ -99,17 +104,38 @@ impl Launcher {
   }
 }
 
+/// What the entries say, those of the first data folder first. An entry hides those
+/// of the same ID in later data folders.
 fn launchers(data: &[PathBuf], commands: &[PathBuf]) -> Vec<Launcher> {
-  let folders = data.iter().map(|folder| folder.join("applications"));
-  let mut files: Vec<PathBuf> = folders
-    .filter_map(|folder| fs::read_dir(folder).ok())
-    .flat_map(|files| files.flatten().map(|file| file.path()))
-    .filter(|file| file.extension().is_some_and(|kind| kind == "desktop"))
-    .collect();
-  // The same answer whatever order the file system has.
-  files.sort();
-  let launcher = |file: PathBuf| launcher(&fs::read_to_string(file).ok()?, commands);
-  files.into_iter().filter_map(launcher).collect()
+  let mut ids = HashSet::new();
+  let files = data.iter().flat_map(|data| {
+    let root = data.join("applications");
+    let mut files = Vec::new();
+    add_entries(&root, &mut files);
+    // The same answer whatever order the file system has.
+    files.sort();
+    files.into_iter().filter_map(move |file| {
+      let id = file.strip_prefix(&root).ok()?.to_str()?.replace('/', "-");
+      Some((id, file))
+    })
+  });
+  let files = files.filter(|(id, _)| ids.insert(id.clone()));
+  let launcher =
+    |(_, file): (_, PathBuf)| launcher(&fs::read_to_string(file).ok()?, commands);
+  files.filter_map(launcher).collect()
+}
+
+/// Adds the desktop entries in a folder and its subfolders. A linked subfolder is
+/// left out, as it could lead back here.
+fn add_entries(folder: &Path, files: &mut Vec<PathBuf>) {
+  for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+    let path = entry.path();
+    if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+      add_entries(&path, files);
+    } else if path.extension().is_some_and(|kind| kind == "desktop") {
+      files.push(path);
+    }
+  }
 }
 
 fn launcher(entry: &str, commands: &[PathBuf]) -> Option<Launcher> {
@@ -121,12 +147,12 @@ fn launcher(entry: &str, commands: &[PathBuf]) -> Option<Launcher> {
   let (mut command, mut icon) = (None, None);
   for (key, value) in main.filter_map(|line| line.split_once('=')) {
     match key.trim() {
-      "Exec" => command = Some(value.trim()),
-      "Icon" => icon = Some(value.trim()),
+      "Exec" => command = Some(unescaped(value.trim())),
+      "Icon" => icon = Some(unescaped(value.trim())),
       _ => {}
     }
   }
-  let (program, arguments) = program(command?)?;
+  let (program, arguments) = program(&command?)?;
   let program = Path::new(&program);
   let file = if program.is_absolute() {
     program.canonicalize().ok()
@@ -138,7 +164,7 @@ fn launcher(entry: &str, commands: &[PathBuf]) -> Option<Launcher> {
     name: program.file_name()?.to_str()?.to_owned(),
     file,
     arguments,
-    icon: icon.filter(|icon| !icon.is_empty())?.to_owned(),
+    icon: icon.filter(|icon| !icon.is_empty())?,
   })
 }
 
@@ -156,16 +182,45 @@ fn program(command: &str) -> Option<(String, usize)> {
   only_options.then_some((program, arguments.len()))
 }
 
-/// Splits at spaces outside of double quotes.
+/// A value without the escapes that every text in a desktop entry can have.
+fn unescaped(value: &str) -> String {
+  let mut letters = value.chars();
+  let mut text = String::new();
+  while let Some(letter) = letters.next() {
+    text.push(match letter {
+      '\\' => match letters.next() {
+        Some('s') => ' ',
+        Some('n') => '\n',
+        Some('t') => '\t',
+        Some('r') => '\r',
+        other => other.unwrap_or('\\'),
+      },
+      _ => letter,
+    });
+  }
+  text
+}
+
+/// Splits at spaces outside of double quotes. Within them a backslash stands before
+/// a letter that would have a meaning of its own.
 fn words(command: &str) -> Vec<String> {
   let mut words = vec![String::new()];
   let mut is_quoted = false;
-  for letter in command.chars() {
-    match letter {
-      '"' => is_quoted = !is_quoted,
-      ' ' if !is_quoted => words.push(String::new()),
-      _ => words.last_mut().expect("never empty").push(letter),
-    }
+  let mut letters = command.chars();
+  while let Some(letter) = letters.next() {
+    let letter = match letter {
+      '"' => {
+        is_quoted = !is_quoted;
+        continue;
+      }
+      ' ' if !is_quoted => {
+        words.push(String::new());
+        continue;
+      }
+      '\\' if is_quoted => letters.next().unwrap_or(letter),
+      _ => letter,
+    };
+    words.last_mut().expect("never empty").push(letter);
   }
   words.retain(|word| !word.is_empty());
   words
@@ -205,7 +260,9 @@ mod tests {
         "[Desktop Entry]\nType=Application\nExec={exec}\nIcon={icon}\n\n\
          [Desktop Action new]\nExec=other\nIcon=other\n"
       );
-      fs::write(data.path().join("applications").join(name), entry).unwrap();
+      let file = data.path().join("applications").join(name);
+      fs::create_dir_all(file.parent().unwrap()).unwrap();
+      fs::write(file, entry).unwrap();
     }
     for icon in icons {
       let file = data.path().join("icons/hicolor").join(icon);
@@ -216,9 +273,14 @@ mod tests {
   }
 
   fn icon_of(executable: &str, data: &tempfile::TempDir) -> Option<String> {
+    icon_in(executable, &[data])
+  }
+
+  fn icon_in(executable: &str, data: &[&tempfile::TempDir]) -> Option<String> {
     let executable = PathBuf::from(executable);
     let asked = HashSet::from([executable.clone()]);
-    let found = icons_in(asked, &[data.path().into()], &[]).remove(&executable);
+    let data: Vec<PathBuf> = data.iter().map(|data| data.path().into()).collect();
+    let found = icons_in(asked, &data, &[]).remove(&executable);
     found.map(|icon| match icon {
       AppIcon::Png(content) | AppIcon::Svg(content) => {
         String::from_utf8(content).unwrap()
@@ -299,6 +361,55 @@ mod tests {
     assert_eq!(shared.closeness(Path::new("/usr/bin/bash")), None);
     let root = launcher("/opt/start");
     assert_eq!(root.closeness(Path::new("/opt/other")), None);
+  }
+
+  #[test]
+  fn the_entry_of_the_user_wins_over_that_of_the_system() {
+    let entry = |name, icon| data(&[(name, "/usr/bin/tool", icon)], &[]);
+    let own = entry("tool.desktop", "own");
+    let system = entry("tool.desktop", "system");
+    let other_name = entry("a.desktop", "other");
+    for (data, icon) in [(&own, "own"), (&system, "system"), (&other_name, "other")] {
+      let folder = data.path().join("pixmaps");
+      fs::create_dir_all(&folder).unwrap();
+      fs::write(folder.join(format!("{icon}.png")), icon).unwrap();
+    }
+    let icon = |data: &[&tempfile::TempDir]| icon_in("/usr/bin/tool", data);
+    assert_eq!(icon(&[&own, &system, &other_name]), Some("own".into()));
+    assert_eq!(icon(&[&system, &own]), Some("system".into()));
+  }
+
+  #[test]
+  fn finds_an_entry_in_a_subfolder() {
+    let data = data(
+      &[("vendor/tool.desktop", "/usr/bin/tool", "tool")],
+      &["48x48/apps/tool.png"],
+    );
+    let icon = icon_of("/usr/bin/tool", &data);
+    assert_eq!(icon, Some("48x48/apps/tool.png".into()));
+  }
+
+  #[test]
+  fn an_entry_hides_one_of_the_same_id_in_a_later_folder() {
+    // The user's entry starts another program, so nothing starts the tool.
+    let own = data(&[("vendor-tool.desktop", "/usr/bin/new", "new")], &[]);
+    let system = data(
+      &[("vendor/tool.desktop", "/usr/bin/tool", "tool")],
+      &["48x48/apps/tool.png"],
+    );
+    assert_eq!(icon_in("/usr/bin/tool", &[&own, &system]), None);
+    assert!(icon_in("/usr/bin/tool", &[&system, &own]).is_some());
+  }
+
+  #[test]
+  fn the_escapes_of_a_command_are_read() {
+    let data = data(
+      &[("tool.desktop", r#""/opt/a/tool\\$a \\"b\\"" %U"#, "tool")],
+      &["48x48/apps/tool.png"],
+    );
+    let icon = icon_of(r#"/usr/bin/tool$a "b""#, &data);
+    assert_eq!(icon, Some("48x48/apps/tool.png".into()));
+    assert_eq!(unescaped(r"a\sb\\s"), r"a b\s");
   }
 
   #[test]

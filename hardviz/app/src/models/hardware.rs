@@ -212,6 +212,7 @@ mod tests {
   fn make_process_info(cpu: f32, mem: f32) -> ProcessInfo {
     ProcessInfo {
       pid: 1,
+      start_time: 0,
       name: "test".to_string(),
       cpu_usage: cpu,
       memory_usage: mem,
