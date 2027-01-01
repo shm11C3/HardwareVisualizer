@@ -16,7 +16,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$manifest = Join-Path $PSScriptRoot "../../../../packager/Cargo.toml"
+$manifest = Join-Path $PSScriptRoot "../../Cargo.toml"
 $bundlerVersion = (Select-String -LiteralPath $manifest -Pattern '^tauri-bundler = .*"=(\d+\.\d+\.\d+)"').Matches | ForEach-Object { $_.Groups[1].Value }
 if (@($bundlerVersion).Count -ne 1) { throw "Cannot read the pinned version of tauri-bundler" }
 $upstreamUrl = "https://raw.githubusercontent.com/tauri-apps/tauri/tauri-bundler-v$bundlerVersion/crates/tauri-bundler/src/bundle/windows/msi/main.wxs"

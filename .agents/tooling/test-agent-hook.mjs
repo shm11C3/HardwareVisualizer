@@ -70,7 +70,7 @@ runHook(
 runHook(
   "new script next to its owner",
   "pre",
-  { tool_input: { file_path: "hardviz/app/windows/wix/new-owner-check.ps1" } },
+  { tool_input: { file_path: "packager/windows/wix/new-owner-check.ps1" } },
   0,
 );
 runHook("null payload", "pre", "null", 2);

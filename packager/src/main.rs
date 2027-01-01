@@ -176,8 +176,7 @@ fn version(repository: &Path) -> Result<String> {
 }
 
 fn bundle_settings(repository: &Path) -> Result<BundleSettings> {
-  let app = repository.join("hardviz/app");
-  let icons = ICONS.map(|icon| text(&app.join("icons").join(icon)));
+  let icons = ICONS.map(|icon| text(&repository.join("packager/icons").join(icon)));
   let resources =
     RESOURCES.map(|(from, to)| (text(&repository.join(from)), to.to_owned()));
   Ok(BundleSettings {
@@ -186,10 +185,10 @@ fn bundle_settings(repository: &Path) -> Result<BundleSettings> {
     resources_map: Some(resources.into()),
     license: Some(LICENSE.into()),
     category: Some(AppCategory::Utility),
-    deb: deb(repository, &app),
-    rpm: rpm(repository, &app),
+    deb: deb(repository),
+    rpm: rpm(repository),
     macos: macos(repository)?,
-    windows: windows(repository, &app),
+    windows: windows(repository),
     // It makes the archive that an update on macOS downloads. The other packages
     // are downloaded as they are.
     updater: Some(UpdaterSettings::default()),
@@ -212,10 +211,10 @@ fn list(items: &[&str]) -> Option<Vec<String>> {
   Some(items.iter().map(|item| (*item).to_owned()).collect())
 }
 
-fn polkit_policy(app: &Path) -> (PathBuf, PathBuf) {
+fn polkit_policy(repository: &Path) -> (PathBuf, PathBuf) {
   (
     Path::new("/usr/share/polkit-1/actions").join(POLKIT_POLICY),
-    app.join("assets/linux").join(POLKIT_POLICY),
+    repository.join("packager/linux").join(POLKIT_POLICY),
   )
 }
 
@@ -223,22 +222,22 @@ fn desktop_file(repository: &Path) -> Option<PathBuf> {
   Some(repository.join("packager/linux/HardwareVisualizer.desktop"))
 }
 
-fn deb(repository: &Path, app: &Path) -> DebianSettings {
+fn deb(repository: &Path) -> DebianSettings {
   DebianSettings {
     depends: list(&DEB_DEPENDS),
     recommends: list(&RECOMMENDS),
-    files: [polkit_policy(app)].into(),
+    files: [polkit_policy(repository)].into(),
     desktop_template: desktop_file(repository),
     ..DebianSettings::default()
   }
 }
 
-fn rpm(repository: &Path, app: &Path) -> RpmSettings {
+fn rpm(repository: &Path) -> RpmSettings {
   RpmSettings {
     depends: list(&RPM_DEPENDS),
     recommends: list(&RECOMMENDS),
     release: "1".into(),
-    files: [polkit_policy(app)].into(),
+    files: [polkit_policy(repository)].into(),
     desktop_template: desktop_file(repository),
     ..RpmSettings::default()
   }
@@ -282,8 +281,8 @@ fn macos(repository: &Path) -> Result<MacOsSettings> {
 
 // Without `icon_path` the bundler looks in the current folder instead of `ICONS`.
 #[allow(deprecated)]
-fn windows(repository: &Path, app: &Path) -> WindowsSettings {
-  let wix = app.join("windows/wix");
+fn windows(repository: &Path) -> WindowsSettings {
+  let wix = repository.join("packager/windows/wix");
   WindowsSettings {
     icon_path: PathBuf::new(),
     // The app has no WebView.

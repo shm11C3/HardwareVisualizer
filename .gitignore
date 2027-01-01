@@ -32,4 +32,4 @@ coverage
 target
 # cargo-mutants output (docs/development/mutation-testing.md)
 mutants.out*
-hardviz/app/windows/wix/generated/
+packager/windows/wix/generated/

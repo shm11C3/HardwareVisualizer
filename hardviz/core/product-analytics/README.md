@@ -1,6 +1,6 @@
 # hardviz-product-analytics
 
-Tauri-independent Product Analytics crate for HardwareVisualizer.
+The Product Analytics crate of HardwareVisualizer.
 
 `hardviz-product-analytics` (library name `hardviz_product_analytics`) decides
 what Product Analytics may record and sends it
