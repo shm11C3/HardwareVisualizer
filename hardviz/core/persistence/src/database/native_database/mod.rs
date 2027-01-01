@@ -1,16 +1,11 @@
-//! Explicit native DuckDB access for a finalized, unselected database.
-//!
-//! SQLite remains authoritative. Nothing here is reached by the running
-//! application: finalization builds a separate file, the owner opens it only
-//! when a caller asks, and the per-family functions run beside - never instead
-//! of - their SQLite counterparts until App lifecycle selection is implemented.
+//! The DuckDB database that holds the history: its file, its schema and the reads
+//! and writes of each table.
 
 pub mod ambient_archive;
 pub mod archive_export;
 mod archive_sql;
 pub(crate) mod backup;
 mod binding;
-mod cell;
 mod compatibility;
 pub mod cooling_band_power_fan_daily_summary;
 pub mod cooling_baseline;
@@ -27,18 +22,16 @@ pub mod detected_hardware;
 mod epoch;
 mod error;
 pub mod fan_archive;
-mod finalize;
 pub mod gpu_archive;
 pub mod hardware_change;
 pub(crate) mod kept;
-mod paging;
-mod preflight;
+mod metadata;
+mod open;
 pub mod process_executables;
 pub mod process_gpu_stats;
 pub mod process_stats;
 pub mod process_usage;
 pub(crate) mod publish;
-mod reconcile;
 mod runtime;
 mod schema;
 mod selection;
@@ -61,31 +54,18 @@ pub const LEGACY_RUNTIME_SPILL_DIRECTORY_PREFIX: &str =
 
 pub use crate::cooling_rollup::DayRollup;
 pub use error::NativeDatabaseError;
-pub use finalize::{
-  NativeFinalizationReport, NativeTableReport, finalize_candidate_database,
-};
-pub use preflight::{
-  ConversionSpaceObservation, ConversionSpacePlan, ConversionSpaceRequirement,
-  conversion_space_requirement, plan_conversion_space,
-};
-pub use reconcile::{
-  NativeReconciliationReport, NativeReconciliationTableReport, reconcile_native_database,
-};
 pub use runtime::{
   NativeCancellation, NativeConnectionContext, NativeDatabase, NativeDatabaseOptions,
-  NativeTransactionContext, archive_unselected_native_for_rebuild,
-  archive_unselected_native_for_rebuild_blocking,
+  NativeTransactionContext,
 };
 pub use schema::{
   NativeIdentity, NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade,
-  NativeTimestampColumn,
 };
 pub use selection::{
   AUTHORITY_MARKER_FILE_NAME, AuthorityFacts, AuthorityInconsistency, AuthorityMarker,
   AuthorityPaths, AuthorityRecovery, AuthorityState, MarkerFacts, NativeMetadataFacts,
-  NativeState, VerifiedNativeDatabase, create_empty_native_database,
-  discard_interrupted_fresh_creation_work, inspect_authority, observe_authority,
-  repair_authority_marker, select_native_database,
+  NativeState, create_empty_native_database, discard_interrupted_fresh_creation_work,
+  inspect_authority, observe_authority, repair_authority_marker,
 };
 pub use series::NativeSeriesWindow;
 pub use upgrade::{

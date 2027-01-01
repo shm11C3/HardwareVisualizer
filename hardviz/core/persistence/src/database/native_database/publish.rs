@@ -1,10 +1,9 @@
 //! Hand a fully-written file its real name without ever replacing a file
 //! already there.
 //!
-//! [`finalize`](super::finalize) and fresh installation
-//! ([`super::selection::create_empty_native_database`]) both build a
-//! finished database next to its destination in a work directory and then
-//! have to publish it exactly once. They used a hard link for that: it is
+//! Fresh installation ([`super::selection::create_empty_native_database`])
+//! builds a finished database next to its destination in a work directory and
+//! then has to publish it exactly once. It used a hard link for that: it is
 //! free (no second copy of a database that can be gigabytes), and because the
 //! link and the original already name the same complete, closed file, the
 //! filesystem itself refuses to let two publishers both succeed - whichever
@@ -172,8 +171,7 @@ mod tests {
 
     assert_eq!(fs::read(&destination).unwrap(), b"native database bytes");
     // The fallback must not consume the source the way a real hard link
-    // leaves it - callers (finalize, fresh install) remove their own work
-    // file afterward.
+    // leaves it - the caller removes its own work file afterward.
     assert_eq!(fs::read(&source).unwrap(), b"native database bytes");
   }
 

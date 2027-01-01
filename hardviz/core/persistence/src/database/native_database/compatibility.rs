@@ -5,10 +5,6 @@ use super::NativeDatabaseError;
 /// Keep new native files readable by older HardwareVisualizer releases.
 /// DuckDB 2.0 defaults to a newer on-disk format when no level is specified.
 pub(super) const NATIVE_STORAGE_COMPATIBILITY_VERSION: &str = "v0.10.2";
-/// DuckDB reports the compatibility level used by storage version 64 with this
-/// tag. The tag is read from the opened database rather than inferred from the
-/// crate version.
-pub(super) const NATIVE_STORAGE_VERSION_TAG: &str = "v1.0.0+";
 
 pub(super) fn native_config(
   access_mode: AccessMode,

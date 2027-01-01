@@ -10,8 +10,8 @@ use duckdb::params;
 use duckdb::types::Value;
 
 use super::NativeDatabaseError;
-use super::cell::quote_identifier;
 use super::data_archive::{tagged_reading_placeholder, union_member_expression};
+use super::metadata::quote_identifier;
 use super::process_stats::sqlite_timestamp_text;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::series::{EPOCH_COLUMN, NativeSeriesQuery, NativeSeriesWindow, select_series};

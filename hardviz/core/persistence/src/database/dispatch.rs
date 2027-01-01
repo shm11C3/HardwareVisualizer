@@ -378,7 +378,6 @@ mod boundary {
         sql: "CREATE TABLE probe (id BIGINT PRIMARY KEY)",
         tables: &["probe"],
         native_only_tables: &[],
-        timestamp_columns: &[],
         identities: IDENTITIES,
         upgrades: &[],
       }

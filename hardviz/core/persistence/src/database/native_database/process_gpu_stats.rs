@@ -244,7 +244,6 @@ mod tests {
             collected_seconds DOUBLE NOT NULL CHECK (collected_seconds > 0))",
       tables: &[],
       native_only_tables: &[TABLE, COVERAGE_TABLE],
-      timestamp_columns: &[],
       identities: IDENTITIES,
       upgrades: &[],
     }

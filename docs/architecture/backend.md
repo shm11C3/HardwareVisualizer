@@ -1169,8 +1169,7 @@ Hiding it for good records the unchanged guidance key.
 
 ### Add or Change Persisted Data
 
-1. Do not add a SQLite migration. The ordered definitions belong to 1.x, and
-   `hardviz/core/persistence/tests/sqlite_migrations/` keeps a copy for the tests.
+1. Do not add a SQLite migration. SQLite belongs to 1.x.
 2. Keep persistence code in `hardviz/core/persistence/src/`, with database access
    under its `database/` module.
 3. Update startup compatibility checks if schema compatibility changes.
