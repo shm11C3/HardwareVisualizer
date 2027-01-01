@@ -17,8 +17,7 @@ global-min-publish-age = "5 days"
 [alias]
 # Tests run through cargo-nextest (`cargo install cargo-nextest --locked`), as in
 # CI. Scheduling rules live in .config/nextest.toml.
-tauri-test = "nextest run --workspace"
-tauri-test-cov = "llvm-cov nextest --workspace"
-tauri-lint = "clippy --workspace -- -D warnings"
-tauri-fmt = "fmt --all"
+ws-test = "nextest run --workspace"
+ws-test-cov = "llvm-cov nextest --workspace"
+ws-lint = "clippy --workspace -- -D warnings"
 perf-test = "run --release --manifest-path perf-monitor/Cargo.toml"

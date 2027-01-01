@@ -1,6 +1,6 @@
 # hardviz-persistence
 
-Tauri-independent persistence crate for HardwareVisualizer.
+The persistence crate of HardwareVisualizer.
 
 `hardviz-persistence` (library name `hardviz_persistence`) owns the SQLite and
 native DuckDB engines, the dispatch boundary every database consumer goes
@@ -19,7 +19,7 @@ feature crate split out of [`hardviz-core`](../README.md) under
   on this one; `hardviz-sensor-service` does not.
 
 The [`hardviz/core/AGENTS.md`](../AGENTS.md) rules apply here too: no
-`tauri`, `specta` or `tauri-specta` dependency, raw facts only.
+dependency on GPUI or another interface toolkit, raw facts only.
 
 ## Design rules
 
@@ -36,7 +36,7 @@ The [`hardviz/core/AGENTS.md`](../AGENTS.md) rules apply here too: no
 3. **One native owner.** Only one process-local owner may hold the native
    database file open at a time.
 
-The App crate still owns Tauri-specific startup decisions: resolving the
+The App crate still owns the decisions at the start: resolving the
 SQLite, native database, and marker paths, supplying the ordered migration
 definitions, driving the conversion from SQLite to native (started only by
 explicit user intent), and deciding whether DB-dependent workers can start

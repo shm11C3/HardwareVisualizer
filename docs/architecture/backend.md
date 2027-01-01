@@ -1,10 +1,11 @@
 # Backend Architecture
 
-This document describes the current backend shape after the Core / App split.
-The backend is split into the Tauri App crate and the Tauri-independent Core
-crates:
+This document describes how the code behind the interface is split into the App
+crate and the Core crates, which know no interface. The Tauri App of 1.x is
+described in [the same document on
+`v1.x`](https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/architecture/backend.md).
 
-- `hardviz/core/` (`hardviz-core`): Tauri-independent hardware collection, platform
+- `hardviz/core/` (`hardviz-core`): hardware collection, platform
   access, settings consumed by Core, and shared data models. It is the base
   crate and depends on no other workspace crate.
 - `hardviz/core/persistence/` (`hardviz-persistence`): SQLite and native
@@ -19,16 +20,15 @@ crates:
 - `hardviz/mcp/` (`hardviz-mcp`): the local MCP server and the HardvizAPI query
   types ([ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md)). It depends
   on no other workspace crate. Nothing depends on it yet.
-- `hardviz/app/` (`hardware_visualizer`): Tauri app boundary, commands, App-side
-  services, event adapters, UI-only settings, lifecycle, plugins, and Tauri
-  runtime wiring.
-- `hardviz/gpui/` (`hardviz-gpui`): the interface rebuilt with GPUI. It calls
-  the Core crates directly, does not depend on the App, and is not shipped yet.
+- `hardviz/gpui/` (`hardviz-gpui`): the App: screens, App-owned settings,
+  lifecycle, tray and updates, built with GPUI
+  ([ADR 0038](../adr/0038-replace-tauri-and-react-with-gpui.md)). It calls the
+  Core crates directly, in the same process.
 
 [ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md) splits a part
 of Core into a feature crate at `hardviz/core/<name>/` only when its
 dependencies, privilege or process differ from the rest. "Core" names every
-Tauri-independent crate under `hardviz/core/`.
+crate under `hardviz/core/`.
 
 Use this document together with:
 
@@ -37,7 +37,6 @@ Use this document together with:
 - [`hardviz/core/component-setup/README.md`](../../hardviz/core/component-setup/README.md)
 - [`hardviz/core/product-analytics/README.md`](../../hardviz/core/product-analytics/README.md)
 - [`hardviz/mcp/README.md`](../../hardviz/mcp/README.md)
-- [`hardviz/app/README.md`](https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/hardviz/app/README.md)
 - [`hardviz/gpui/README.md`](../../hardviz/gpui/README.md)
 
 ## High-Level Flow
@@ -45,10 +44,9 @@ Use this document together with:
 The main dependency direction is:
 
 ```text
-Frontend
-  -> Tauri commands (`hardviz/app/src/commands`)
-  -> App services / Core APIs (`hardviz/app/src/services`, `hardviz_core::*`,
-     `hardviz_persistence::*`)
+Screens (`hardviz/gpui/src/views`)
+  -> `Backend` (`hardviz/gpui/src/backend`)
+  -> Core APIs (`hardviz_core::*`, `hardviz_persistence::*`)
   -> Core collector / platform (`hardviz/core/src/*`) and persistence
      (`hardviz/core/persistence/src/*`)
   -> Core's database dispatch boundary (`database/dispatch.rs`)
@@ -60,9 +58,8 @@ Realtime sensor updates use a separate event flow:
 ```text
 Core collector
   -> `hardviz_core::event_bus::EventBus`
-  -> App adapters (`hardviz/app/src/adapters`)
-  -> Tauri events
-  -> Frontend listeners
+  -> `Live`, the current readings of the App (`hardviz/gpui/src/monitoring/live.rs`)
+  -> the screens and the tray, which observe it
 ```
 
 ## Workspace Layout
@@ -84,27 +81,13 @@ hardviz/core/persistence/src/
 ├── database/              # Dispatch boundary, SQLite and native DuckDB access
 └── *.rs                   # Archive, preflight, cleanup, storage health and
                            # cooling rollup workers and queries
-
-hardviz/app/src/
-├── adapters/              # Core EventBus subscribers -> Tauri event/tray output
-├── app/                   # App startup helpers
-├── commands/              # Tauri command handlers and tauri-specta bindings
-├── database/              # Ordered schema migration definitions and DB paths
-├── enums/                 # App-side enums exposed at the Tauri boundary
-├── identity/              # App identifier, product name, version and data directory
-├── lifecycle.rs           # Window close / second instance / run event handling
-├── models/                # App-side DTOs with specta/tauri-specta types
-├── services/              # App-side business logic and Core API wrappers
-├── tray/                  # Tray widget UI/runtime code
-├── utils/                 # Domain-neutral helpers (color, logger setup)
-└── workers/               # Handles for background controllers/adapters
 ```
 
 ## Crate Responsibilities
 
 ### `hardviz-core` (`hardviz/core/`)
 
-Core owns code that does not need a Tauri context:
+Core owns code that does not need an interface:
 
 - sampling CPU, memory, GPU, process, and related hardware metrics;
 - keeping realtime history in `collector::HistoryStore`;
@@ -114,17 +97,16 @@ Core owns code that does not need a Tauri context:
 - reading settings that affect Core behavior, and merging them into the
   document the App writes.
 
-Core must not depend on Tauri. This boundary is enforced by
-`hardviz/core/Cargo.toml`: adding `tauri` there is a design violation. It must
-not depend on a feature crate under `hardviz/core/` either.
+Core must not depend on GPUI or another interface toolkit: adding one to
+`hardviz/core/Cargo.toml` is a design violation. It must not depend on a feature
+crate under `hardviz/core/` either.
 
 ### `hardviz-persistence` (`hardviz/core/persistence/`)
 
-Persistence owns the code that stores and reads history without a Tauri
-context: the SQLite pool and migration execution, the native DuckDB runtime,
-the dispatch boundary, and the Hardware Archive, Storage Health Record and
-cooling rollup workers and queries. The same no-Tauri rule applies to its
-manifest.
+Persistence owns the code that stores and reads history: the SQLite pool and
+migration execution, the native DuckDB runtime, the dispatch boundary, and the
+Hardware Archive, Storage Health Record and cooling rollup workers and queries.
+The same rule about interface toolkits applies to its manifest.
 
 ### `hardviz-component-setup` (`hardviz/core/component-setup/`)
 
@@ -140,25 +122,23 @@ same catalog. Only the App depends on this crate, so the download stack
 
 Product Analytics ([ADR 0028](../adr/0028-opt-in-product-analytics.md)) records
 nothing without consent. This crate holds the consent rules, the vocabulary of
-events and flags, the daily counters and State Flags, the sealed batches and
-the upload. Each interface of the product supplies its settings and
-hardware facts through the ports of `AnalyticsService`. The upload stack
-(`reqwest`, `rustls`) stays out of the sensor service.
+events and flags, the daily counters and State Flags, the sealed batches and the
+upload. The App supplies its settings and hardware facts through the ports of
+`AnalyticsService`. The upload stack (`reqwest`, `rustls`) stays out of the
+sensor service.
 
-### `hardware_visualizer` (`hardviz/app/`)
+### `hardviz-gpui` (`hardviz/gpui/`)
 
-The App crate owns code that needs Tauri, frontend bindings, or UI-level state:
+The App crate owns what the user sees and how the process lives. Its
+[README](../../hardviz/gpui/README.md) describes each screen and lists its
+folders. It is responsible for:
 
-- registering Tauri commands and generating TypeScript bindings through
-  `tauri-specta`;
-- holding Tauri `State`, `AppHandle`, windows, plugins, and lifecycle hooks;
-- converting Core events into frontend-visible Tauri events;
-- applying presentation settings at the App boundary, such as temperature unit
-  conversion;
-- owning UI-only settings such as theme, language, graph display options,
-  background image choices, tray widget settings, and close-to-tray behavior;
-- defining the ordered SQL migration set supplied to Core at startup;
-- holding worker/controller handles so shutdown can terminate background work.
+- starting Core, holding its controllers, and ending them at shutdown;
+- turning Core facts into text, units and drawings;
+- the settings that only the interface uses, such as theme, language, panels,
+  the background picture, the tray and what closing the window does;
+- starting with the system, as administrator, and as the only instance;
+- looking for updates and installing them.
 
 When Close to Tray is enabled, closing the main window and exiting the process
 are different lifecycle events. Code that starts, stops, flushes, or cleans up
@@ -176,62 +156,41 @@ partial monitoring and never automatically elevates the app. See
 
 Elevated Startup Mode remains an explicit App-owned preference for existing
 users and other privileged capabilities. When enabled, it restarts the whole
-Tauri process elevated. Installing the sensor service does not change it;
-The existing Settings startup toggle controls normal startup, applied on the next
-normal launch. Core is a library, so it cannot change a process token merely
+process elevated. Installing the sensor service does not change it.
+The toggle in Settings controls normal startup, applied on the next normal
+launch. Core is a library, so it cannot change a process token merely
 by moving work onto a thread.
 
 On Windows, process startup claims a same-user, session-local Open event before
 reading settings or opening a database. Another launch signals that event and
-exits. After Tauri setup, the resident App listens and routes the signal through
-`restore_main_window`, which also serves the tray Open action. This early
-check keeps a second process out of the database startup path and permits a
-normal-integrity launcher to reopen an elevated resident without another UAC
-prompt. The existing single-instance plugin remains for older binaries; see
-[ADR 0007](../adr/0007-elevated-startup-mode.md) for the compatibility limit.
+exits. The resident App listens and opens its window, as the Open item of the
+tray does. This early check keeps a second process out of the database startup
+path and permits a normal-integrity launcher to reopen an elevated resident
+without another UAC prompt. macOS and Linux do the same with a socket and a name
+on the session bus (`hardviz/gpui/src/startup/instance/`). See
+[ADR 0007](../adr/0007-elevated-startup-mode.md).
 
 ## Layer Responsibilities
 
-### Commands (`hardviz/app/src/commands/`)
+### Screens (`hardviz/gpui/src/views/`)
 
-Commands are the frontend-facing IPC boundary.
+Screens read and change what the user sees. They ask `Backend` for data and
+never call a provider, a database or an OS API for hardware themselves. A read
+runs on the Tokio runtime and returns a `Fetch`. Reads that ask for it also end
+when the screen drops the `Fetch`; the others run to their end.
 
-Responsibilities:
+### `Backend` (`hardviz/gpui/src/backend/`)
 
-- validate and normalize command inputs;
-- call App services or Core APIs;
-- return frontend-friendly DTOs and errors;
-- participate in `tauri-specta` command collection for generated TypeScript
-  bindings.
+`Backend` is the one place where the App calls Core:
 
-Commands should not contain sensor collection logic, OS access, long-running
-worker logic, or database schema decisions.
+- `machine.rs` starts the collector, the archive and the other workers, and
+  reads this machine;
+- `database.rs` reads the recorded history;
+- `demo.rs` generates a fictional machine for `--demo` and the tests;
+- `analytics.rs` and `sensors.rs` connect Product Analytics, the sensor service
+  and External Component Setup.
 
-### App Services (`hardviz/app/src/services/`)
-
-App services coordinate command-level use cases.
-
-Responsibilities:
-
-- wrap Tauri plugins or App-only state;
-- call Core APIs where hardware data or persisted Core behavior is needed;
-- keep Tauri-specific DTO conversion out of Core;
-- handle UI-owned settings and presentation behavior.
-- contain a mix of thin Core wrappers and App-owned services. See
-  [`hardviz/app/README.md`](https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/hardviz/app/README.md) for App crate details.
-
-### App Adapters (`hardviz/app/src/adapters/`)
-
-Adapters subscribe to Core outputs and translate them into App outputs.
-
-Known adapters:
-
-- `window.rs`: receives `MetricsSnapshot` from `EventBus`, converts it into
-  `HardwareMonitorUpdate`, applies the user's temperature unit, and emits the
-  Tauri event.
-- `tray.rs`: subscribes to the same Core event bus for tray-related output.
-
-Core should publish data; adapters decide how that data is exposed to Tauri.
+It contains no sensor collection and no schema decisions.
 
 ### Core Collector (`hardviz/core/src/collector/`)
 
@@ -244,7 +203,7 @@ Responsibilities:
 - publish snapshots through `EventBus`;
 - run under a Tokio runtime handle supplied by the App crate.
 
-The collector does not emit Tauri events directly.
+The collector knows nothing of the screens that show its snapshots.
 
 ### Core Platform (`hardviz/core/src/platform/`)
 
@@ -272,7 +231,7 @@ Windows sensor providers that depend on external runtime components, such as
 PawnIO and its CPU-specific module blobs, are documented in
 [`windows-sensor-external-components.md`](windows-sensor-external-components.md).
 
-### Persistence (`hardviz/core/persistence/`, `hardviz/app/src/database/`)
+### Persistence (`hardviz/core/persistence/`)
 
 This section describes the current persistence implementation, which now runs
 against one of two engines behind a single dispatch boundary.
@@ -392,8 +351,8 @@ Startup flow:
 ### Converting an existing SQLite archive to native
 
 Converting an existing SQLite-backed install to the native database is driven
-by an App-owned lifecycle owner (`hardviz/app/src/app/native_conversion.rs`,
-on `main`) and is never started automatically; it begins only when the user
+by an App-owned lifecycle owner of 1.x (`hardviz/app/src/app/native_conversion.rs`
+on `v1.x`) and is never started automatically; it begins only when the user
 starts it through its Tauri commands (#2136). While SQLite is authoritative, a
 dialog after each app update, and a week after the last answer, announces that a
 later 1.x release will require the conversion and states the free space it needs
@@ -538,8 +497,8 @@ handle of the device (`SwitchBot Meter (a1b2)`), so a change of device starts
 a visibly separate archive series instead of continuing an existing one.
 Turning the setting off clears the choice.
 
-The ambient registry is built once, in `setup_environmental_sensors`
-(`hardviz/app/src/lib.rs`), inside the `hardware_archive.enabled` branch: ambient
+The ambient registry is built once, when the App starts Core
+(`hardviz/gpui/src/backend/machine.rs`), and only while the archive is on: ambient
 readings ride the archive's one-minute tick, so with the archive off there is
 nowhere for a reading to go. Registration is gated on the Core-owned
 `environmentalSensors.switchbotMeterEnabled` preference, which defaults to
@@ -705,7 +664,7 @@ archive cycle that records a process looks up its path
 it only when it changed. The path describes a name, not a process record: the
 Process identity ADR 0019 keeps is unchanged, and programs that share a name
 share a path. It can contain the user name, so it stays in the local database
-and is never logged or sent to the frontend, which receives only the icon. The
+and is never logged or passed to the screens, which receive only the icon. The
 startup expiry pass deletes a path once `PROCESS_STATS` holds no record of its
 name. The App reads the icon from the file when the Activity tab asks, so a
 program that was uninstalled falls back to the generic icon.
@@ -1091,40 +1050,38 @@ Settings are split by consumer:
 
 - Core settings affect sampling, persistence, retention, or other Core behavior.
 - App settings affect UI presentation, language/theme, graph options, tray
-  behavior, window behavior, process launch behavior, and Tauri-only features.
+  behavior, window behavior, and process launch behavior.
 - Both sides share a single top-level `settings.json` object. Core deserializes
   only Core-owned keys and ignores App-owned keys; App deserializes App-owned
   keys and preserves existing unknown keys when writing.
 - Settings writes must merge into the existing JSON object so the writer does
   not drop keys owned by the other crate.
-- The App owns the only read-merge-replace of `settings.json`
-  (`settings_service::update_settings_file`). Core exposes its merge rules as
-  pure functions on the JSON object and never writes the file, so one lock
-  covers both owners' writes (#2538).
+- The App is the only writer of `settings.json`
+  (`hardviz/gpui/src/saved/settings.rs`). Core exposes its merge rules as pure
+  functions on the JSON object and never writes the file, so one lock covers
+  both owners' writes (#2538).
 
 When adding a setting:
 
 1. Decide whether Core or App consumes the value.
-2. Persist user-facing preferences through the Rust settings service and typed
-   Tauri commands.
-3. Do not write user-facing application preferences directly from the frontend
-   through Tauri Store.
-4. Regenerate `hardviz/frontend/src/rspc/bindings.ts` by running `npm run tauri:dev` when command
-   types change.
+2. Persist user-facing preferences in `settings.json`. What the user did not
+   choose as a setting, such as the open screen, goes to `store.json`
+   (`hardviz/gpui/src/saved/view_state.rs`).
 
 ## Design Rules
 
-1. **Core has no Tauri dependency.** No `tauri` crate and no `use tauri::*`
-   under `hardviz/core/`.
-2. **Commands stay thin.** Put business logic in App services or Core.
-3. **Core publishes snapshots, App emits events.** `window.emit(...)` belongs in
-   App adapters, not in Core.
+1. **Core has no interface dependency.** No crate under `hardviz/core/` depends
+   on GPUI, `tauri` or `specta`.
+2. **Screens stay thin.** Put what needs no window into functions of its own, or
+   into Core.
+3. **Core publishes snapshots, the App shows them.** Core never calls into the
+   App.
 4. **Use `PlatformFactory` for platform access.** Do not instantiate OS platform
-   implementations directly from App command code.
+   implementations directly from the App.
 5. **Presentation stays in App.** Core stores raw values; UI-specific conversion
    happens at the App boundary.
-6. **Generated bindings are not edited by hand.** Update Rust commands and
-   regenerate `hardviz/frontend/src/rspc/bindings.ts`.
+6. **One owner of Core in the App.** Only `hardviz/gpui/src/backend/` starts Core
+   and reads from it.
 7. **Respect settings ownership.** Core-owned and App-owned settings may share
    the same file, but each side should preserve the other side's keys.
 8. **One sampling owner per stateful fact.** A reading computed as a delta
@@ -1141,13 +1098,12 @@ When adding a setting:
 
 ## Common Change Paths
 
-### Add a New Frontend-Callable Backend Command
+### Add a Read for a Screen
 
-1. Add or update the App service in `hardviz/app/src/services/`.
-2. Add the command handler in `hardviz/app/src/commands/`.
-3. Register the command in `collect_commands![...]` in `hardviz/app/src/lib.rs`.
-4. Run `npm run tauri:dev` to regenerate TypeScript bindings.
-5. Use the generated binding from frontend code.
+1. Add a method to `Backend` in `hardviz/gpui/src/backend/mod.rs`.
+2. Read from Core in `machine.rs` or `database.rs`.
+3. Return generated data for it in `demo.rs`, so that `--demo` and the tests of
+   the screens have it too.
 
 ### Add a New Hardware Data Source
 
@@ -1158,16 +1114,16 @@ When adding a setting:
 4. Surface the data through Core models and collector snapshots if it is
    realtime, or if a background consumer needs a fact the collector samples
    statefully (Design Rule 8).
-5. Translate Core data to App DTOs in `hardviz/app/src/adapters/` or App services.
+5. Show it where the readings are shown, through `Live` or a read of `Backend`.
 
 Missing or unsupported sensor data should be treated as best-effort where the
-existing command/service contract allows it: prefer partial results, `None`, or
+existing contract allows it: prefer partial results, `None`, or
 empty lists over failing an aggregate response. Check the target service before
-choosing the fallback shape, because some commands still return an error for
+choosing the fallback shape, because some reads still return an error for
 platform initialization or required provider failures.
 
 For vendor- or OS-dependent metrics, absence is usually a data-availability
-condition rather than a fault. Preserve the distinction in new models and DTOs:
+condition rather than a fault. Preserve the distinction in new models:
 use nullable fields for unavailable per-metric values, keep source information
 when it helps explain partial support, and avoid converting a partially
 available device into an all-or-nothing failure unless the caller cannot
@@ -1184,14 +1140,13 @@ Core candidates should describe stable facts such as component, usage,
 reason-kind, missing important signals, and optional diagnostic detail. App owns
 the user-facing policy: it checks `externalComponentGuidance.acknowledgedKeys`
 in `settings.json`, applies session deferrals, maps guidance keys to detail
-URLs, and persists acknowledgements through typed settings commands. The
-frontend owns relevance to the current view; commands do not receive screen
-names.
+URLs, and persists acknowledgements in its settings. The screen decides whether
+a candidate matters to it.
 
 The initial candidate shape should stay minimal: a stable guidance key,
 component, usage, reason kind, missing signal names, optional affected device
 count, and optional diagnostic detail. Raw provider errors can be carried as
-diagnostic detail for logs or expandable UI, but translated user-facing copy
+diagnostic detail for logs or the interface, but translated user-facing copy
 should be driven by component, usage, and reason kind.
 
 The current scope covers PawnIO for Windows CPU package temperature and
@@ -1208,36 +1163,28 @@ also cover the inverse path where the optional component is unavailable but
 fallback collection provides the user-visible data, so no guidance candidate is
 produced.
 
-Sensor candidates travel with the current `HardwareMonitorUpdate` event.
-The window adapter applies App-owned acknowledged/session-deferred suppression
-without changing Core-produced keys. The frontend retains only the stable key,
-component and usage used by a single nonmodal sensor notice. Recovery sends an
-empty candidate list, clearing the collection-gap notice. Core withholds the
-candidate for the first 90 seconds of a failure on a path that has already answered,
-because a lost bus wait or a dropped service connection recovers by itself; a
-path that never answered produces it at once. There is no separate
-sensor-guidance query, service-status poll or startup display state machine.
-Settings owns explicit service status and repair. Release notes and the existing
-elevated-startup setting explain the privilege change; an enabled preference
-alone does not produce a sensor migration notice. See ADR 0029.
+Sensor candidates travel with each `MetricsSnapshot`, and Performance shows them
+in one notice (`hardviz/gpui/src/views/banners.rs`). Recovery sends an empty
+candidate list, which removes the notice. Core withholds the candidate for the
+first 90 seconds of a failure on a path that has already answered, because a
+lost bus wait or a dropped service connection recovers by itself; a path that
+never answered produces it at once. There is no separate query for guidance and
+no polling of the service status. Settings owns explicit service status and
+repair. See ADR 0029.
 
-Storage Health candidates remain session-held by stable key because collection
-is infrequent. Repeated detections replace the candidate rather than growing a
-queue. Dashboard requests them through a typed command and presents them one at
-a time in its existing dialog. Both paths share the same suppression policy.
-Acknowledgement records the unchanged guidance key in App-owned settings.
+Storage Health candidates are shown where the drives are, on System
+Specifications.
 
-The frontend's "later" action should suppress the same guidance key only for
-the current app session. It must not write an acknowledgement to settings, so a
-future app session can show the guidance again if the same collection gap still
-exists.
+Hiding a notice until the next start must not write an acknowledgement to the
+settings, so that a later start can show it again while the gap still exists.
+Hiding it for good records the unchanged guidance key.
 
 ### Add or Change Persisted Data
 
-1. Keep the App-owned ordered SQLite migration definitions in
-   `hardviz/app/src/database/`.
-2. Keep Tauri-independent persistence code in `hardviz/core/persistence/src/`,
-   with database access under its `database/` module.
+1. Do not add a SQLite migration. The ordered definitions belong to 1.x, and
+   `hardviz/core/persistence/tests/sqlite_migrations/` keeps a copy for the tests.
+2. Keep persistence code in `hardviz/core/persistence/src/`, with database access
+   under its `database/` module.
 3. Update startup compatibility checks if schema compatibility changes.
 4. Add tests for migration or preflight behavior where practical.
 5. A new family is native-only (ADR 0030): append one step to `UPGRADES` in
@@ -1249,12 +1196,12 @@ exists.
 
 ## Testing
 
-Use the root Cargo aliases for CI parity:
+Use the root Cargo aliases for the whole workspace:
 
 ```bash
-cargo tauri-fmt
-cargo tauri-lint
-cargo tauri-test
+cargo fmt --all
+cargo ws-lint
+cargo ws-test
 ```
 
 For Core-only checks:
@@ -1268,27 +1215,24 @@ cargo nextest run -p hardviz-core -p hardviz-persistence
 `--features` flag is needed; pass `--no-default-features` to build the
 SQLite-only fallback kept until ADR 0025 removes it in v2.0.0.
 
-`test-core`, `test-persistence` and `test-tauri` in CI use cargo-nextest with
+`test-core`, `test-persistence` and `test-gpui` in CI use cargo-nextest with
 the `ci` profile from `.config/nextest.toml`, which runs every test in its own
 process so the DuckDB integration binaries run in parallel. `test-persistence`
 runs the `hardviz-persistence` tests in a job of their own; see that crate's
-README for when a pull request runs it. The `cargo tauri-test` alias uses nextest
+README for when a pull request runs it. The `cargo ws-test` alias uses nextest
 too. Plain `cargo test -p <crate>` runs the tests of each binary inside one
 shared process, so it is slower for the DuckDB binaries and does not give the
 per-test process isolation CI relies on; use nextest for results that match CI.
 See [`hardviz/core/persistence/README.md`](../../hardviz/core/persistence/README.md#build--test).
 
-Frontend and TypeScript checks are run from the repository root:
+Scripts, workflows and Markdown are checked from the repository root:
 
 ```bash
 npm run lint
-npm test
 ```
 
 Test placement follows the ownership boundary:
 
 - Core pure/helper tests should live near the Core module they exercise.
-- App command/service tests should live either next to the module or under
-  `hardviz/app/src/_tests/` when they need shared App test setup.
-- Frontend tests should stay co-located under `hardviz/frontend/src/**` with the component,
-  hook, or feature they cover.
+- Rules of the App that need no window have a test beside them. What the user
+  does on a screen is tested in `hardviz/gpui/src/views/tests/`.

@@ -42,7 +42,7 @@ availability and validity distinctions defined by the target domain; for
 example, sensor availability, fan activity/validity, and storage freshness are
 different models rather than one universal status enum. Never turn a missing
 reading into zero, healthy, disconnected, or a whole-device failure without
-evidence. In the frontend, a failed read is likewise its own state: never
+evidence. In the interface, a failed read is likewise its own state: never
 render a fetch failure as an empty chart or panel.
 
 For vendor- and OS-dependent metrics, return the values that are available and
@@ -134,16 +134,17 @@ proposed Storage Health specialization in
 
 ### DP-07: Make ownership follow runtime dependencies
 
-Core owns Tauri-independent facts and behavior: collection, platform access,
-raw models, persistence, and Core-consumed settings. The App crate owns Tauri
-lifecycle, IPC, wire DTOs, presentation conversion, plugins, and App-owned
-settings. The frontend owns interaction and view state.
+Core owns facts and behavior that need no interface: collection, platform
+access, raw models, persistence, and Core-consumed settings. The App crate owns
+the lifecycle of the process, presentation conversion, interaction, view state,
+and App-owned settings.
 
-Core publishes data through its EventBus; App adapters decide how to expose it
-to Tauri. Commands stay thin. OS-specific access remains behind Core platform
-traits, the PlatformFactory, and providers.
+Core publishes data through its EventBus, and the App decides how to show it.
+OS-specific access to hardware remains behind Core platform traits, the
+PlatformFactory, and providers.
 
-See [ADR 0002](adr/0002-core-app-split.md) and
+See [ADR 0002](adr/0002-core-app-split.md),
+[ADR 0038](adr/0038-replace-tauri-and-react-with-gpui.md) and
 [Backend Architecture](architecture/backend.md).
 
 ### DP-08: Keep language and boundaries explicit
@@ -152,13 +153,11 @@ Name user concepts by their product meaning, not by the provider that happens
 to implement them. `CONTEXT.md` owns vocabulary, ADRs own specific decisions,
 and architecture documents own the current structural explanation.
 
-Use typed IPC and generated boundaries. Do not hand-edit generated TypeScript
-bindings or generated App DTOs. Change the owning Rust model or command,
-regenerate, and preserve unknown settings keys owned by the other crate.
+Pass typed values between crates and processes, and preserve unknown settings
+keys owned by the other crate.
 
-See [Product Vocabulary](../CONTEXT.md),
-[ADR 0005](adr/0005-storage-health-naming.md), and
-[ADR 0009](adr/0009-generated-app-hardware-dtos.md).
+See [Product Vocabulary](../CONTEXT.md) and
+[ADR 0005](adr/0005-storage-health-naming.md).
 
 ### DP-09: Match evidence to the claim
 
@@ -166,9 +165,10 @@ Use the narrowest evidence that can support the scoped claim when inspected:
 
 - code inspection identifies a possible path;
 - a unit or integration test proves a contract in its test environment;
-- runtime logs and SQLite rows support scoped runtime/persistence claims;
-- web/mock E2E supports deterministic frontend behavior;
-- native E2E supports Tauri integration, not every hardware provider;
+- runtime logs and database rows support scoped runtime/persistence claims;
+- a screen test on generated data supports the behavior of the interface;
+- the start test supports opening, recording and reading on that system, not
+  every hardware provider;
 - a rendered screenshot supports only the inspected frame and environment;
 - measured job timings and performance harnesses support performance claims.
 
@@ -176,7 +176,7 @@ For CI failures, inspect the failing leaf job and its exact error before
 changing code. Treat chat memory, handoff notes, aggregate checks, and stale
 checkouts as leads, not proof.
 
-See [E2E Capture Harness](development/e2e-captures.md) and
+See [the tests of the app](../hardviz/gpui/README.md#test) and
 [AI Learning Records](agents/lessons/README.md).
 
 ### DP-10: Deliver one coherent product claim at a time

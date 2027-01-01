@@ -1,9 +1,9 @@
 # HardwareVisualizer on GPUI
 
 The HardwareVisualizer interface rebuilt with [GPUI](https://www.gpui.rs/), running
-`hardviz-core` in the same process instead of behind Tauri and a WebView. It is not shipped yet.
-[#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303) lists what is missing before it
-replaces the Tauri interface in v2.0.0.
+`hardviz-core` in the same process. It replaces the Tauri and React interface of 1.x in v2.0.0
+([ADR 0038](../../docs/adr/0038-replace-tauri-and-react-with-gpui.md)), and
+[#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303) lists what is missing before that.
 
 ## Run
 
@@ -12,8 +12,8 @@ cargo run -p hardviz-gpui                        # this machine, development dat
 cargo run -p hardviz-gpui --release -- --demo    # generated data, nothing is read or saved
 ```
 
-The first build takes several minutes, mostly DuckDB. On Ubuntu it needs `libx11-xcb-dev` and
-`libxkbcommon-x11-dev` besides the packages Tauri needs.
+The first build takes several minutes, mostly DuckDB. [CONTRIBUTING](../../CONTRIBUTING.md#setup)
+lists the libraries it needs on Ubuntu.
 
 It was developed on Windows. On virtual machines it also ran on macOS 26 (Apple Silicon), Ubuntu
 22.04 and Ubuntu 24.04. On Ubuntu 22.04 with X11 and no GPU driver the window stays black; start it
@@ -59,7 +59,7 @@ that protection off.
 
 A release build uses the settings and the history of the installed HardwareVisualizer. When that app
 is running, starting this one only brings its window forward. A debug build uses the
-`HardwareVisualizerDev` folder, which it shares with `cargo tauri dev`.
+`HardwareVisualizerDev` folder, as a development build of 1.x does.
 
 When the history format of `main` is newer than that of the installed app, a release build upgrades the
 history, and the installed app can no longer open it. The history from before stays beside it as

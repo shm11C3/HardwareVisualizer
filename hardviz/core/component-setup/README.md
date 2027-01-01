@@ -1,6 +1,6 @@
 # hardviz-component-setup
 
-Tauri-independent External Component Setup crate for HardwareVisualizer.
+The External Component Setup crate of HardwareVisualizer.
 
 `hardviz-component-setup` (library name `hardviz_component_setup`) reads the
 installed state of an optional external component and runs its setup plan:
@@ -24,7 +24,7 @@ because only a setup run needs `reqwest`, `rustls` and `zip`.
   not contain the download code ADR 0029 forbids it to run.
 
 The [`hardviz/core/AGENTS.md`](../AGENTS.md) rules apply here too: no
-`tauri`, `specta` or `tauri-specta` dependency.
+dependency on GPUI or another interface toolkit.
 
 ## Design rules
 

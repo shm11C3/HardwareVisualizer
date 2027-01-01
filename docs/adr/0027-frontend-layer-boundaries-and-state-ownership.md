@@ -27,7 +27,7 @@ Review still has to check the parts lint cannot see:
   `src/lib/tauriStore.ts`.
 
 Implementation detail and the rule-to-lint mapping live in
-[`docs/design/frontend-architecture.md`](../design/frontend-architecture.md).
+[`docs/design/frontend-architecture.md`](https://github.com/shm11C3/HardwareVisualizer/blob/v1.x/docs/design/frontend-architecture.md).
 
 ## Context
 

@@ -126,7 +126,7 @@ spec being ready does not make a chip decode spec ready.
 
 `CONTRIBUTING.md` lists the development commands. Run the focused checks in
 the scoped `AGENTS.md` first, then the workspace checks (`npm run lint:ci`,
-`cargo tauri-test`) when the blast radius requires them.
+`cargo ws-test`) when the blast radius requires them.
 
 ## Communication And Git
 
