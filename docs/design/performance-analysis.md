@@ -408,6 +408,107 @@ known cause is among those it names, so report how many it names too.
 - Whether these rules hold on other GPUs and with Direct3D 12, Vulkan and OpenGL.
   PresentMon has less information about the last two
 
+## Analysis logic for the benchmark goal (proposed)
+
+This section covers a second Analysis Goal: why a benchmark score is lower than
+that of a comparable run. Nothing here is implemented. It uses the same
+judgements and certainty levels as the frame rate goal. The differences are below.
+
+A frame rate has a target. A score has none, and a benchmark is built to keep its
+device busy, so "the CPU was busy" explains nothing. One score alone therefore cannot
+be called low. The question needs **a reference**: earlier runs of the same test on
+the same PC. Without one, the result shows the score and the observations, and names
+no cause.
+
+The rules below need a score that is a rate, where higher is better. A completion time
+is first turned into one by dividing 1 by it. A result of another kind, such as a
+latency, is shown and compared, but not split.
+
+### From score to answer
+
+1. **Check that the runs can be compared.** The benchmark, its version, the test,
+   its settings, the selected device and the unit must be the same. If one differs or
+   is unknown, say which, and do not compare the scores.
+2. **Check the difference against the run variability.** This needs repeated runs of
+   both sides. Compare a typical score of each side, such as the median:
+   - There is a difference to explain only when it is larger than the usual difference
+     between runs of the same side, and the runs are enough to show that it is not chance.
+   - When the runs are enough to show that it is not larger, the answer is "no measurable
+     difference", and there is no cause to explain.
+   - Otherwise, the answer is indeterminate.
+3. **Split the difference** into the two values below.
+4. **Judge each hypothesis** and give the certainty level, as for the frame rate goal.
+   "Confirmed" still needs repeated runs with one change that the user made.
+
+### Two values separate the causes of a lower CPU score
+
+- **CPU time received:** how many logical processors the benchmark occupied on average.
+- **Work per unit of CPU time:** the score divided by that number.
+
+A [measurement with a known cause](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8250019031)
+showed the split with 7-Zip on one PC:
+
+| Imposed cause         | Score | CPU time received | Work per unit of CPU time | CPU clock |
+| --------------------- | ----- | ----------------- | ------------------------- | --------- |
+| A competing program   | -59%  | -61%              | +7%                       | No change |
+| A lower maximum clock | -37%  | -5%               | -34%                      | -39%      |
+
+Total CPU usage separated neither from a normal run in a useful way: it was slightly
+higher with the competing program, and the same with the lower clock.
+
+### Benchmark hypotheses
+
+| Hypothesis                       | Needs                                                                                                                            | Evidence against it                                                                                             | Easily confused with                                                                   | Experiment                                |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------- |
+| **Other programs took CPU time** | Clearly less CPU time received, and on the processors that the benchmark could use, clearly more CPU time used by other programs | None yet. Free time during the run leaves this undecided, because competition can happen in only one part of it | A benchmark that ran less in parallel, with fewer or blocked threads                   | Close the program that used the CPU time  |
+| **Lower CPU clock**              | Clearly less work per unit of CPU time, and a clearly lower clock while the test ran                                             | The same clock in both runs                                                                                     | Slower memory, other programs that use the memory, or threads that ran on slower cores | Depends on the reason for the lower clock |
+
+- **For now, one comparison gives at most "possible".** The answer names the easily
+  confused causes. "Likely" needs a way to rule them out, and none has been tested. The
+  same number of threads does not show that none was blocked, and the same memory speed
+  does not show that no other program used the memory.
+- **Competition is judged on the processors that the benchmark could use.** Their busy
+  time minus the CPU time of the benchmark is what the rest of the system used there.
+  When it is not known, this hypothesis is undecided.
+- **A lower clock is not yet a reason.** A power plan, a power limit and a temperature
+  limit all lower it. The reason is named only when a signal identifies it.
+  Otherwise the answer is "a lower CPU clock, reason unknown".
+- **Windows reports a performance limit flag.** It was set in every run with a lower
+  maximum in the power plan, and in no normal run. What it reports for a power or
+  temperature limit is not known, so it does not name the reason.
+- **When neither value explains the difference**, the answer is indeterminate.
+- **Device-wide values describe the PC, not the benchmark.** The clock and the limit
+  flag count only for the time when the test ran.
+
+### What a benchmark run must keep
+
+- The benchmark, its version, the test, its settings, the device, the score, its
+  unit, whether higher or lower is better, and whether the score was read from the
+  program or entered by the user
+- The start and end of the scored part. When the program does not report them, the user
+  marks them. They are never guessed from the load, because preparation also loads the
+  CPU
+- The number of threads, which processors the benchmark could use, and how much of
+  its CPU time it spent on each kind of core
+- The busy time of each processor over the scored part
+- The memory speed
+- The CPU time of the benchmark and of other programs, the CPU clock and the limit
+  flag over that time
+
+### Open questions for benchmarks
+
+- How many repeated runs are enough, and which statistical method decides it. One [Cinebench CPU test](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8257901000) took
+  five minutes, so repeats cost the user real time
+- How to keep a slow drift, such as a warming PC, from looking like an
+  effect
+- How to rule out the easily confused causes, so that an answer can be "likely". This
+  needs measurements that tell a thread waiting for a processor from a blocked one, and
+  slower memory from a lower clock
+- Which signal identifies a power or temperature limit of the CPU
+- The hypotheses for GPU and storage benchmarks. They have not been measured
+- Whether the split holds for other benchmarks, and on CPUs that mix fast and slow
+  cores. Only 7-Zip on one CPU has been measured with a known cause
+
 ## Windows capture (proposed)
 
 These details implement
