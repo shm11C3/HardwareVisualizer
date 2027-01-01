@@ -72,7 +72,7 @@ impl Default for EventBus {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::models::{GpuClockLimits, GpuClocks, GpuMetric};
+  use crate::models::{GpuClockLimits, GpuClocks, GpuMetric, GpuPower};
 
   fn snapshot(cpu_usage: f32) -> MetricsSnapshot {
     MetricsSnapshot {
@@ -168,6 +168,7 @@ mod tests {
         gpu_cooler_level: Some(50),
         gpu_clocks: GpuClocks::default(),
         gpu_clock_limits: GpuClockLimits::default(),
+        gpu_power: GpuPower::default(),
       }],
       processes: vec![],
       process_gpu_collected_seconds: 0.0,

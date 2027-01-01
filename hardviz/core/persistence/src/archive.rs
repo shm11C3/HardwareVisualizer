@@ -1236,7 +1236,7 @@ impl StatsCalculator {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use hardviz_core::models::GpuClockLimits;
+  use hardviz_core::models::{GpuClockLimits, GpuPower};
 
   pub(super) fn make_snapshot(
     cpu: f32,
@@ -1855,6 +1855,7 @@ mod tests {
         gpu_cooler_level: None,
         gpu_clocks: GpuClocks::default(),
         gpu_clock_limits: GpuClockLimits::default(),
+        gpu_power: GpuPower::default(),
       }],
       processes: vec![],
       process_gpu_collected_seconds: 0.0,
@@ -2449,6 +2450,7 @@ mod tests {
         gpu_cooler_level: None,
         gpu_clocks: GpuClocks::default(),
         gpu_clock_limits: GpuClockLimits::default(),
+        gpu_power: GpuPower::default(),
       }],
       processes: vec![],
       process_gpu_collected_seconds: 0.0,
@@ -2492,6 +2494,7 @@ mod tests {
           gpu_cooler_level: None,
           gpu_clocks: GpuClocks::default(),
           gpu_clock_limits: GpuClockLimits::default(),
+          gpu_power: GpuPower::default(),
         },
         GpuMetric {
           gpu_id: "pdh:instance:adapter-b".into(),
@@ -2503,6 +2506,7 @@ mod tests {
           gpu_cooler_level: None,
           gpu_clocks: GpuClocks::default(),
           gpu_clock_limits: GpuClockLimits::default(),
+          gpu_power: GpuPower::default(),
         },
       ],
       processes: vec![],
@@ -2535,6 +2539,7 @@ mod tests {
         gpu_cooler_level: None,
         gpu_clocks: GpuClocks::default(),
         gpu_clock_limits: GpuClockLimits::default(),
+        gpu_power: GpuPower::default(),
       }],
       processes: vec![],
       process_gpu_collected_seconds: 0.0,
@@ -2577,6 +2582,7 @@ mod tests {
         gpu_cooler_level: None,
         gpu_clocks,
         gpu_clock_limits: GpuClockLimits::default(),
+        gpu_power: GpuPower::default(),
       })
       .collect();
     snapshot
@@ -2802,7 +2808,7 @@ mod tests {
 mod legacy_gpu_name_tests {
   use super::*;
   use crate::database::{dispatch, test_database};
-  use hardviz_core::models::{GpuClockLimits, GpuClocks, GpuMetric};
+  use hardviz_core::models::{GpuClockLimits, GpuClocks, GpuMetric, GpuPower};
 
   // The v1.13.1 name and the v1.13.2 name of an AMD Renoir laptop's GPU,
   // with its live id and the ids sysfs reports for it.
@@ -2886,6 +2892,7 @@ mod legacy_gpu_name_tests {
         gpu_cooler_level: None,
         gpu_clocks: GpuClocks::default(),
         gpu_clock_limits: GpuClockLimits::default(),
+        gpu_power: GpuPower::default(),
       }],
       ..super::tests::make_snapshot(0.0, 0.0, 1)
     }

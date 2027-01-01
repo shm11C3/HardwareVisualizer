@@ -22,7 +22,7 @@ use hardviz_core::{
     ExternalSensorDeviceCollection, ExternalSensorDeviceEnumeration,
     ExternalSensorDeviceKey, ExternalSensorDeviceKind, ExternalSensorDeviceProviderKind,
     ExternalSensorQuantity, ExternalSensorValue, FanSpeedStatus, GpuClockLimitReason,
-    GpuClockLimits, GpuClocks, GpuMetric, MetricsSnapshot, MotherboardFanSpeed,
+    GpuClockLimits, GpuClocks, GpuMetric, GpuPower, MetricsSnapshot, MotherboardFanSpeed,
     MotherboardTemperature, OptionalSensorProviderOutcomes, PowerDraw, Rail,
     SensorSupport, SensorTemperature,
     hardware::{
@@ -282,6 +282,7 @@ fn snapshot(time: i64) -> MetricsSnapshot {
             .into_iter()
             .collect(),
         ),
+        gpu_power: GpuPower::Watts(22. + now.gpu * 1.8),
       },
       GpuMetric {
         gpu_id: "demo:1".into(),
@@ -293,6 +294,7 @@ fn snapshot(time: i64) -> MetricsSnapshot {
         gpu_cooler_level: None,
         gpu_clocks: GpuClocks::UNSUPPORTED,
         gpu_clock_limits: GpuClockLimits::Unsupported,
+        gpu_power: GpuPower::Unsupported,
       },
     ],
     power_draw: PowerDraw {

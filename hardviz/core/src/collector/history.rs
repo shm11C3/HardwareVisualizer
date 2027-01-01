@@ -325,7 +325,7 @@ fn push_history(history: &Arc<Mutex<VecDeque<f32>>>, value: f32) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::models::{GpuClockLimits, GpuClocks, GpuSample};
+  use crate::models::{GpuClockLimits, GpuClocks, GpuPower, GpuSample};
 
   fn store_with(cpu: Vec<f32>, mem: Vec<f32>) -> HistoryStore {
     let s = HistoryStore::new();
@@ -366,6 +366,7 @@ mod tests {
       cooler_level: None,
       clocks: GpuClocks::default(),
       clock_limits: GpuClockLimits::default(),
+      power: GpuPower::default(),
       source: "Test".to_string(),
     }
   }

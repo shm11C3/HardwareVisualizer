@@ -3,7 +3,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use crate::enums::error::PlatformError;
-use crate::models::{self, GpuClockLimits, GpuClocks};
+use crate::models::{self, GpuClockLimits, GpuClocks, GpuPower};
 use crate::providers::drm_sys::{self, GpuVendor};
 use crate::providers::nvml_provider::{self, NvidiaReadings, NvmlNotInstalled};
 use crate::providers::{hwmon, lspci};
@@ -377,11 +377,18 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
   } else {
     None
   };
-  // What an NVIDIA GPU without a reading says about its clock limits.
-  let (mut nvidia_samples, unread_clock_limits) =
+  // What an NVIDIA GPU that NVML did not read says about itself.
+  let (mut nvidia_samples, unread) =
     match tools.nvidia_readings(nvml_addresses, &pci_only).await {
-      Ok(samples) => (samples, GpuClockLimits::Unknown),
-      Err(NvmlNotInstalled) => (HashMap::new(), GpuClockLimits::Unsupported),
+      Ok(samples) => (samples, NvidiaReadings::default()),
+      Err(NvmlNotInstalled) => (
+        HashMap::new(),
+        NvidiaReadings {
+          clock_limits: GpuClockLimits::Unsupported,
+          power: GpuPower::Unsupported,
+          ..NvidiaReadings::default()
+        },
+      ),
     };
 
   for card in &cards {
@@ -396,8 +403,13 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
     let identity = resolve_card_identity(vendor, card_id, lspci_model.as_deref());
     let mut source = identity.live_source;
     let mut dedicated_memory_kb = None;
+    let mut cooler_level = None;
+    let mut power = match vendor {
+      GpuVendor::Nvidia => unread.power,
+      GpuVendor::Amd | GpuVendor::Intel | GpuVendor::Unknown => GpuPower::Unsupported,
+    };
     let (mut clocks, mut clock_limits) = match vendor {
-      GpuVendor::Nvidia => (GpuClocks::default(), unread_clock_limits.clone()),
+      GpuVendor::Nvidia => (unread.clocks, unread.clock_limits.clone()),
       GpuVendor::Amd => (
         amd_clocks.get(&card_id).copied().unwrap_or_default(),
         GpuClockLimits::Unsupported,
@@ -431,6 +443,8 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
           dedicated_memory_kb = readings.dedicated_memory_kb;
           clocks = readings.clocks;
           clock_limits = readings.clock_limits;
+          power = readings.power;
+          cooler_level = readings.cooler_level;
           (readings.usage, readings.temperature)
         } else {
           (None, None)
@@ -447,9 +461,10 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
         usage,
         temperature,
         dedicated_memory_kb,
-        cooler_level: None,
+        cooler_level,
         clocks,
         clock_limits,
+        power,
         source: source.to_string(),
       },
     ));
@@ -462,7 +477,7 @@ async fn sample_gpus_at(sys: &Path, tools: &impl GpuTools) -> Vec<models::GpuSam
   let mut metrics: Vec<_> = metrics.into_iter().map(|(_, sample)| sample).collect();
   metrics.extend(pci_only.into_iter().map(|address| {
     let readings = nvidia_samples.remove(&address);
-    pci_only_nvidia_sample(&address, readings, unread_clock_limits.clone())
+    pci_only_nvidia_sample(&address, readings, unread.clone())
   }));
 
   metrics
@@ -589,22 +604,20 @@ fn pci_only_nvidia_name(address: &str) -> String {
 fn pci_only_nvidia_sample(
   address: &str,
   readings: Option<NvidiaReadings>,
-  unread_clock_limits: GpuClockLimits,
+  unread: NvidiaReadings,
 ) -> models::GpuSample {
   let source = if readings.is_some() { "NVML" } else { "PCI" };
-  let readings = readings.unwrap_or_else(|| NvidiaReadings {
-    clock_limits: unread_clock_limits,
-    ..NvidiaReadings::default()
-  });
+  let readings = readings.unwrap_or(unread);
   models::GpuSample {
     gpu_id: pci_gpu_id(address),
     name: pci_only_nvidia_name(address),
     usage: readings.usage,
     temperature: readings.temperature,
     dedicated_memory_kb: readings.dedicated_memory_kb,
-    cooler_level: None,
+    cooler_level: readings.cooler_level,
     clocks: readings.clocks,
     clock_limits: readings.clock_limits,
+    power: readings.power,
     source: source.into(),
   }
 }
@@ -812,11 +825,14 @@ Device:\tAD107 [GeForce RTX 4060]
             dedicated_memory_kb: Some(1024.0),
             clocks: GpuClocks::from_driver_mhz(Some(1777), Some(7300)),
             clock_limits: GpuClockLimits::Reported(vec![GpuClockLimitReason::PowerLimit]),
+            power: GpuPower::Watts(170.0),
+            cooler_level: Some(0),
           }),
           "0000:41:00.0" => Some(NvidiaReadings {
             temperature: Some(50.0),
             clocks: GpuClocks::from_driver_mhz(Some(1230), None),
             clock_limits: GpuClockLimits::Reported(vec![]),
+            power: GpuPower::Watts(45.0),
             ..NvidiaReadings::default()
           }),
           // Answers for a suspended card too; the entry must not ask.
@@ -986,6 +1002,7 @@ Device:\tAD107 [GeForce RTX 4060]
       cooler_level: None,
       clocks: GpuClocks::UNSUPPORTED,
       clock_limits: GpuClockLimits::Unsupported,
+      power: GpuPower::Unsupported,
       source: source.into(),
     }
   }
@@ -1019,10 +1036,11 @@ Device:\tAD107 [GeForce RTX 4060]
             "DRM (AMD)"
           )
         },
-        // Suspended, so its clocks are unknown rather than unsupported.
+        // Suspended, so its readings are unknown rather than unsupported.
         models::GpuSample {
           clocks: GpuClocks::default(),
           clock_limits: GpuClockLimits::default(),
+          power: GpuPower::Unknown,
           ..sample(
             "pci:0001:01:00.0",
             "NVIDIA GeForce RTX 4060",
@@ -1043,6 +1061,8 @@ Device:\tAD107 [GeForce RTX 4060]
         models::GpuSample {
           clocks: GpuClocks::from_driver_mhz(Some(1777), Some(7300)),
           clock_limits: GpuClockLimits::Reported(vec![GpuClockLimitReason::PowerLimit]),
+          power: GpuPower::Watts(170.0),
+          cooler_level: Some(0),
           ..sample(
             "pci:0000:02:00.0",
             "NVIDIA GeForce RTX 3060",
@@ -1055,6 +1075,7 @@ Device:\tAD107 [GeForce RTX 4060]
         models::GpuSample {
           clocks: GpuClocks::from_driver_mhz(Some(1230), None),
           clock_limits: GpuClockLimits::Reported(vec![]),
+          power: GpuPower::Watts(45.0),
           ..sample(
             "pci:0000:41:00.0",
             "NVIDIA GPU (0000:41:00.0)",
@@ -1105,11 +1126,11 @@ Device:\tAD107 [GeForce RTX 4060]
   }
 
   #[tokio::test]
-  async fn clock_limits_are_unsupported_only_when_nvml_is_not_installed() {
+  async fn nvml_readings_are_unsupported_only_when_nvml_is_not_installed() {
     let tree = mixed_gpu_tree();
-    for (nvml_installed, expected) in [
-      (true, GpuClockLimits::Unknown),
-      (false, GpuClockLimits::Unsupported),
+    for (nvml_installed, limits, power) in [
+      (true, GpuClockLimits::Unknown, GpuPower::Unknown),
+      (false, GpuClockLimits::Unsupported, GpuPower::Unsupported),
     ] {
       let tools = RecordedTools {
         nvidia: |_| None,
@@ -1122,11 +1143,15 @@ Device:\tAD107 [GeForce RTX 4060]
       let nvidia: Vec<_> = samples
         .iter()
         .filter(|sample| sample.name.contains("NVIDIA"))
-        .map(|sample| (&sample.clock_limits, sample.source.as_str()))
+        .map(|sample| (&sample.clock_limits, sample.power, sample.source.as_str()))
         .collect();
       assert_eq!(
         nvidia,
-        [(&expected, "DRM"), (&expected, "DRM"), (&expected, "PCI")]
+        [
+          (&limits, power, "DRM"),
+          (&limits, power, "DRM"),
+          (&limits, power, "PCI")
+        ]
       );
     }
   }
@@ -1468,7 +1493,8 @@ Device:\tAD107 [GeForce RTX 4060]
       pci_only_nvidia_addresses(&cards, discovered.map(str::to_owned).to_vec());
     assert_eq!(pci_only, ["0001:01:00.0", "0002:01:00.0"]);
 
-    let unavailable = pci_only_nvidia_sample(&pci_only[0], None, GpuClockLimits::Unknown);
+    let unavailable =
+      pci_only_nvidia_sample(&pci_only[0], None, NvidiaReadings::default());
     assert_eq!(unavailable.gpu_id, "pci:0001:01:00.0");
     assert_eq!(unavailable.name, "NVIDIA GPU (0001:01:00.0)");
     assert_eq!(unavailable.source, "PCI");
@@ -1482,7 +1508,7 @@ Device:\tAD107 [GeForce RTX 4060]
         temperature: Some(42.0),
         ..NvidiaReadings::default()
       }),
-      GpuClockLimits::Unknown,
+      NvidiaReadings::default(),
     );
     assert_eq!(partial.gpu_id, linux_gpu_id(7, Some("0002:01:00.0")));
     assert_eq!(partial.source, "NVML");
