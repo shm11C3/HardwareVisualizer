@@ -338,6 +338,11 @@ faster part is suggested only when all of these hold:
   cause remains, and the part could be replaced for nothing.
 - The answer also names a setting to try, and it comes first. The user does not have
   to try it before the part is shown.
+- No thermal limit affected that device in the same interval. Better cooling can be
+  enough, so the answer says to check the cooling instead.
+
+A power limit does not hold the part back, because a GPU often runs at it in normal
+use. The answer names the limit beside the part.
 
 | Hypothesis                       | Part that can be suggested                |
 | -------------------------------- | ----------------------------------------- |
@@ -353,10 +358,13 @@ not been measured.
 The latency and benchmark goals give at most "possible" from one recording or comparison
 for now, so they suggest no part yet.
 
-The suggestion carries the certainty level of the hypothesis and says what the level
-covers: that the part is the limit in the recorded scene. It does not cover the gain.
-Another part can become the next limit, so the answer names no product and predicts no
-frame rate. Only a Run Comparison after the replacement can show that it helped.
+The suggestion carries the certainty level "likely" and says what the level covers:
+that the part is the limit in the recorded scene. A Run Comparison can confirm that a
+change helped, but not that the part is the limit, so it does not raise this level.
+
+The level does not cover the gain. Another part can become the next limit, so the
+answer names no product and predicts no frame rate. Only a Run Comparison after the
+replacement can show that it helped.
 
 ### What the user sees
 
@@ -372,10 +380,13 @@ The answer keeps the steps apart, so that the user can check it. Example values:
 > measurements cannot tell them apart.
 >
 > **You can try:** Turn off every frame cap, in the game and in the graphics driver,
-> and record again. If the frame rate rises, the cap was the limit. If it stays
-> the same, CPU work is the likely limit.
+> and record again. If the frame rate clearly rises, the cap was the limit. If it
+> stays the same, CPU work is the likely limit.
 
-It shows the certainty level in words. It contains no confidence percentage and no
+"Clearly" means by more than the runs differ from each other. One faster recording
+does not confirm a cause; a Run Comparison decides it.
+
+The answer shows the certainty level in words. It contains no confidence percentage and no
 share of blame between devices. This answer suggests no faster CPU, because a frame cap
 is still a possible cause.
 
@@ -383,8 +394,8 @@ When the evidence rules out the other causes, the answer can go further:
 
 > **Likely cause:** GPU work of this game.
 >
-> **You can try:** Lower the rendering resolution and record again. If the frame rate
-> rises, the GPU was the limit.
+> **You can try:** Lower only the rendering resolution and record again. If the frame
+> rate clearly rises, GPU work that depends on the resolution was the limit.
 >
 > **If you want to keep the settings:** A faster GPU is an option. It is likely that the GPU
 > is the limit in this scene. How much faster the game would run is not known.
