@@ -1,6 +1,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use image::{ImageFormat, load_from_memory};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use std::io::Cursor;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
@@ -94,6 +95,26 @@ pub async fn save_background_image(image_data: &str) -> Result<String, String> {
       .map_err(|e| format!("Failed to create directory: {e}"))?;
   }
 
+  let file_id = Uuid::now_v7().to_string();
+  let file_name = FILE_NAME_FORMAT.replace("{}", &file_id);
+  let file_path = dir_path.join(file_name);
+
+  let png = encode_as_png(image_data)?;
+
+  let mut file = fs::File::create(&file_path)
+    .await
+    .map_err(|e| format!("Failed to create file: {e}"))?;
+
+  // Write image data asynchronously
+  file
+    .write_all(&png)
+    .await
+    .map_err(|e| format!("Failed to save image as PNG: {e}"))?;
+  Ok(file_id)
+}
+
+/// Convert a Base64 image, with or without a data URL prefix, into PNG bytes
+fn encode_as_png(image_data: &str) -> Result<Vec<u8>, String> {
   // Remove Base64 data prefix
   let image_data = image_data
     .split_once(',')
@@ -102,38 +123,32 @@ pub async fn save_background_image(image_data: &str) -> Result<String, String> {
   // Remove newlines and extra whitespace
   let cleaned_data = image_data.replace("\n", "").replace("\r", "");
 
-  let file_id = Uuid::now_v7().to_string();
-  let file_name = FILE_NAME_FORMAT.replace("{}", &file_id);
-  let file_path = dir_path.join(file_name);
-
   // Decode Base64 data
-  match STANDARD.decode(&cleaned_data) {
-    Ok(decoded_data) => {
-      // Save image data as PNG
-      match load_from_memory(&decoded_data) {
-        Ok(image) => {
-          let mut file = fs::File::create(&file_path)
-            .await
-            .map_err(|e| format!("Failed to create file: {e}"))?;
+  let decoded_data = STANDARD
+    .decode(&cleaned_data)
+    .map_err(|e| format!("Failed to decode image: {e}"))?;
 
-          // Write image data asynchronously
-          let mut buffer = Vec::new();
-          let mut cursor = std::io::Cursor::new(&mut buffer);
-          image
-            .write_to(&mut cursor, ImageFormat::Png)
-            .map_err(|e| format!("Failed to convert image to PNG format: {e}"))?;
+  let image = decode_upright(&decoded_data)
+    .map_err(|e| format!("Failed to load image from memory: {e}"))?;
 
-          file
-            .write_all(&buffer)
-            .await
-            .map_err(|e| format!("Failed to save image as PNG: {e}"))?;
-          Ok(file_id)
-        }
-        Err(e) => Err(format!("Failed to load image from memory: {e}")),
-      }
-    }
-    Err(e) => Err(format!("Failed to decode image: {e}")),
-  }
+  let mut buffer = Vec::new();
+  image
+    .write_to(&mut Cursor::new(&mut buffer), ImageFormat::Png)
+    .map_err(|e| format!("Failed to convert image to PNG format: {e}"))?;
+
+  Ok(buffer)
+}
+
+/// Decode an image and turn it the way the camera was held. The saved PNG does
+/// not keep the EXIF orientation, so a phone photo would lie on its side.
+fn decode_upright(bytes: &[u8]) -> image::ImageResult<DynamicImage> {
+  let mut decoder = ImageReader::new(Cursor::new(bytes))
+    .with_guessed_format()?
+    .into_decoder()?;
+  let orientation = decoder.orientation()?;
+  let mut image = DynamicImage::from_decoder(decoder)?;
+  image.apply_orientation(orientation);
+  Ok(image)
 }
 
 /// Delete background image
@@ -152,7 +167,63 @@ pub async fn delete_background_image(file_id: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-  use super::validate_file_id;
+  use super::{STANDARD, encode_as_png, validate_file_id};
+  use base64::Engine;
+  use image::ImageFormat;
+
+  /// A 3x2 solid-color JPEG: a generated PNG converted on macOS with
+  /// `sips -s format jpeg in.png --out out.jpg` (sips-316), then `base64`.
+  /// Embedded so the fixture does not depend on a JPEG encoder in this crate.
+  /// The line breaks are part of the input: the production code strips them.
+  const JPEG_BASE64: &str = "\
+/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAA
+AAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAA6ADAAQAAAABAAAAAgAAAAD/7QA4UGhvdG9z
+aG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgA
+AgADAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIB
+AwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYX
+GBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeI
+iYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn
+6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIB
+AgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDTh
+JfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWG
+h4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm
+5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAoICAgICAgK
+CgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//bAEMBAgICBAQEBwQEBxALCQsQEBAQEBAQ
+EBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEP/dAAQAAf/aAAwD
+AQACEQMRAD8A8Dooor+Tz/SQ/9k=";
+
+  #[test]
+  fn converts_jpeg_to_png() {
+    for input in [
+      JPEG_BASE64.to_string(),
+      format!("data:image/jpeg;base64,{JPEG_BASE64}"),
+    ] {
+      let png = encode_as_png(&input).expect("JPEG should be converted");
+
+      assert_eq!(image::guess_format(&png).unwrap(), ImageFormat::Png);
+      let decoded = image::load_from_memory(&png).unwrap();
+      assert_eq!((decoded.width(), decoded.height()), (3, 2));
+    }
+  }
+
+  #[test]
+  fn a_photo_taken_sideways_is_saved_upright() {
+    let mut jpeg = STANDARD.decode(JPEG_BASE64.replace('\n', "")).unwrap();
+    // The only EXIF entry of the fixture points to the Exif IFD. Replace it with
+    // an orientation entry of the same size that says "rotate by 90 degrees".
+    let exif_ifd = [0x87, 0x69, 0, 4, 0, 0, 0, 1, 0, 0, 0, 0x1a];
+    let rotate_90 = [0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0];
+    let at = jpeg
+      .windows(exif_ifd.len())
+      .position(|entry| entry == exif_ifd)
+      .unwrap();
+    jpeg[at..at + rotate_90.len()].copy_from_slice(&rotate_90);
+
+    let png = encode_as_png(&STANDARD.encode(jpeg)).unwrap();
+
+    let decoded = image::load_from_memory(&png).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (2, 3));
+  }
 
   #[test]
   fn accepts_generated_uuid() {
