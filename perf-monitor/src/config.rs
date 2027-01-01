@@ -40,8 +40,8 @@ pub struct Thresholds {
 pub struct Timing {
   pub warmup_seconds: u64,
   /// Minimum wait after the main window hides before the background phase
-  /// checks stabilization. WebView2 releases its memory some time after
-  /// suspension, after RSS has already looked flat for a full window.
+  /// checks stabilization. Memory can be released some time after the window
+  /// hid, when RSS has already looked flat for a full window.
   #[serde(default = "default_background_warmup_seconds")]
   pub background_warmup_seconds: u64,
   #[serde(default = "default_stabilization_timeout_seconds")]
