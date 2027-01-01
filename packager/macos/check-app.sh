@@ -26,7 +26,7 @@ expect CFBundleExecutable "$(value CFBundleExecutable raw)" hardware-visualizer
 expect LSMinimumSystemVersion "$(value LSMinimumSystemVersion raw)" 12.0
 
 # Without this list macOS shows the menu items that it adds itself in English.
-languages=$(cd "$repository/hardviz/gpui/lang" && find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||' | sort | paste -sd , -)
+languages=$(cd "$repository/app/gpui/lang" && find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||' | sort | paste -sd , -)
 listed=$(value CFBundleLocalizations json | tr -d '[]" \n' | tr , '\n' | sort | paste -sd , -)
 expect CFBundleLocalizations "$listed" "$languages"
 

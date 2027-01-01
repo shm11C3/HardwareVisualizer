@@ -1,0 +1,264 @@
+{
+  "annotations": {
+    "openWorldHint": false,
+    "readOnlyHint": true
+  },
+  "description": "Returns how metrics developed over a time range that HardwareVisualizer recorded: average, minimum and maximum for each point in time. The records are made once a minute, so they cannot show short stalls, stutters or frame times. Use the time zone from get_capabilities to work out local days. Ask for a shorter range rather than for more points to see details. Check `recording`, `starts_before_oldest_record` and `recorded_minutes`: a gap means that nothing was recorded, not that the PC was idle.",
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "device": {
+        "description": "Return only the GPUs and fans with exactly this name, and leave out the\nmetrics that are only recorded for others. Metrics of the whole PC are not\naffected.",
+        "maxLength": 128,
+        "type": ["string", "null"]
+      },
+      "end": {
+        "description": "With a UTC offset. A time in the future means now.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "metrics": {
+        "description": "Only metrics whose `has_history` in get_capabilities is true. A metric has\none series for each GPU or fan, and one answer has at most 8 series.",
+        "items": {
+          "enum": [
+            "cpu.usage",
+            "cpu.temperature",
+            "cpu.power",
+            "memory.usage",
+            "gpu.usage",
+            "gpu.temperature",
+            "gpu.power",
+            "gpu.memory.dedicated",
+            "gpu.clock.core",
+            "gpu.clock.memory",
+            "gpu.clock.limits",
+            "gpu.fan.level",
+            "ane.power",
+            "package.power",
+            "motherboard.temperature",
+            "motherboard.fan"
+          ],
+          "type": "string"
+        },
+        "maxItems": 8,
+        "minItems": 1,
+        "type": "array"
+      },
+      "points": {
+        "description": "How many points each series should have: 120 if left out. There are fewer\nwhen a point would be shorter than one minute, and there can be one more.",
+        "format": "uint32",
+        "maximum": 1000,
+        "minimum": 1,
+        "type": ["integer", "null"]
+      },
+      "start": {
+        "description": "With a UTC offset, such as \"2027-01-31T18:00:00+09:00\".",
+        "format": "date-time",
+        "type": "string"
+      }
+    },
+    "required": ["metrics", "start", "end"],
+    "type": "object"
+  },
+  "name": "get_metric_history",
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "end": {
+        "description": "The time of the answer, when the query asked for a later one.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "metrics_without_records": {
+        "description": "The requested metrics without any record in this range. It does not say\nthat the PC cannot report them.",
+        "items": {
+          "enum": [
+            "cpu.usage",
+            "cpu.temperature",
+            "cpu.power",
+            "memory.usage",
+            "gpu.usage",
+            "gpu.temperature",
+            "gpu.power",
+            "gpu.memory.dedicated",
+            "gpu.clock.core",
+            "gpu.clock.memory",
+            "gpu.clock.limits",
+            "gpu.fan.level",
+            "ane.power",
+            "package.power",
+            "motherboard.temperature",
+            "motherboard.fan"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "minutes_per_point": {
+        "description": "How much time one point covers. At least 1, because nothing finer is\nrecorded.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "oldest_record": {
+        "description": "Null when nothing was recorded yet.",
+        "format": "date-time",
+        "type": ["string", "null"]
+      },
+      "recording": {
+        "description": "False when the user turned recording off. Then nothing newer is recorded.",
+        "type": "boolean"
+      },
+      "series": {
+        "items": {
+          "properties": {
+            "metric": {
+              "enum": [
+                "cpu.usage",
+                "cpu.temperature",
+                "cpu.power",
+                "memory.usage",
+                "gpu.usage",
+                "gpu.temperature",
+                "gpu.power",
+                "gpu.memory.dedicated",
+                "gpu.clock.core",
+                "gpu.clock.memory",
+                "gpu.clock.limits",
+                "gpu.fan.level",
+                "ane.power",
+                "package.power",
+                "motherboard.temperature",
+                "motherboard.fan"
+              ],
+              "type": "string"
+            },
+            "points": {
+              "description": "Without gaps in time. Where nothing was recorded, `recorded_minutes` is 0\nand the values are null.",
+              "items": {
+                "properties": {
+                  "average": {
+                    "description": "The mean of the recorded minutes.",
+                    "format": "double",
+                    "type": ["number", "null"]
+                  },
+                  "maximum": {
+                    "description": "Highest reading. Always null for fans, which have only averages.",
+                    "format": "double",
+                    "type": ["number", "null"]
+                  },
+                  "minimum": {
+                    "description": "Lowest reading. Always null for fans, which have only averages.",
+                    "format": "double",
+                    "type": ["number", "null"]
+                  },
+                  "recorded_minutes": {
+                    "description": "How many minutes the values come from. Compare it with\n`minutes_per_point` before drawing conclusions from a point.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "start": {
+                    "description": "When the time of this point begins, in UTC. For the first point it can be\nbefore the start of the range, but only records within the range count.",
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "start",
+                  "average",
+                  "minimum",
+                  "maximum",
+                  "recorded_minutes"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "subject": {
+              "description": "What was measured.",
+              "oneOf": [
+                {
+                  "description": "The whole PC.",
+                  "properties": {
+                    "kind": {
+                      "const": "machine",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind"],
+                  "type": "object"
+                },
+                {
+                  "description": "The history knows GPUs only by their name. If the PC has several with this\nname, their readings are combined and cannot be told apart.",
+                  "properties": {
+                    "kind": {
+                      "const": "gpu",
+                      "type": "string"
+                    },
+                    "name": {
+                      "maxLength": 128,
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "name"],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "kind": {
+                      "const": "fan",
+                      "type": "string"
+                    },
+                    "name": {
+                      "maxLength": 128,
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "name"],
+                  "type": "object"
+                }
+              ]
+            },
+            "unit": {
+              "enum": [
+                "percent",
+                "celsius",
+                "watt",
+                "byte",
+                "megahertz",
+                "rpm",
+                "reason_list"
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["metric", "unit", "subject", "points"],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "start": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "starts_before_oldest_record": {
+        "description": "True when the range begins before the oldest record. What the PC did\nbefore that record is not known.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "start",
+      "end",
+      "minutes_per_point",
+      "recording",
+      "oldest_record",
+      "starts_before_oldest_record",
+      "series",
+      "metrics_without_records"
+    ],
+    "type": "object"
+  },
+  "title": "Get metric history"
+}

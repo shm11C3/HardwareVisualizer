@@ -15,7 +15,7 @@ score.
   crate had 8,610 mutants, so a full run is not practical.
 - Tests: library unit tests through nextest, set in
   [`.cargo/mutants.toml`](../../.cargo/mutants.toml). The DuckDB integration
-  binaries under `hardviz/core/persistence/tests/` do not run for each
+  binaries under `app/core/persistence/tests/` do not run for each
   mutant. `hardviz-gpui` has no library, so it uses its own configuration,
   [`.cargo/mutants-gpui.toml`](../../.cargo/mutants-gpui.toml), which runs the
   tests of the binary and leaves out the generated data of `--demo`.
@@ -54,7 +54,7 @@ cargo mutants -p hardviz-core -p hardviz-persistence -p hardviz-component-setup 
 On Linux use `--exclude windows --exclude windows.rs --exclude macos`; on
 macOS use `--exclude windows --exclude windows.rs --exclude linux`. A bare glob
 matches a whole file or directory name, so `windows` does not match
-`hardviz/core/component-setup/src/windows.rs`. To check particular files
+`app/core/component-setup/src/windows.rs`. To check particular files
 instead of a diff, replace `--in-diff ...` with `--file <glob>`; add `--list`
 to see the mutants without running them.
 
@@ -108,7 +108,7 @@ A missed mutant is a lead, not a failure. Before adding a test, rule out:
 - **Equivalent mutants.** The change does not alter behavior, for example
   `1 << 0` replaced by `1 >> 0`.
 - **Integration-only coverage.** Only a binary under
-  `hardviz/core/persistence/tests/` checks the behavior. Apply the mutant's
+  `app/core/persistence/tests/` checks the behavior. Apply the mutant's
   patch from `mutants.out/diff/` with `git apply`, run
   `cargo nextest run -p hardviz-persistence`, and revert it with
   `git apply -R`.

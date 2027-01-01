@@ -1,6 +1,6 @@
 export const requiredGuidanceFiles = [
   "AGENTS.md",
-  "hardviz/core/AGENTS.md",
+  "app/core/AGENTS.md",
   "docs/AGENTS.md",
   "docs/design-principles.md",
   "docs/agents/lessons/README.md",
@@ -44,8 +44,8 @@ const exactGuidancePaths = new Set([
   "docs/README.md",
   "docs/documentation-guide.md",
   "docs/specs/sensors/README.md",
-  "hardviz/core/README.md",
-  "hardviz/gpui/README.md",
+  "app/core/README.md",
+  "app/gpui/README.md",
   ".codex/hooks.json",
   ".claude/settings.json",
   ".github/scripts/README.md",

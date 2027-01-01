@@ -1,0 +1,126 @@
+{
+  "app_version": "0.0.0-sample",
+  "history": {
+    "available": true,
+    "max_points": 1000,
+    "max_series": 8,
+    "oldest_record": "2026-12-31T23:00:00Z",
+    "recording": true
+  },
+  "metrics": [
+    {
+      "description": "Use of all CPU cores together.",
+      "has_history": true,
+      "metric": "cpu.usage",
+      "support": "supported",
+      "unit": "percent"
+    },
+    {
+      "description": "The CPU's main temperature. On Windows it can be up to 5 seconds older than the snapshot.",
+      "has_history": true,
+      "metric": "cpu.temperature",
+      "support": "unknown",
+      "unit": "celsius"
+    },
+    {
+      "description": "Power of the CPU. On Windows it can be up to 5 seconds older than the snapshot.",
+      "has_history": true,
+      "metric": "cpu.power",
+      "support": "supported",
+      "unit": "watt"
+    },
+    {
+      "description": "Physical memory in use.",
+      "has_history": true,
+      "metric": "memory.usage",
+      "support": "supported",
+      "unit": "percent"
+    },
+    {
+      "description": "Use of one GPU.",
+      "has_history": true,
+      "metric": "gpu.usage",
+      "support": "supported",
+      "unit": "percent"
+    },
+    {
+      "description": "Temperature of one GPU.",
+      "has_history": true,
+      "metric": "gpu.temperature",
+      "support": "supported",
+      "unit": "celsius"
+    },
+    {
+      "description": "GPU power of the whole PC, not of one GPU.",
+      "has_history": true,
+      "metric": "gpu.power",
+      "support": "supported",
+      "unit": "watt"
+    },
+    {
+      "description": "Dedicated memory in use on one GPU.",
+      "has_history": true,
+      "metric": "gpu.memory.dedicated",
+      "support": "supported",
+      "unit": "byte"
+    },
+    {
+      "description": "Core clock of one GPU.",
+      "has_history": true,
+      "metric": "gpu.clock.core",
+      "support": "supported",
+      "unit": "megahertz"
+    },
+    {
+      "description": "Memory clock of one GPU.",
+      "has_history": true,
+      "metric": "gpu.clock.memory",
+      "support": "supported",
+      "unit": "megahertz"
+    },
+    {
+      "description": "Why the driver holds the clocks of one GPU down now. An empty list means that nothing limits them.",
+      "has_history": false,
+      "metric": "gpu.clock.limits",
+      "support": "supported",
+      "unit": "reason_list"
+    },
+    {
+      "description": "Fan level of one GPU as a share of its maximum, not a speed.",
+      "has_history": false,
+      "metric": "gpu.fan.level",
+      "support": "supported",
+      "unit": "percent"
+    },
+    {
+      "description": "Power of the Apple Neural Engine.",
+      "has_history": true,
+      "metric": "ane.power",
+      "support": "unsupported",
+      "unit": "watt"
+    },
+    {
+      "description": "Sum of the CPU, GPU and Apple Neural Engine power. It is not a CPU package sensor.",
+      "has_history": true,
+      "metric": "package.power",
+      "support": "supported",
+      "unit": "watt"
+    },
+    {
+      "description": "One motherboard temperature sensor. On Windows it can be up to 5 seconds older than the snapshot.",
+      "has_history": false,
+      "metric": "motherboard.temperature",
+      "support": "supported",
+      "unit": "celsius"
+    },
+    {
+      "description": "One motherboard fan connector. On Windows it can be up to 5 seconds older than the snapshot.",
+      "has_history": true,
+      "metric": "motherboard.fan",
+      "support": "supported",
+      "unit": "rpm"
+    }
+  ],
+  "platform": "windows",
+  "time_zone": "Asia/Tokyo"
+}

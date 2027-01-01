@@ -115,7 +115,7 @@ _Avoid_: active installations (as a flag denominator), flag total, sample size
 | Concern                                                                                    | Owner                                                                                                                                                | Why                                                                                                                                          |
 | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Consent value, consent version, seed, Consent Cohort                                       | App settings service, `productAnalytics` section of `settings.json`                                                                                  | An Application Preference; App-owned because Core never reads it                                                                             |
-| Consent enforcement, counters, State Flag sampling, tokens, batching, transport, lifecycle | `hardviz/core/product-analytics`, wired by `hardviz/app/src/analytics/`                                                                              | RFC section 3; Core stays Tauri-independent and never learns that analytics exists                                                           |
+| Consent enforcement, counters, State Flag sampling, tokens, batching, transport, lifecycle | `app/core/product-analytics`, wired by `hardviz/app/src/analytics/`                                                                                  | RFC section 3; Core stays Tauri-independent and never learns that analytics exists                                                           |
 | Product Event and State Flag vocabulary                                                    | `vocabulary.rs` of the shared crate; the App mirrors the event enum for the generated bindings                                                       | The enums are the allowlist; the frontend cannot invent a name and never sees flags                                                          |
 | Vendor-class and provider-availability mapping                                             | `flags.rs` of the shared crate, from facts the App analytics module reads from its hardware DTOs and from the provider outcomes in `MetricsSnapshot` | Hardware knowledge stays out of Core utilities; Core exposes facts, the shared crate classifies them for the wire                            |
 | Optional sensor provider attempt outcome and not-answered reason class                     | Core collector, one field of `MetricsSnapshot`; the reason class is determined where the failure occurs, in the sensor service or its client         | A hardware fact Core already computes before ACPI fallback and guidance suppression; see [Provider outcome source](#provider-outcome-source) |
@@ -152,7 +152,7 @@ one atomic write:
   existing `settings.json`.
 - `consentVersion` is the contract version the user saw when they decided.
   `CURRENT_PRODUCT_ANALYTICS_CONSENT_VERSION` is a constant in
-  `hardviz/core/product-analytics` and is `3`.
+  `app/core/product-analytics` and is `3`.
 - `seed` is 32 random bytes (`getrandom`, already a Core dependency) as
   lowercase hex, present only while `consent` is `granted`.
 - `cohortMonth` is the UTC month (`YYYY-MM`) of the grant, present only while
@@ -627,7 +627,7 @@ Worker validates every one against the same enums and rejects unknown keys.
 ### Transport
 
 - Fixed HTTPS endpoint `https://analytics.hardviz.com`, a constant in
-  `hardviz/core/product-analytics`. There is no setting, environment variable,
+  `app/core/product-analytics`. There is no setting, environment variable,
   or remote switch that changes it in a release build.
 - `reqwest` async client with a 10 second total timeout, the existing
   `HardwareVisualizer/<version>` user agent, and the `ring` provider installed
@@ -795,7 +795,7 @@ mistaken for website traffic analytics beside `hardviz-webpage`.
   combinations are never exposed.
 - The repository ships a JSON Schema and example payloads for each contract
   version; HardwareVisualizer's client tests serialize the version 3 examples
-  from copies in `hardviz/core/product-analytics/src/examples/v3/`. Keeping the
+  from copies in `app/core/product-analytics/src/examples/v3/`. Keeping the
   two in step is a manual review step named in both repositories' checklists.
 
 The existing public `hardwarevisualizer-download-dashboard` repository (Hono on

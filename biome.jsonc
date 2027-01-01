@@ -57,7 +57,7 @@
   "files": {
     "includes": [
       "**",
-      "!hardviz/gpui/assets",
+      "!app/gpui/assets",
       "!.codex",
       "!.claude",
       // Markdown written for AI agents. Only documents people read are formatted;
@@ -72,7 +72,7 @@
       "!docs/licenses/**/THIRD_PARTY_NOTICES.md",
       // Captured tool output (smartctl JSON, ip output) that Rust tests load
       // as fixtures. It stays byte-for-byte as captured.
-      "!hardviz/core/src/**/testdata"
+      "!app/core/src/**/testdata"
     ]
   },
   // Off by default in Biome. Without it, a frontmatter `---` block is rewritten

@@ -1,0 +1,127 @@
+{
+  "annotations": {
+    "openWorldHint": false,
+    "readOnlyHint": true
+  },
+  "description": "Lists the metrics HardwareVisualizer knows, their units and meaning, and whether this PC supports them. Also returns the platform, the time zone and the application version. Call it first when it is unclear what this PC can report.",
+  "inputSchema": {
+    "properties": {},
+    "type": "object"
+  },
+  "name": "get_capabilities",
+  "outputSchema": {
+    "$defs": {
+      "MetricCapability": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "has_history": {
+            "description": "Whether get_metric_history knows this metric.",
+            "type": "boolean"
+          },
+          "metric": {
+            "enum": [
+              "cpu.usage",
+              "cpu.temperature",
+              "cpu.power",
+              "memory.usage",
+              "gpu.usage",
+              "gpu.temperature",
+              "gpu.power",
+              "gpu.memory.dedicated",
+              "gpu.clock.core",
+              "gpu.clock.memory",
+              "gpu.clock.limits",
+              "gpu.fan.level",
+              "ane.power",
+              "package.power",
+              "motherboard.temperature",
+              "motherboard.fan"
+            ],
+            "type": "string"
+          },
+          "support": {
+            "description": "\"unknown\" means that HardwareVisualizer cannot tell whether this PC\nsupports the metric. Do not report it as unsupported.",
+            "enum": ["supported", "unsupported", "unknown"],
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "percent",
+              "celsius",
+              "watt",
+              "byte",
+              "megahertz",
+              "rpm",
+              "reason_list"
+            ],
+            "type": "string"
+          }
+        },
+        "required": ["metric", "unit", "description", "support", "has_history"],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "app_version": {
+        "description": "Version of the running HardwareVisualizer.",
+        "type": "string"
+      },
+      "history": {
+        "description": "What a client has to know before it asks for the history.",
+        "properties": {
+          "available": {
+            "description": "False when the history cannot be read, for example because its file is\ndamaged. HardwareVisualizer shows the reason.",
+            "type": "boolean"
+          },
+          "max_points": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_series": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "oldest_record": {
+            "description": "Null when nothing was recorded yet, or the history cannot be read.",
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "recording": {
+            "description": "False when the user turned recording off. What was recorded before stays.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "recording",
+          "oldest_record",
+          "max_points",
+          "max_series"
+        ],
+        "type": "object"
+      },
+      "metrics": {
+        "items": {
+          "$ref": "#/$defs/MetricCapability"
+        },
+        "type": "array"
+      },
+      "platform": {
+        "enum": ["windows", "macos", "linux"],
+        "type": "string"
+      },
+      "time_zone": {
+        "description": "IANA name of the PC's time zone, such as \"Asia/Tokyo\". Use it to work out\nlocal days. Null when it cannot be read.",
+        "type": ["string", "null"]
+      }
+    },
+    "required": ["app_version", "platform", "time_zone", "metrics", "history"],
+    "type": "object"
+  },
+  "title": "Get capabilities"
+}
