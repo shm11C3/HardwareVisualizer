@@ -15,6 +15,8 @@ use super::protocol::{
 const HISTORY: Duration = Duration::from_secs(10);
 /// Bounds memory. Older history is given up first when a PC is very busy.
 const MAX_SPANS: usize = 3_000_000;
+/// Spans that a thread can keep room for after it became quiet.
+const MIN_CAPACITY: usize = 4;
 /// A read explains a wait only when it ended this long before the wait did...
 const READ_BEFORE: Duration = Duration::from_micros(50);
 /// ...or this long after it, because Windows can record the end of a read late.
@@ -198,7 +200,7 @@ impl ThreadHistory {
       EventKind::Read { thread, kind } => self.read(thread, time, kind),
     }
 
-    if time >= self.next_prune {
+    if time >= self.next_prune || self.spans > self.max_spans {
       self.next_prune = time + self.second;
       self.prune();
     }
@@ -259,11 +261,13 @@ impl ThreadHistory {
       return;
     };
     *from = (*from).max(*latest - self.history);
-    while self.spans > self.max_spans && *from < *latest {
-      *from += (*latest - *from + 1) / 2;
+    let is_full = self.spans > self.max_spans;
+    self.spans = drop_before(&mut self.threads, *from);
+    // Makes room for a while, because each pass visits every thread.
+    while is_full && self.spans > self.max_spans / 4 * 3 && *from < *latest {
+      *from += (*latest - *from + 3) / 4;
       self.spans = drop_before(&mut self.threads, *from);
     }
-    self.spans = drop_before(&mut self.threads, *from);
   }
 
   /// What a thread of the target did, and what it waited for.
@@ -436,6 +440,9 @@ fn drop_before(threads: &mut HashMap<u32, Thread>, time: i64) -> usize {
       thread.spans.pop_front();
     }
     left += thread.spans.len();
+    if thread.spans.capacity() > 4 * thread.spans.len().max(MIN_CAPACITY) {
+      thread.spans.shrink_to(2 * thread.spans.len());
+    }
     !matches!(thread.spans.front(), Some(span) if span.state == State::Ended && span.start <= time)
   });
   left
@@ -745,19 +752,39 @@ mod tests {
     );
   }
 
+  fn capacity(history: &ThreadHistory) -> usize {
+    history.threads.values().map(|t| t.spans.capacity()).sum()
+  }
+
   #[test]
   fn a_very_busy_pc_shortens_the_history_instead_of_using_more_memory() {
     let mut h = history();
     h.max_spans = 1_000;
+    // Far more than the limit within one second of events.
     for i in 0..20_000 {
-      switch(&mut h, i * 1_000, 0, UI, HELPER);
-      switch(&mut h, i * 1_000 + 500, 0, HELPER, UI);
+      switch(&mut h, i * 10, 0, UI, HELPER);
+      switch(&mut h, i * 10 + 5, 0, HELPER, UI);
+      assert!(h.spans <= h.max_spans, "{}", h.spans);
+      assert!(capacity(&h) <= 4 * h.max_spans, "{}", capacity(&h));
     }
-    // One second of events can arrive between two checks.
-    assert!(h.spans <= h.max_spans + 4_004, "{}", h.spans);
     let (from, to) = h.covered().unwrap();
-    assert!(to - from < 2_000_000);
+    assert!(from > 0 && to - from >= 2_000, "{}", to - from);
     let parts = h.explain(UI, from, to).parts;
     assert!(parts.iter().all(|p| p.work != ThreadWork::NotRecorded));
+  }
+
+  #[test]
+  fn threads_that_become_quiet_give_their_memory_back() {
+    let mut h = history();
+    h.max_spans = 1_000;
+    for burst in 0..50 {
+      let (one, two) = (10 + burst * 2, 11 + burst * 2);
+      for i in 0..1_000 {
+        let time = i64::from(burst) * 10_000 + i * 10;
+        switch(&mut h, time, 0, one, two);
+        switch(&mut h, time + 5, 0, two, one);
+      }
+    }
+    assert!(capacity(&h) <= 4 * h.max_spans, "{}", capacity(&h));
   }
 }
