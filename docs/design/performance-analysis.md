@@ -338,8 +338,10 @@ faster part is suggested only when all of these hold:
   cause remains, and the part could be replaced for nothing.
 - The answer also names a setting to try, and it comes first. The user does not have
   to try it before the part is shown.
-- No thermal limit affected that device in the same interval. Better cooling can be
-  enough, so the answer says to check the cooling instead.
+- The device reported that no thermal limit affected it in the same interval. With a
+  thermal limit, better cooling can be enough, so the answer says to check the cooling
+  instead. When the signal is unavailable, the answer says so and suggests no part.
+  A CPU is therefore not suggested until a signal for its thermal limit is known.
 
 A power limit does not hold the part back, because a GPU often runs at it in normal
 use. The answer names the limit beside the part.
@@ -416,6 +418,8 @@ When the evidence rules out the other causes, the answer can go further:
   [separate programs that share the GPU](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113256238),
   but only over about 100 ms. One slow frame cannot be matched to another
   program's work
+- Thermal and power limit signals of the GPU and the CPU, with missing signals kept
+  apart from "no limit"
 - Frame cap, VSync, frame generation, rendering resolution and refresh rate. Most
   of these can only come from the user, and are marked as entered by the user
 - The version of the rules, so that an old result is not read with new rules
