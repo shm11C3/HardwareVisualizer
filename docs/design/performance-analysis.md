@@ -715,7 +715,9 @@ service on one PC and explained 79 of 80 imposed delays as expected.
 - These events cover every program, more than 100,000 per second in ordinary use. The service keeps only what each thread did in about the last 10 seconds.
 - The application asks questions instead of receiving events:
   - What one thread did in an interval. The answer splits the interval into parts such as
-    running, ready and waiting for a read, and names the thread behind each part. It
+    running, ready and waiting, and names the thread behind each part. A wait that ended
+    together with a read of the same thread is marked as such, which does not prove that
+    the thread waited for the read. The answer
     also says how often those threads paused themselves and, for ready parts, how much
     processor time other programs used.
   - Which threads of the target were active in an interval.
