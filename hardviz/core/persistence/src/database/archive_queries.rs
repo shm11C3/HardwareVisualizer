@@ -32,8 +32,11 @@ pub enum ArchiveBucketTimestamp {
 pub struct ArchiveSeriesPoint {
   pub timestamp: i64,
   pub value: Option<f64>,
-  /// The readings behind the value. The archive holds at most one per minute.
-  pub value_count: i64,
+  /// The recorded minutes behind the value. One minute can have several readings:
+  /// one more when the app quits, and one for each GPU of the same name in old
+  /// records. Always 0 beside a minimum or maximum: counting takes most of the
+  /// time of a read over a year.
+  pub minute_count: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,7 +209,7 @@ impl GpuArchiveColumn {
 pub(crate) struct AggregatedArchiveBucket {
   pub(crate) timestamp: i64,
   pub(crate) value: Option<f64>,
-  pub(crate) value_count: i64,
+  pub(crate) minute_count: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -400,14 +403,14 @@ pub(crate) fn fill_archive_series(
     let should_include = match bounds.bucket_timestamp {
       ArchiveBucketTimestamp::Start => true,
       ArchiveBucketTimestamp::End => {
-        timestamp <= bounds.end || row.as_ref().is_some_and(|row| row.value_count > 0)
+        timestamp <= bounds.end || row.as_ref().is_some_and(|row| row.value.is_some())
       }
     };
 
     if should_include {
       series.push(ArchiveSeriesPoint {
         timestamp,
-        value_count: row.as_ref().map_or(0, |row| row.value_count),
+        minute_count: row.as_ref().map_or(0, |row| row.minute_count),
         value: row.and_then(|row| row.value),
       });
     }

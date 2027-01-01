@@ -15,6 +15,7 @@ use chrono::{DateTime, Utc};
 use duckdb::types::Value;
 
 use super::NativeDatabaseError;
+use super::archive_sql::minute_key;
 use super::metadata::quote_identifier;
 use super::runtime::{NativeCancellation, NativeDatabase};
 use crate::database::archive_queries::{
@@ -94,7 +95,7 @@ impl NativeSeriesQuery {
     let sql = format!(
       "SELECT {bucket} AS bucket,
               {aggregation}({value}) AS value,
-              COUNT({value}) AS value_count
+              {minutes} AS minute_count
        FROM {table}
        WHERE {predicate}
        GROUP BY 1
@@ -102,6 +103,7 @@ impl NativeSeriesQuery {
       bucket = self.bucket_expression(),
       aggregation = self.aggregation.sql(),
       value = self.value_expression,
+      minutes = self.minutes_expression(),
       table = quote_identifier(self.table),
       predicate = self.predicate,
     );
@@ -125,7 +127,7 @@ impl NativeSeriesQuery {
       })?;
 
     let mut buckets = Vec::with_capacity(rows.len());
-    for (bucket, value, value_count) in rows {
+    for (bucket, value, minute_count) in rows {
       buckets.push(AggregatedArchiveBucket {
         // A converted row whose stored text is not an instant has no epoch key,
         // so its group has no bucket. It reads as `0`, as in 1.x. The query
@@ -133,10 +135,19 @@ impl NativeSeriesQuery {
         // one at the epoch, of which `fill_archive_series` keeps the first.
         timestamp: bucket.unwrap_or(0),
         value,
-        value_count,
+        minute_count,
       });
     }
     Ok(buckets)
+  }
+
+  fn minutes_expression(&self) -> String {
+    if self.aggregation != ArchiveAggregation::Avg {
+      return "0::BIGINT".to_owned();
+    }
+    let minute = minute_key(&quote_identifier(EPOCH_COLUMN));
+    let value = &self.value_expression;
+    format!("COUNT(DISTINCT {minute}) FILTER ({value} IS NOT NULL)")
   }
 
   /// The bucket grid, computed from the epoch key.

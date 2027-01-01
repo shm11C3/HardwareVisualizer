@@ -5,14 +5,14 @@
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::query::{CurrentQuery, Name, QueryError};
+use crate::query::{CurrentQuery, HistoryQuery, Name, QueryError};
 
 /// Raise it with every change to a query, a result or this module. Both ends
 /// come from the same build, so nothing older has to be understood.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 pub const MAX_QUERY_BYTES: usize = 16 * 1024;
-pub const MAX_ANSWER_BYTES: usize = 1024 * 1024;
+pub const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -25,6 +25,7 @@ pub enum Query {
   Capabilities,
   Inventory,
   Current(CurrentQuery),
+  MetricHistory(HistoryQuery),
 }
 
 /// The part every version can read, so a mismatch is recognized even when the
@@ -100,13 +101,20 @@ mod tests {
   use super::*;
   use crate::query::Metric;
 
-  fn queries() -> [Query; 4] {
+  fn queries() -> [Query; 5] {
     [
       Query::Capabilities,
       Query::Inventory,
       Query::Current(CurrentQuery { metrics: None }),
       Query::Current(CurrentQuery {
         metrics: Some(vec![Metric::CpuUsage, Metric::GpuFanLevel]),
+      }),
+      Query::MetricHistory(HistoryQuery {
+        metrics: vec![Metric::CpuUsage, Metric::GpuUsage],
+        start: "2027-01-31T18:00:00+09:00".parse().unwrap(),
+        end: "2027-01-31T10:00:00Z".parse().unwrap(),
+        points: Some(60),
+        device: Some(Name::new("Some GPU")),
       }),
     ]
   }

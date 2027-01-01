@@ -112,6 +112,22 @@ impl Default for NativeCancellation {
   }
 }
 
+struct CancelOnDrop(Option<NativeCancellation>);
+
+impl CancelOnDrop {
+  fn disarm(mut self) {
+    self.0 = None;
+  }
+}
+
+impl Drop for CancelOnDrop {
+  fn drop(&mut self) {
+    if let Some(cancellation) = &self.0 {
+      cancellation.cancel();
+    }
+  }
+}
+
 pub struct NativeConnectionContext<'a> {
   connection: &'a mut Connection,
   cancellation: NativeCancellation,
@@ -445,6 +461,8 @@ impl NativeDatabase {
     })?
   }
 
+  /// A read changes nothing, so dropping the future cancels it: one that waits never
+  /// starts, and one that runs is interrupted.
   pub async fn request_read<T, F>(
     &self,
     cancellation: NativeCancellation,
@@ -456,9 +474,12 @@ impl NativeDatabase {
       + Send
       + 'static,
   {
-    self
+    let on_drop = CancelOnDrop(Some(cancellation.clone()));
+    let result = self
       .request_on_lane(&self.inner.read_sender, cancellation, operation)
-      .await
+      .await;
+    on_drop.disarm();
+    result
   }
 
   pub async fn request_write<T, F>(

@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hardviz_mcp::query::{
-  Capabilities, Current, CurrentQuery, Inventory, Metric, Name, QueryError, QueryService,
+  Capabilities, Current, CurrentQuery, History, HistoryQuery, Inventory, Metric, Name,
+  QueryError, QueryService,
 };
 use hardviz_mcp::{Address, Client, Endpoint};
 use sample::Sample;
@@ -79,6 +80,17 @@ async fn the_client_gets_what_the_application_answers() {
     client.current(query.clone()).await.unwrap(),
     Sample.current(query).await.unwrap()
   );
+  let query = HistoryQuery {
+    metrics: vec![Metric::CpuUsage, Metric::MotherboardFan],
+    start: "2027-01-01T07:30:00+09:00".parse().unwrap(),
+    end: "2026-12-31T23:30:00Z".parse().unwrap(),
+    points: None,
+    device: None,
+  };
+  assert_eq!(
+    client.metric_history(query.clone()).await.unwrap(),
+    Sample.metric_history(query).await.unwrap()
+  );
 }
 
 #[tokio::test]
@@ -113,6 +125,10 @@ impl QueryService for Askers {
 
   async fn current(&self, _: CurrentQuery) -> Result<Current, QueryError> {
     Err(QueryError::NotReady)
+  }
+
+  async fn metric_history(&self, _: HistoryQuery) -> Result<History, QueryError> {
+    Err(QueryError::HistoryUnavailable)
   }
 }
 
@@ -150,6 +166,10 @@ impl QueryService for Broken {
 
   async fn current(&self, _: CurrentQuery) -> Result<Current, QueryError> {
     panic!("a broken query")
+  }
+
+  async fn metric_history(&self, _: HistoryQuery) -> Result<History, QueryError> {
+    Err(QueryError::HistoryUnavailable)
   }
 }
 

@@ -1,0 +1,103 @@
+{
+  "end": "2026-12-31T23:30:00Z",
+  "metrics_without_records": ["cpu.temperature"],
+  "minutes_per_point": 20,
+  "oldest_record": "2026-12-31T23:00:00Z",
+  "recording": true,
+  "series": [
+    {
+      "metric": "cpu.usage",
+      "points": [
+        {
+          "average": null,
+          "maximum": null,
+          "minimum": null,
+          "recorded_minutes": 0,
+          "start": "2026-12-31T22:30:00Z"
+        },
+        {
+          "average": null,
+          "maximum": null,
+          "minimum": null,
+          "recorded_minutes": 0,
+          "start": "2026-12-31T22:50:00Z"
+        },
+        {
+          "average": 30.5,
+          "maximum": 40.5,
+          "minimum": 28.0,
+          "recorded_minutes": 20,
+          "start": "2026-12-31T23:10:00Z"
+        }
+      ],
+      "subject": {
+        "kind": "machine"
+      },
+      "unit": "percent"
+    },
+    {
+      "metric": "gpu.usage",
+      "points": [
+        {
+          "average": null,
+          "maximum": null,
+          "minimum": null,
+          "recorded_minutes": 0,
+          "start": "2026-12-31T22:30:00Z"
+        },
+        {
+          "average": null,
+          "maximum": null,
+          "minimum": null,
+          "recorded_minutes": 0,
+          "start": "2026-12-31T22:50:00Z"
+        },
+        {
+          "average": 30.5,
+          "maximum": 40.5,
+          "minimum": 28.0,
+          "recorded_minutes": 20,
+          "start": "2026-12-31T23:10:00Z"
+        }
+      ],
+      "subject": {
+        "kind": "gpu",
+        "name": "Sample Graphics 9000"
+      },
+      "unit": "percent"
+    },
+    {
+      "metric": "motherboard.fan",
+      "points": [
+        {
+          "average": null,
+          "maximum": null,
+          "minimum": null,
+          "recorded_minutes": 0,
+          "start": "2026-12-31T22:30:00Z"
+        },
+        {
+          "average": null,
+          "maximum": null,
+          "minimum": null,
+          "recorded_minutes": 0,
+          "start": "2026-12-31T22:50:00Z"
+        },
+        {
+          "average": 30.5,
+          "maximum": null,
+          "minimum": null,
+          "recorded_minutes": 20,
+          "start": "2026-12-31T23:10:00Z"
+        }
+      ],
+      "subject": {
+        "kind": "fan",
+        "name": "System 1"
+      },
+      "unit": "rpm"
+    }
+  ],
+  "start": "2026-12-31T22:30:00Z",
+  "starts_before_oldest_record": true
+}

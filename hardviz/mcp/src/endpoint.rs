@@ -101,6 +101,10 @@ async fn answer<S: QueryService>(service: &S, query: Query) -> Vec<u8> {
       Ok(()) => service.current(query).await,
       Err(error) => Err(error),
     }),
+    Query::MetricHistory(query) => encode(match query.validate() {
+      Ok(()) => service.metric_history(query).await,
+      Err(error) => Err(error),
+    }),
   }
 }
 
@@ -133,7 +137,10 @@ mod tests {
   use tokio::time::Instant;
 
   use super::*;
-  use crate::query::{Capabilities, Current, CurrentQuery, Inventory};
+  use crate::query::{
+    Capabilities, Current, CurrentQuery, History, HistoryQuery, HistorySubject,
+    Inventory, Metric, Name, Point, Series, Unit,
+  };
 
   /// Answers `inventory`, never finishes `current`.
   struct Slow;
@@ -148,6 +155,10 @@ mod tests {
     }
 
     async fn current(&self, _: CurrentQuery) -> Result<Current, QueryError> {
+      pending().await
+    }
+
+    async fn metric_history(&self, _: HistoryQuery) -> Result<History, QueryError> {
       pending().await
     }
   }
@@ -231,5 +242,27 @@ mod tests {
     let bytes = encode(Ok("x".repeat(MAX_ANSWER_BYTES)));
     let answer: Result<String, QueryError> = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(answer, Err(QueryError::Internal));
+  }
+
+  #[test]
+  fn the_largest_history_fits_into_an_answer() {
+    let value = Some(68_719_476_735.25);
+    let point = Point {
+      start: "2026-12-31T23:00:00Z".parse().unwrap(),
+      average: value,
+      minimum: value,
+      maximum: value,
+      recorded_minutes: 10_000,
+    };
+    let series = Series {
+      metric: Metric::GpuMemoryDedicated,
+      unit: Unit::Byte,
+      subject: HistorySubject::Gpu {
+        name: Name::new(&"あ".repeat(128)),
+      },
+      points: vec![point; HistoryQuery::MAX_POINTS as usize + 1],
+    };
+    let bytes = encode(Ok(vec![series; HistoryQuery::MAX_SERIES]));
+    assert!(bytes.len() > MAX_ANSWER_BYTES / 2, "{}", bytes.len());
   }
 }

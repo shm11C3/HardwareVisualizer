@@ -2,6 +2,7 @@
 //! Off means no endpoint, no subscription and no stored snapshot.
 
 mod answers;
+mod archive;
 
 use std::{
   io,
@@ -18,7 +19,8 @@ use hardviz_core::{
 use hardviz_mcp::{
   Address, Endpoint,
   query::{
-    Capabilities, Current, CurrentQuery, Inventory, Name, QueryError, QueryService,
+    Capabilities, Current, CurrentQuery, History, HistoryQuery, Inventory, Name,
+    QueryError, QueryService,
   },
 };
 use tokio::{
@@ -27,6 +29,7 @@ use tokio::{
   task::JoinHandle,
 };
 
+use self::archive::Archive;
 use super::machine;
 use crate::saved::{folders::IDENTIFIER, settings::Values};
 
@@ -55,6 +58,7 @@ pub struct ExternalAccess {
   wanted: AtomicBool,
   is_on: watch::Sender<bool>,
   status: watch::Sender<Status>,
+  archive: Arc<Archive>,
   task: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -66,14 +70,17 @@ impl ExternalAccess {
       wanted: AtomicBool::default(),
       is_on: watch::Sender::default(),
       status: watch::Sender::default(),
+      archive: Arc::default(),
       task: Mutex::default(),
     }
   }
 
   /// `owns_identifier` is `false` for an app on somebody's copy of the data. Programs
-  /// that ask reach the usual one.
+  /// that ask reach the usual one. `has_archive` is `false` when the history could
+  /// not be opened.
   pub fn start(
     owns_identifier: bool,
+    has_archive: bool,
     values: &Values,
     history: Arc<HistoryStore>,
     bus: EventBus,
@@ -81,6 +88,7 @@ impl ExternalAccess {
   ) -> Self {
     let access = Self {
       is_offered: IS_AVAILABLE && owns_identifier,
+      archive: Arc::new(Archive::new(has_archive)),
       ..Self::demo()
     };
     if access.is_offered {
@@ -101,6 +109,7 @@ impl ExternalAccess {
       identifier,
       self.is_on.subscribe(),
       self.status.clone(),
+      Arc::clone(&self.archive),
       history,
       bus,
     ));
@@ -118,6 +127,7 @@ impl ExternalAccess {
   /// Does nothing when the settings say the same as before, so that they cannot
   /// undo what [`Self::set`] did while they could not be saved.
   pub fn follow(&self, values: &Values) {
+    self.archive.follow(values.core.hardware_archive.enabled);
     let wanted = values.external_access.is_on();
     if self.wanted.swap(wanted, Ordering::Relaxed) != wanted {
       self.set(wanted);
@@ -154,6 +164,7 @@ async fn run(
   identifier: &'static str,
   mut is_on: watch::Receiver<bool>,
   status: watch::Sender<Status>,
+  archive: Arc<Archive>,
   history: Arc<HistoryStore>,
   bus: EventBus,
 ) {
@@ -166,6 +177,7 @@ async fn run(
       latest: Mutex::default(),
       gpu_ids: Arc::clone(&gpu_ids),
       parts: tokio::sync::Mutex::default(),
+      archive: Arc::clone(&archive),
       status: status.clone(),
     };
     let failure = tokio::select! {
@@ -220,6 +232,7 @@ struct Service {
   gpu_ids: Arc<Mutex<Vec<String>>>,
   /// Held while they are read, so that a second query waits for the first.
   parts: tokio::sync::Mutex<answers::Parts>,
+  archive: Arc<Archive>,
   status: watch::Sender<Status>,
 }
 
@@ -250,7 +263,9 @@ impl QueryService for Service {
   }
 
   async fn capabilities(&self) -> Result<Capabilities, QueryError> {
-    Ok(answers::capabilities(&self.latest()?.snapshot))
+    let latest = self.latest()?;
+    let history = self.archive.capability().await;
+    Ok(answers::capabilities(&latest.snapshot, history))
   }
 
   async fn inventory(&self) -> Result<Inventory, QueryError> {
@@ -277,6 +292,10 @@ impl QueryService for Service {
     let latest = self.latest()?;
     let gpu_ids = &mut lock_unpoisoned(&self.gpu_ids);
     Ok(answers::current(&latest, &query, gpu_ids))
+  }
+
+  async fn metric_history(&self, query: HistoryQuery) -> Result<History, QueryError> {
+    self.archive.history(&query, crate::clock::now()).await
   }
 }
 

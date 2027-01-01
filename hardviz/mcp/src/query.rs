@@ -3,12 +3,18 @@
 //! Doc comments on fields become descriptions in the JSON Schema an AI client
 //! reads, so they are written for that reader.
 
+mod history;
+
 use std::borrow::Cow;
 use std::future::Future;
 
 use chrono::{DateTime, Utc};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
+
+pub use history::{
+  History, HistoryCapability, HistoryQuery, HistorySubject, Point, Series,
+};
 
 /// Answers the queries. The application implements it over Core's data; the
 /// MCP server only calls it.
@@ -26,6 +32,11 @@ pub trait QueryService: Send + Sync + 'static {
     &self,
     query: CurrentQuery,
   ) -> impl Future<Output = Result<Current, QueryError>> + Send;
+
+  fn metric_history(
+    &self,
+    query: HistoryQuery,
+  ) -> impl Future<Output = Result<History, QueryError>> + Send;
 }
 
 /// Why a query has no answer.
@@ -42,6 +53,8 @@ pub enum QueryError {
   InvalidQuery {
     detail: String,
   },
+  /// The database is closed, converting or failed.
+  HistoryUnavailable,
   /// Too many queries at once.
   Busy,
   Timeout,
@@ -56,6 +69,7 @@ impl QueryError {
       Self::IncompatibleVersion => "incompatible_version",
       Self::NotReady => "not_ready",
       Self::InvalidQuery { .. } => "invalid_query",
+      Self::HistoryUnavailable => "history_unavailable",
       Self::Busy => "busy",
       Self::Timeout => "timeout",
       Self::Internal => "internal",
@@ -69,6 +83,7 @@ impl QueryError {
       Self::IncompatibleVersion => "HardwareVisualizer was updated while this AI client was running. Restart the AI client.".into(),
       Self::NotReady => "HardwareVisualizer is still starting and has no readings yet. Try again in a few seconds.".into(),
       Self::InvalidQuery { detail } => format!("The query is not valid: {detail}").into(),
+      Self::HistoryUnavailable => "HardwareVisualizer cannot read its recorded history now. This does not mean that nothing was recorded. The Insights screen of HardwareVisualizer shows more.".into(),
       Self::Busy => "HardwareVisualizer is answering too many queries. Try again in a few seconds.".into(),
       Self::Timeout => "HardwareVisualizer took too long to answer. Try again.".into(),
       Self::Internal => "HardwareVisualizer could not answer. Its log file has the details.".into(),
@@ -200,6 +215,21 @@ impl Metric {
     }
   }
 
+  /// Whether its readings are recorded.
+  pub fn has_history(self) -> bool {
+    !matches!(
+      self,
+      Self::GpuClockLimits | Self::GpuFanLevel | Self::MotherboardTemperature
+    )
+  }
+
+  /// As clients write it.
+  fn name(self) -> String {
+    let name = serde_json::to_value(self).ok();
+    let name = name.as_ref().and_then(|name| name.as_str());
+    name.unwrap_or_default().to_owned()
+  }
+
   pub fn unit(self) -> Unit {
     self.definition().0
   }
@@ -231,6 +261,7 @@ pub struct Capabilities {
   /// local days. Null when it cannot be read.
   pub time_zone: Option<String>,
   pub metrics: Vec<MetricCapability>,
+  pub history: HistoryCapability,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -250,6 +281,8 @@ pub struct MetricCapability {
   /// "unknown" means that HardwareVisualizer cannot tell whether this PC
   /// supports the metric. Do not report it as unsupported.
   pub support: Support,
+  /// Whether get_metric_history knows this metric.
+  pub has_history: bool,
 }
 
 impl MetricCapability {
@@ -259,6 +292,7 @@ impl MetricCapability {
       unit: metric.unit(),
       description: metric.description().into(),
       support,
+      has_history: metric.has_history(),
     }
   }
 }

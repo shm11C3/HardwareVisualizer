@@ -396,7 +396,7 @@ fn band(
 ) -> Band {
   let minutes = average
     .iter()
-    .map(|point| (point.timestamp, point.value_count));
+    .map(|point| (point.timestamp, point.minute_count));
   let minutes = on_grid(range, 0, minutes);
   let place = |series| place(range, series, divisor);
   Band {
@@ -995,7 +995,7 @@ mod tests {
     let point = |offset: i64, value: f64| ArchiveSeriesPoint {
       timestamp: first + offset * range.bucket_ms,
       value: Some(value),
-      value_count: 1,
+      minute_count: 1,
     };
     let after = range.buckets().len() as i64;
     let result = band(
