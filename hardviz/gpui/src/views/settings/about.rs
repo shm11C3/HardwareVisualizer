@@ -1,14 +1,18 @@
 //! Which app this is, and where to find out more.
 
-use gpui::{App, ClickEvent, Div, ParentElement, Styled, Window, div};
+use gpui::{App, ClickEvent, Div, Window, div, prelude::*, px};
 use gpui_component::{
   button::{Button, ButtonVariants},
   clipboard::Clipboard,
 };
 
 use crate::{
+  appearance::theme::Palette,
   text::i18n::{Language, Text, language, message, t},
-  ui::parts::note,
+  ui::{
+    icon::{Icon, icon},
+    parts::note,
+  },
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -43,11 +47,15 @@ pub fn links(
   show_report: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
   cx: &App,
 ) -> Div {
-  let link = |id: &'static str, label: Text, url: String| {
+  let foreground = Palette::get(cx).foreground;
+  let link = |id: &'static str, symbol: Option<Icon>, label: Text, url: String| {
     Button::new(id)
       .secondary()
       .label(t(cx, label))
-      .icon(gpui_component::Icon::default().path("icons/external-link.svg"))
+      .when_some(symbol, |button, symbol| {
+        button.icon(gpui_component::Icon::default().path(symbol.path()))
+      })
+      .child(icon(Icon::ExternalLink, px(14.), foreground))
       .on_click(move |_, _, cx| cx.open_url(&url))
   };
   div()
@@ -55,13 +63,24 @@ pub fn links(
     .flex_wrap()
     .gap_3()
     .py_4()
-    .child(link("github", Text::ViewOnGitHub, REPOSITORY.into()))
+    .child(link(
+      "github",
+      Some(Icon::GitHub),
+      Text::ViewOnGitHub,
+      REPOSITORY.into(),
+    ))
     .child(link(
       "latest-version",
+      None,
       Text::LatestVersion,
       format!("{REPOSITORY}/releases/latest"),
     ))
-    .child(link("survey", Text::AnswerSurvey, survey(language(cx))))
+    .child(link(
+      "survey",
+      Some(Icon::Clipboard),
+      Text::AnswerSurvey,
+      survey(language(cx)),
+    ))
     .child(
       Button::new("license")
         .secondary()
