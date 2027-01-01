@@ -16,6 +16,7 @@ pub struct GpuSample {
   pub cooler_level: Option<u32>,
   pub clocks: GpuClocks,
   pub clock_limits: GpuClockLimits,
+  pub power: GpuPower,
   pub source: String,
 }
 
@@ -87,6 +88,20 @@ pub enum GpuClockLimits {
   Unsupported,
   /// The active reasons; empty when nothing limits the clocks.
   Reported(Vec<GpuClockLimitReason>),
+}
+
+/// The power one GPU and its board draw.
+///
+/// macOS reports the power of its one GPU for the whole system, in
+/// [`PowerDraw::gpu_watts`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum GpuPower {
+  /// The GPU has not answered.
+  #[default]
+  Unknown,
+  /// This app cannot read this GPU's own power.
+  Unsupported,
+  Watts(f32),
 }
 
 /// One CCD slot in the current single-package topology. Slot numbers are
@@ -165,6 +180,7 @@ pub struct GpuMetric {
   pub gpu_cooler_level: Option<u32>,
   pub gpu_clocks: GpuClocks,
   pub gpu_clock_limits: GpuClockLimits,
+  pub gpu_power: GpuPower,
 }
 
 /// Availability state for best-effort live sensor sampling.

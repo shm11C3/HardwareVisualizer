@@ -19,11 +19,12 @@ pub use external_sensor_device::{
 };
 pub use metrics::{
   CpuCcdTemperature, CpuCoreTemperature, CpuPackageThermalStatus, FanSpeedStatus,
-  GpuClockLimitReason, GpuClockLimits, GpuClocks, GpuMetric, GpuSample, MetricsSnapshot,
-  MotherboardFanSpeed, MotherboardSensorCollection, MotherboardSensorSample,
-  MotherboardTemperature, MotherboardVoltage, OptionalSensorProviderOutcomes, PowerDraw,
-  ProcessGpuUsageSpan, ProcessSample, SensorAvailability, SensorEnablement,
-  SensorSupport, SensorTemperature, SuperIoIdentification, TemperatureSample,
+  GpuClockLimitReason, GpuClockLimits, GpuClocks, GpuMetric, GpuPower, GpuSample,
+  MetricsSnapshot, MotherboardFanSpeed, MotherboardSensorCollection,
+  MotherboardSensorSample, MotherboardTemperature, MotherboardVoltage,
+  OptionalSensorProviderOutcomes, PowerDraw, ProcessGpuUsageSpan, ProcessSample,
+  SensorAvailability, SensorEnablement, SensorSupport, SensorTemperature,
+  SuperIoIdentification, TemperatureSample,
 };
 pub use provider_outcome::{
   AttemptResult, ConfigurationSequence, CpuTemperatureNotAnswered,

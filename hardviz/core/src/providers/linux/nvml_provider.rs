@@ -13,8 +13,8 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio::time::{Instant, timeout_at};
 
 use super::drm_sys;
-use crate::models::{GpuClockLimits, GpuClocks};
-use crate::providers::nvml_clock_limits;
+use crate::models::{GpuClockLimits, GpuClocks, GpuPower};
+use crate::providers::{nvml_clock_limits, nvml_power};
 use crate::utils::sync::lock_unpoisoned;
 
 const PCI_SYSFS: &str = "/sys/bus/pci";
@@ -59,13 +59,16 @@ fn pci_adapter_ready(pci: &Path, address: &str) -> bool {
     .is_ok_and(|status| status.trim() == "active")
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct NvidiaReadings {
   pub(crate) usage: Option<f32>,
   pub(crate) temperature: Option<f32>,
   pub(crate) dedicated_memory_kb: Option<f32>,
   pub(crate) clocks: GpuClocks,
   pub(crate) clock_limits: GpuClockLimits,
+  pub(crate) power: GpuPower,
+  /// The highest fan speed in percent, which can exceed 100. 0 is a stopped fan.
+  pub(crate) cooler_level: Option<u32>,
 }
 
 impl NvidiaReadings {
@@ -75,6 +78,8 @@ impl NvidiaReadings {
     memory_bytes: Option<(u64, u64)>,
     clocks: GpuClocks,
     clock_limits: GpuClockLimits,
+    power: GpuPower,
+    cooler_level: Option<u32>,
   ) -> Option<Self> {
     let readings = Self {
       usage: usage_percent
@@ -88,6 +93,8 @@ impl NvidiaReadings {
         .map(|(used, _)| used as f32 / 1024.0),
       clocks,
       clock_limits,
+      power,
+      cooler_level,
     };
     (readings != Self::default()).then_some(readings)
   }
@@ -150,6 +157,8 @@ pub(crate) async fn sample(
               device.clock_info(Clock::Memory).ok(),
             ),
             read_clock_limits(&device),
+            power_from_nvml(device.power_usage()),
+            read_cooler_level(&device),
           )
         },
       )
@@ -331,6 +340,60 @@ fn clock_limits_from_nvml(reasons: Result<u64, NvmlError>) -> GpuClockLimits {
   }
 }
 
+/// The library or the GPU has no such reading, so asking again cannot help.
+fn is_unsupported(error: &NvmlError) -> bool {
+  matches!(
+    error,
+    NvmlError::NotSupported
+      | NvmlError::FunctionNotFound
+      | NvmlError::FailedToLoadSymbol(_)
+  )
+}
+
+fn power_from_nvml(milliwatts: Result<u32, NvmlError>) -> GpuPower {
+  match milliwatts {
+    Ok(milliwatts) => nvml_power::from_milliwatts(milliwatts),
+    Err(error) if is_unsupported(&error) => GpuPower::Unsupported,
+    Err(_) => GpuPower::Unknown,
+  }
+}
+
+fn read_cooler_level(device: &Device<'_>) -> Option<u32> {
+  highest_fan_speed(
+    device.num_fans(),
+    |fan| device.fan_speed(fan),
+    || {
+      let read = device.nvml().lib().nvmlDeviceGetFanSpeed.as_ref().ok()?;
+      let mut speed = 0;
+      // SAFETY: The handle belongs to this NVML instance and the query writes
+      // one unsigned integer.
+      unsafe { nvml_try(read(device.handle(), &mut speed)).ok()? };
+      Some(speed)
+    },
+  )
+}
+
+/// The highest speed of a card's fans in percent. It is absent when one fan
+/// does not answer, because that fan could be the fastest.
+fn highest_fan_speed(
+  count: Result<u32, NvmlError>,
+  indexed: impl FnMut(u32) -> Result<u32, NvmlError>,
+  unindexed: impl FnOnce() -> Option<u32>,
+) -> Option<u32> {
+  // NVML gives a percentage of the fan's rated maximum, which a card can exceed.
+  const MAX_PLAUSIBLE_PERCENT: u32 = 200;
+  let speeds = count.and_then(|count| (0..count).map(indexed).collect::<Result<_, _>>());
+  let speeds: Vec<u32> = match speeds {
+    Ok(speeds) => speeds,
+    Err(error) if is_unsupported(&error) => vec![unindexed()?],
+    Err(_) => return None,
+  };
+  speeds
+    .into_iter()
+    .max()
+    .filter(|&percent| percent <= MAX_PLAUSIBLE_PERCENT)
+}
+
 fn read_memory(device: &Device<'_>) -> Option<(u64, u64)> {
   memory_with_legacy_fallback(
     device
@@ -462,6 +525,8 @@ mod tests {
           None,
           GpuClocks::default(),
           GpuClockLimits::Unknown,
+          GpuPower::Unknown,
+          None,
         )
       })
       .await;
@@ -480,6 +545,8 @@ mod tests {
           None,
           GpuClocks::default(),
           GpuClockLimits::Unknown,
+          GpuPower::Unknown,
+          None,
         )
       })
       .await;
@@ -504,6 +571,8 @@ mod tests {
           None,
           GpuClocks::default(),
           GpuClockLimits::Unknown,
+          GpuPower::Unknown,
+          None,
         )
       })
       .await;
@@ -545,6 +614,8 @@ mod tests {
           None,
           GpuClocks::default(),
           GpuClockLimits::Unknown,
+          GpuPower::Unknown,
+          None,
         )
       })
       .await;
@@ -588,6 +659,65 @@ mod tests {
   }
 
   #[test]
+  fn power_separates_unsupported_from_failed_and_from_zero() {
+    assert_eq!(power_from_nvml(Ok(45_000)), GpuPower::Watts(45.0));
+    assert_eq!(power_from_nvml(Ok(0)), GpuPower::Watts(0.0));
+    for error in [
+      NvmlError::NotSupported,
+      NvmlError::FunctionNotFound,
+      NvmlError::FailedToLoadSymbol("synthetic missing symbol".into()),
+    ] {
+      assert_eq!(power_from_nvml(Err(error)), GpuPower::Unsupported);
+    }
+    assert_eq!(power_from_nvml(Err(NvmlError::GpuLost)), GpuPower::Unknown);
+  }
+
+  #[test]
+  fn a_card_shows_its_fastest_fan_and_a_stopped_fan_reads_zero() {
+    let unindexed = || panic!("the indexed query was available");
+    let speeds = [30, 130];
+    assert_eq!(
+      highest_fan_speed(Ok(2), |fan| Ok(speeds[fan as usize]), unindexed),
+      Some(130)
+    );
+    assert_eq!(highest_fan_speed(Ok(2), |_| Ok(0), unindexed), Some(0));
+    assert_eq!(highest_fan_speed(Ok(1), |_| Ok(200), unindexed), Some(200));
+    assert_eq!(highest_fan_speed(Ok(1), |_| Ok(201), unindexed), None);
+    assert_eq!(highest_fan_speed(Ok(0), |_| Ok(50), unindexed), None);
+  }
+
+  #[test]
+  fn a_failed_fan_read_is_unavailable_and_not_retried_without_an_index() {
+    let unindexed = || panic!("the indexed query was available");
+    let one_fails = |fan| {
+      if fan == 0 {
+        Ok(40)
+      } else {
+        Err(NvmlError::Unknown)
+      }
+    };
+    assert_eq!(highest_fan_speed(Ok(2), one_fails, unindexed), None);
+    assert_eq!(
+      highest_fan_speed(Err(NvmlError::GpuLost), |_| Ok(40), unindexed),
+      None
+    );
+  }
+
+  #[test]
+  fn a_driver_without_the_indexed_fan_query_reads_one_fan() {
+    let missing = || NvmlError::FailedToLoadSymbol("synthetic missing symbol".into());
+    assert_eq!(
+      highest_fan_speed(Err(missing()), |_| Ok(1), || Some(55)),
+      Some(55)
+    );
+    assert_eq!(
+      highest_fan_speed(Ok(2), |_| Err(NvmlError::NotSupported), || Some(0)),
+      Some(0)
+    );
+    assert_eq!(highest_fan_speed(Err(missing()), |_| Ok(1), || None), None);
+  }
+
+  #[test]
   fn keeps_partial_readings_and_distinguishes_idle_from_unavailable() {
     assert_eq!(
       NvidiaReadings::from_nvml(
@@ -595,7 +725,9 @@ mod tests {
         None,
         Some((4096, 8192)),
         GpuClocks::default(),
-        GpuClockLimits::Unknown
+        GpuClockLimits::Unknown,
+        GpuPower::Unknown,
+        None
       ),
       Some(NvidiaReadings {
         usage: Some(0.0),
@@ -603,6 +735,7 @@ mod tests {
         dedicated_memory_kb: Some(4.0),
         clocks: GpuClocks::default(),
         clock_limits: GpuClockLimits::Unknown,
+        ..NvidiaReadings::default()
       })
     );
     assert_eq!(
@@ -611,7 +744,9 @@ mod tests {
         Some(68),
         Some((0, 8192)),
         GpuClocks::default(),
-        GpuClockLimits::Unknown
+        GpuClockLimits::Unknown,
+        GpuPower::Unknown,
+        None
       ),
       Some(NvidiaReadings {
         usage: None,
@@ -619,6 +754,7 @@ mod tests {
         dedicated_memory_kb: Some(0.0),
         clocks: GpuClocks::default(),
         clock_limits: GpuClockLimits::Unknown,
+        ..NvidiaReadings::default()
       })
     );
     assert_eq!(
@@ -627,14 +763,24 @@ mod tests {
         None,
         None,
         GpuClocks::default(),
-        GpuClockLimits::Unknown
+        GpuClockLimits::Unknown,
+        GpuPower::Unknown,
+        None
       ),
       None
     );
 
     let clocks = GpuClocks::from_driver_mhz(Some(210), Some(405));
     assert_eq!(
-      NvidiaReadings::from_nvml(None, None, None, clocks, GpuClockLimits::Unknown),
+      NvidiaReadings::from_nvml(
+        None,
+        None,
+        None,
+        clocks,
+        GpuClockLimits::Unknown,
+        GpuPower::Unknown,
+        None
+      ),
       Some(NvidiaReadings {
         clocks,
         ..NvidiaReadings::default()
@@ -650,7 +796,9 @@ mod tests {
         Some(u32::MAX),
         Some((9, 8)),
         GpuClocks::default(),
-        GpuClockLimits::Unknown
+        GpuClockLimits::Unknown,
+        GpuPower::Unknown,
+        None
       ),
       None
     );
@@ -660,7 +808,9 @@ mod tests {
         Some(0),
         Some((0, 0)),
         GpuClocks::default(),
-        GpuClockLimits::Unknown
+        GpuClockLimits::Unknown,
+        GpuPower::Unknown,
+        None
       ),
       Some(NvidiaReadings {
         usage: Some(100.0),
@@ -668,6 +818,7 @@ mod tests {
         dedicated_memory_kb: None,
         clocks: GpuClocks::default(),
         clock_limits: GpuClockLimits::Unknown,
+        ..NvidiaReadings::default()
       })
     );
   }
@@ -690,6 +841,8 @@ mod tests {
             None,
             GpuClocks::default(),
             GpuClockLimits::Unknown,
+            GpuPower::Unknown,
+            None,
           ),
           "0000:01:00.1" => NvidiaReadings::from_nvml(
             None,
@@ -697,6 +850,8 @@ mod tests {
             None,
             GpuClocks::default(),
             GpuClockLimits::Unknown,
+            GpuPower::Unknown,
+            None,
           ),
           "0001:01:00.0" => None,
           _ => unreachable!(),
@@ -729,6 +884,8 @@ mod tests {
           None,
           GpuClocks::default(),
           GpuClockLimits::Unknown,
+          GpuPower::Unknown,
+          None,
         )
       },
     );
