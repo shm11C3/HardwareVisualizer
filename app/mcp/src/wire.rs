@@ -5,11 +5,13 @@
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::query::{CurrentQuery, HistoryQuery, Name, QueryError};
+use crate::query::{
+  CurrentQuery, HistoryQuery, Name, ProcessUsageQuery, QueryError, WorkloadPeriodsQuery,
+};
 
 /// Raise it with every change to a query, a result or this module. Both ends
 /// come from the same build, so nothing older has to be understood.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 pub const MAX_QUERY_BYTES: usize = 16 * 1024;
 pub const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
@@ -26,6 +28,8 @@ pub enum Query {
   Inventory,
   Current(CurrentQuery),
   MetricHistory(HistoryQuery),
+  ProcessUsage(ProcessUsageQuery),
+  WorkloadPeriods(WorkloadPeriodsQuery),
 }
 
 /// The part every version can read, so a mismatch is recognized even when the
@@ -99,9 +103,9 @@ pub async fn write_frame(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::query::Metric;
+  use crate::query::{Metric, UsageOrder};
 
-  fn queries() -> [Query; 5] {
+  fn queries() -> [Query; 7] {
     [
       Query::Capabilities,
       Query::Inventory,
@@ -115,6 +119,17 @@ mod tests {
         end: "2027-01-31T10:00:00Z".parse().unwrap(),
         points: Some(60),
         device: Some(Name::new("Some GPU")),
+      }),
+      Query::ProcessUsage(ProcessUsageQuery {
+        order_by: UsageOrder::Gpu,
+        limit: Some(5),
+        ..Default::default()
+      }),
+      Query::WorkloadPeriods(WorkloadPeriodsQuery {
+        start: "2027-01-31T18:00:00+09:00".parse().unwrap(),
+        end: "2027-01-31T10:00:00Z".parse().unwrap(),
+        name: Some(Name::new("some.exe")),
+        limit: None,
       }),
     ]
   }

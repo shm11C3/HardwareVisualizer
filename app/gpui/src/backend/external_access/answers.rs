@@ -1,7 +1,11 @@
 //! What Core knows, as other programs get it. Every field is named here, so a new
 //! one in Core stays private until somebody adds it.
 
-use std::{sync::Arc, time::Instant};
+use std::{
+  collections::HashMap,
+  sync::Arc,
+  time::{Duration, Instant},
+};
 
 use chrono::{DateTime, Utc};
 use hardviz_core::{
@@ -9,15 +13,18 @@ use hardviz_core::{
   models::{
     FanSpeedStatus, GpuClockLimitReason, GpuClockLimits, GpuMetric, GpuPower,
     MetricsSnapshot, MotherboardFanSpeed, SensorSupport,
-    hardware::{GraphicInfo, MemoryInfo, MotherboardInfo, StorageInfo},
+    hardware::{GraphicInfo, MemoryInfo, MotherboardInfo, ProcessInfo, StorageInfo},
   },
 };
 use hardviz_mcp::query::{
   self, Capabilities, ClockLimitReason, Current, CurrentQuery, DriveKind,
   HistoryCapability, Inventory, Metric, MetricCapability, MetricReading, Name, Platform,
-  Reading, Subject, Support, Value,
+  ProcessUsage, ProcessUsageQuery, ProgramUsage, Reading, Subject, Support, UsageTime,
+  Value,
 };
+use hardviz_persistence::workload_period::is_generic_runtime;
 
+use super::archive::processes::{ranked, rounded};
 use crate::{
   backend::Cpu,
   monitoring::live::{gibibytes, memory_type},
@@ -51,6 +58,50 @@ impl Latest {
       .unwrap_or_default()
       .max(u64::try_from(measured).unwrap_or(u64::MAX))
   }
+}
+
+/// The collector measures the GPU use of programs every 10 seconds, and only while
+/// the history is recorded.
+const GPU_USE_IS_RECENT: Duration = Duration::from_secs(30);
+
+/// The programs that run now. `gpu` is the last snapshot with their GPU use.
+pub fn process_usage(
+  latest: &Latest,
+  gpu: Option<&Latest>,
+  processes: Vec<ProcessInfo>,
+  query: &ProcessUsageQuery,
+) -> ProcessUsage {
+  let gpu = gpu.filter(|gpu| gpu.arrived.elapsed() < GPU_USE_IS_RECENT);
+  let gpu_percent = |name: &str| {
+    let of_name = gpu?.snapshot.processes.iter();
+    let of_name = of_name.filter(|process| process.name == name);
+    let percents = of_name.filter_map(|process| process.gpu_usage?.average_percent());
+    // Core knows that a program without a reading used no GPU meanwhile.
+    Some(rounded(percents.fold(0., |sum, percent| sum + percent)))
+  };
+  let mut by_name: HashMap<String, (u32, f64, f64)> = HashMap::new();
+  for process in processes {
+    let (count, cpu, mebibytes) = by_name.entry(process.name).or_default();
+    *count += 1;
+    *cpu += f64::from(process.cpu_usage);
+    *mebibytes += f64::from(process.memory_usage);
+  }
+  let programs =
+    by_name
+      .into_iter()
+      .map(|(name, (count, cpu, mebibytes))| ProgramUsage {
+        is_shared_name: is_generic_runtime(&name),
+        process_count: Some(count),
+        cpu_percent: rounded(cpu),
+        gpu_percent: gpu_percent(&name),
+        memory_bytes: (mebibytes * 1024. * 1024.) as u64,
+        recorded: None,
+        name: Name::new(&name),
+      });
+  let programs = programs.collect();
+  let age = latest.age_milliseconds(crate::clock::now());
+  let time = UsageTime::now(latest.taken_at, age);
+  ranked(query, time, programs)
 }
 
 /// What stays the same while the app runs. `None` until it has been read.
@@ -351,10 +402,13 @@ pub mod tests {
   use chrono::TimeDelta;
   use hardviz_core::{
     models::{
-      GpuClocks, MotherboardTemperature, PowerDraw, ProcessSample, hardware::CpuInfo,
+      GpuClocks, MotherboardTemperature, PowerDraw, ProcessGpuUsageSpan, ProcessSample,
+      hardware::CpuInfo,
     },
     utils::formatter::SizeUnit,
   };
+
+  use hardviz_mcp::query::UsageOrder;
 
   use super::*;
 
@@ -433,6 +487,58 @@ pub mod tests {
   fn read(snapshot: &MetricsSnapshot, metric: Metric) -> Vec<Reading> {
     let readings = readings(metric, snapshot, &mut Vec::new());
     readings.into_iter().map(|it| it.reading).collect()
+  }
+
+  #[test]
+  fn the_programs_of_now_are_added_up_by_name() {
+    let process = |pid, name: &str, cpu_usage| ProcessInfo {
+      pid,
+      start_time: 1,
+      name: name.into(),
+      cpu_usage,
+      memory_usage: 1.5,
+      gpu_usage: None,
+    };
+    let processes = || {
+      vec![
+        process(1, "browser", 2.),
+        process(2, "java", 5.),
+        process(3, "browser", 4.5),
+      ]
+    };
+    let mut measured = snapshot();
+    measured.process_gpu_collected_seconds = 10.;
+    measured.processes[0].name = "browser".into();
+    measured.processes[0].gpu_usage = Some(ProcessGpuUsageSpan {
+      usage_percent_seconds: 300.,
+      covered_seconds: 10.,
+    });
+    let measured = Latest::new(Arc::new(measured));
+    let latest = Latest::new(Arc::new(snapshot()));
+    let ask = |gpu, order_by| {
+      let query = ProcessUsageQuery {
+        order_by,
+        ..Default::default()
+      };
+      let answer = process_usage(&latest, gpu, processes(), &query);
+      assert_eq!(answer.program_count, 2);
+      let programs = answer.programs.into_iter();
+      programs
+        .map(|it| (it.name.as_str().to_owned(), it.gpu_percent))
+        .collect::<Vec<_>>()
+    };
+    let (browser, java) = ("browser".to_owned(), "java".to_owned());
+    assert_eq!(
+      ask(Some(&measured), UsageOrder::Cpu),
+      [(browser.clone(), Some(30.)), (java.clone(), Some(0.))]
+    );
+    // Without a measurement it is unknown.
+    assert_eq!(ask(None, UsageOrder::Gpu), [(browser, None), (java, None)]);
+    let answer = process_usage(&latest, None, processes(), &Default::default());
+    let browser = &answer.programs[0];
+    assert_eq!((browser.cpu_percent, browser.process_count), (6.5, Some(2)));
+    assert_eq!(browser.memory_bytes, 3 * 1_024 * 1_024);
+    assert!(answer.programs[1].is_shared_name);
   }
 
   fn no_history() -> HistoryCapability {

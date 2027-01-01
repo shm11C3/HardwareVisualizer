@@ -1,0 +1,41 @@
+{
+  "program_count": 12,
+  "programs": [
+    {
+      "cpu_percent": 30.0,
+      "gpu_percent": 90.0,
+      "is_shared_name": false,
+      "memory_bytes": 2147483648,
+      "name": "sample-game.exe",
+      "process_count": null,
+      "recorded": {
+        "cpu_minutes": 9.0,
+        "gpu_minutes": 27.0,
+        "last_seen": "2026-12-31T23:30:00Z",
+        "minutes": 30
+      }
+    },
+    {
+      "cpu_percent": 5.0,
+      "gpu_percent": null,
+      "is_shared_name": true,
+      "memory_bytes": 2147483648,
+      "name": "java.exe",
+      "process_count": null,
+      "recorded": {
+        "cpu_minutes": 1.5,
+        "gpu_minutes": null,
+        "last_seen": "2026-12-31T23:30:00Z",
+        "minutes": 30
+      }
+    }
+  ],
+  "time": {
+    "end": "2026-12-31T23:30:00Z",
+    "kind": "recorded",
+    "oldest_record": "2026-12-31T23:00:00Z",
+    "recording": true,
+    "start": "2026-12-31T22:30:00Z",
+    "starts_before_oldest_record": true
+  }
+}

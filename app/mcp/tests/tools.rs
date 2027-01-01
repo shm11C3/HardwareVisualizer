@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use hardviz_mcp::McpServer;
 use hardviz_mcp::query::{
   Capabilities, Current, CurrentQuery, History, HistoryQuery, Inventory, Name,
-  QueryError, QueryService,
+  ProcessUsage, ProcessUsageQuery, QueryError, QueryService, WorkloadPeriods,
+  WorkloadPeriodsQuery,
 };
 use sample::Sample;
 use serde_json::{Value, json};
@@ -121,7 +122,7 @@ async fn the_tool_list_is_as_recorded() {
   let mut client = Client::with_handshake(Sample).await;
   let answer = client.request("tools/list", json!({})).await;
   let tools = answer["result"]["tools"].as_array().unwrap();
-  assert_eq!(tools.len(), 4);
+  assert_eq!(tools.len(), 6);
   for tool in tools {
     assert_eq!(tool["annotations"]["readOnlyHint"], true);
     assert_golden(&format!("{}.schema", tool["name"].as_str().unwrap()), tool);
@@ -142,6 +143,14 @@ async fn the_results_are_as_recorded() {
         "start": "2027-01-01T07:30:00+09:00",
         "end": "2026-12-31T23:30:00Z",
       }),
+    ),
+    (
+      "get_process_usage",
+      json!({ "start": "2027-01-01T07:30:00+09:00", "end": "2026-12-31T23:30:00Z" }),
+    ),
+    (
+      "get_workload_periods",
+      json!({ "start": "2027-01-01T07:30:00+09:00", "end": "2026-12-31T23:30:00Z" }),
     ),
   ] {
     let answer = client.call(tool, arguments).await;
@@ -235,6 +244,16 @@ async fn wrong_arguments_are_a_tool_error_the_model_can_read() {
       json!({ "metrics": ["cpu.usage"] }),
       "start",
     ),
+    (
+      "get_process_usage",
+      json!({ "start": "2027-01-01T00:00:00Z" }),
+      "end",
+    ),
+    (
+      "get_workload_periods",
+      json!({ "start": "2027-01-01T00:00:00Z", "end": "2027-03-01T00:00:00Z" }),
+      "31 days",
+    ),
   ] {
     let error = error_of(&client.call(tool, arguments).await);
     assert_eq!(error["code"], "invalid_query");
@@ -270,13 +289,27 @@ impl QueryService for Closed {
   async fn metric_history(&self, _: HistoryQuery) -> Result<History, QueryError> {
     Err(QueryError::HistoryUnavailable)
   }
+
+  async fn process_usage(
+    &self,
+    _: ProcessUsageQuery,
+  ) -> Result<ProcessUsage, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
+
+  async fn workload_periods(
+    &self,
+    _: WorkloadPeriodsQuery,
+  ) -> Result<WorkloadPeriods, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
 }
 
 #[tokio::test]
 async fn the_tools_are_listed_and_explain_themselves_while_the_app_is_closed() {
   let mut client = Client::with_handshake(Closed).await;
   let list = client.request("tools/list", json!({})).await;
-  assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 4);
+  assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
 
   let closed = error_of(&client.call("get_capabilities", json!({})).await);
   assert_eq!(closed["code"], "app_unavailable");
@@ -316,6 +349,20 @@ impl QueryService for Askers {
   }
 
   async fn metric_history(&self, _: HistoryQuery) -> Result<History, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
+
+  async fn process_usage(
+    &self,
+    _: ProcessUsageQuery,
+  ) -> Result<ProcessUsage, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
+
+  async fn workload_periods(
+    &self,
+    _: WorkloadPeriodsQuery,
+  ) -> Result<WorkloadPeriods, QueryError> {
     Err(QueryError::HistoryUnavailable)
   }
 }

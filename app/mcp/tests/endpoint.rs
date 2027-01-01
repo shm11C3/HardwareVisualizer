@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use hardviz_mcp::query::{
   Capabilities, Current, CurrentQuery, History, HistoryQuery, Inventory, Metric, Name,
-  QueryError, QueryService,
+  ProcessUsage, ProcessUsageQuery, QueryError, QueryService, WorkloadPeriods,
+  WorkloadPeriodsQuery,
 };
 use hardviz_mcp::{Address, Client, Endpoint};
 use sample::Sample;
@@ -91,6 +92,21 @@ async fn the_client_gets_what_the_application_answers() {
     client.metric_history(query.clone()).await.unwrap(),
     Sample.metric_history(query).await.unwrap()
   );
+  let query = ProcessUsageQuery::default();
+  assert_eq!(
+    client.process_usage(query.clone()).await.unwrap(),
+    Sample.process_usage(query).await.unwrap()
+  );
+  let query = WorkloadPeriodsQuery {
+    start: "2027-01-01T07:30:00+09:00".parse().unwrap(),
+    end: "2026-12-31T23:30:00Z".parse().unwrap(),
+    name: None,
+    limit: None,
+  };
+  assert_eq!(
+    client.workload_periods(query.clone()).await.unwrap(),
+    Sample.workload_periods(query).await.unwrap()
+  );
 }
 
 #[tokio::test]
@@ -128,6 +144,20 @@ impl QueryService for Askers {
   }
 
   async fn metric_history(&self, _: HistoryQuery) -> Result<History, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
+
+  async fn process_usage(
+    &self,
+    _: ProcessUsageQuery,
+  ) -> Result<ProcessUsage, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
+
+  async fn workload_periods(
+    &self,
+    _: WorkloadPeriodsQuery,
+  ) -> Result<WorkloadPeriods, QueryError> {
     Err(QueryError::HistoryUnavailable)
   }
 }
@@ -169,6 +199,20 @@ impl QueryService for Broken {
   }
 
   async fn metric_history(&self, _: HistoryQuery) -> Result<History, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
+
+  async fn process_usage(
+    &self,
+    _: ProcessUsageQuery,
+  ) -> Result<ProcessUsage, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
+
+  async fn workload_periods(
+    &self,
+    _: WorkloadPeriodsQuery,
+  ) -> Result<WorkloadPeriods, QueryError> {
     Err(QueryError::HistoryUnavailable)
   }
 }

@@ -4,6 +4,7 @@
 //! reads, so they are written for that reader.
 
 mod history;
+mod processes;
 
 use std::borrow::Cow;
 use std::future::Future;
@@ -14,6 +15,11 @@ use serde::{Deserialize, Serialize};
 
 pub use history::{
   History, HistoryCapability, HistoryQuery, HistorySubject, Point, Series,
+};
+pub use processes::{
+  ProcessUsage, ProcessUsageQuery, ProgramUsage, RecordedRange, RecordedUsage,
+  UsageOrder, UsageSummary, UsageTime, WorkloadPeriod, WorkloadPeriods,
+  WorkloadPeriodsQuery,
 };
 
 /// Answers the queries. The application implements it over Core's data; the
@@ -37,6 +43,16 @@ pub trait QueryService: Send + Sync + 'static {
     &self,
     query: HistoryQuery,
   ) -> impl Future<Output = Result<History, QueryError>> + Send;
+
+  fn process_usage(
+    &self,
+    query: ProcessUsageQuery,
+  ) -> impl Future<Output = Result<ProcessUsage, QueryError>> + Send;
+
+  fn workload_periods(
+    &self,
+    query: WorkloadPeriodsQuery,
+  ) -> impl Future<Output = Result<WorkloadPeriods, QueryError>> + Send;
 }
 
 /// Why a query has no answer.

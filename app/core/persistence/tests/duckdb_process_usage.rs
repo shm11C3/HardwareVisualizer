@@ -10,7 +10,7 @@ use chrono::{DateTime, Duration, Utc};
 use hardviz_persistence::archive_data::{ProcessGpuStatData, ProcessStatData};
 use hardviz_persistence::database::dispatch;
 use hardviz_persistence::process_usage::{
-  AppProcessUsage, AppUsage, PeriodGpuUsage, app_process_usage, app_usage,
+  AppProcessUsage, AppUsage, PeriodGpuUsage, app_process_usage, app_usage, oldest_record,
 };
 use selected_database::SelectedDatabase;
 
@@ -89,6 +89,7 @@ async fn a_period_says_what_each_app_used() {
   memory_adds_up_only_processes_that_ran_side_by_side(200).await;
   unknown_gpu_use_is_never_zero(300).await;
   days_add_up(10_000).await;
+  assert_eq!(oldest_record().await.unwrap(), Some(minute(0)));
 
   dispatch::shutdown().await.unwrap();
 }
@@ -96,6 +97,7 @@ async fn a_period_says_what_each_app_used() {
 async fn an_empty_archive_has_no_apps() {
   assert!(apps(0, 10).await.is_empty());
   assert!(processes("game", 0, 10).await.is_empty());
+  assert_eq!(oldest_record().await.unwrap(), None);
 }
 
 async fn long_use_ranks_above_a_short_peak(t: i64) {
