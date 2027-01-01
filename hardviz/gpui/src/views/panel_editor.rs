@@ -720,8 +720,9 @@ pub fn panel_controls(panel: Panel, cx: &App) -> Option<Div> {
       .flex_none()
       .items_center()
       .gap_1()
-      // The heading beside them is lower and keeps its height.
-      .my(px(-5.))
+      // They are higher than a heading. What is beside them can take more than one line.
+      .h(px(HEADER))
+      .self_start()
       .child(
         Button::new(("hide-panel", panel as usize))
           .ghost()

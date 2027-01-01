@@ -5,7 +5,7 @@ use gpui::{
   Window, div, prelude::*, px, transparent_black,
 };
 
-use super::panel_editor::panel_controls;
+use super::panel_editor::{HEADER, panel_controls};
 use crate::{
   appearance::theme::{Palette, color, metric},
   monitoring::{live::Live, panels::Panel},
@@ -294,7 +294,7 @@ impl Render for LiveGraph {
                 .items_center()
                 .justify_between()
                 .gap_x_4()
-                .child(title)
+                .child(title.h(px(HEADER)))
                 .child(legend),
             )
             .children(controls),
