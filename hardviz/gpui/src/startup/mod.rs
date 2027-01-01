@@ -10,3 +10,4 @@ pub mod former_setup;
 pub mod installer;
 pub mod instance;
 pub mod logging;
+pub mod mcp;

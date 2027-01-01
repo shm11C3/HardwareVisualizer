@@ -4,6 +4,7 @@ pub mod about;
 mod analytics;
 mod background;
 mod backups;
+pub mod external_access;
 mod graphs;
 mod kept_histories;
 mod license;
@@ -32,6 +33,7 @@ pub use sensors::{Guide, guide_button};
 
 use background::BackgroundSettings;
 use backups::BackupSettings;
+use external_access::ExternalAccessSetting;
 use graphs::GraphSettings;
 use kept_histories::KeptHistories;
 use license::LicensePage;
@@ -90,6 +92,7 @@ pub struct SettingsView {
   background: Entity<BackgroundSettings>,
   transparency: Entity<TransparencySettings>,
   graphs: Entity<GraphSettings>,
+  external_access: Entity<ExternalAccessSetting>,
   /// Shown in place of the settings.
   page: Option<AnyView>,
   scroll: ScrollHandle,
@@ -109,8 +112,8 @@ pub struct SettingsView {
 const HISTORY_PLACE: usize = 3;
 /// Below those and History.
 const SENSORS_PLACE: usize = 4;
-/// Below those, Sensors and Privacy.
-const ABOUT_PLACE: usize = 6;
+/// Below those, Sensors, Privacy and External Access.
+const ABOUT_PLACE: usize = 7;
 
 impl SettingsView {
   pub fn new(
@@ -154,6 +157,7 @@ impl SettingsView {
       background: cx.new(BackgroundSettings::new),
       transparency: cx.new(TransparencySettings::new),
       graphs: cx.new(|cx| GraphSettings::new(window, cx)),
+      external_access: cx.new(ExternalAccessSetting::new),
       page: None,
       scroll: ScrollHandle::new(),
       history_focus: cx.focus_handle(),
@@ -494,6 +498,7 @@ fn row_icon(name: Text, cx: &App) -> Option<Svg> {
     Text::OldCopy => Icon::Copy,
     Text::SensorSetup => Icon::Cpu,
     Text::ExternalComponents => Icon::Puzzle,
+    Text::ExternalAccess => Icon::Eye,
     Text::ShowGpuUsageSource => Icon::GraphicsCard,
     _ => return None,
   };
@@ -850,6 +855,7 @@ impl Render for SettingsView {
           )),
       )
       .child(section(Icon::Lock, Text::Privacy, cx).child(analytics::rows(cx)))
+      .child(self.external_access.clone())
       .child(
         section(Icon::Info, Text::About, cx)
           .id("about")

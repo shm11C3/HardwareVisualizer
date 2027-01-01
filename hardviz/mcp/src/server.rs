@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::query::{
-  Capabilities, Current, CurrentQuery, Inventory, QueryError, QueryService,
+  Capabilities, Current, CurrentQuery, Inventory, Name, QueryError, QueryService,
 };
 
 const INSTRUCTIONS: &str = "Reads this PC's hardware and its current readings from \
@@ -165,8 +165,12 @@ impl<S: QueryService> ServerHandler for McpServer<S> {
   async fn call_tool(
     &self,
     request: CallToolRequestParams,
-    _: RequestContext<RoleServer>,
+    context: RequestContext<RoleServer>,
   ) -> Result<CallToolResponse, ErrorData> {
+    let client = context
+      .client_info()
+      .map(|client| Name::new(client.title.as_ref().unwrap_or(&client.name)));
+    self.service.asked_by(client.as_ref());
     let arguments = request.arguments;
     let result = match request.name.as_ref() {
       GET_CAPABILITIES => result(match parse::<NoArguments>(arguments) {

@@ -13,6 +13,10 @@ use serde::{Deserialize, Serialize};
 /// Answers the queries. The application implements it over Core's data; the
 /// MCP server only calls it.
 pub trait QueryService: Send + Sync + 'static {
+  /// Comes before each query, with the name the AI client gives itself. Any
+  /// program can claim any name, so it is only for showing.
+  fn asked_by(&self, _client: Option<&Name>) {}
+
   fn capabilities(&self)
   -> impl Future<Output = Result<Capabilities, QueryError>> + Send;
 
@@ -61,7 +65,7 @@ impl QueryError {
   /// A sentence the user can act on.
   pub fn message(&self) -> Cow<'static, str> {
     match self {
-      Self::AppUnavailable => "HardwareVisualizer is not running, or External Access is turned off in its settings. Start HardwareVisualizer and turn on External Access. Close to Tray keeps it running after its window is closed.".into(),
+      Self::AppUnavailable => "HardwareVisualizer is not running, or MCP is turned off in its settings. Start HardwareVisualizer and turn on MCP. Close to Tray keeps it running after its window is closed.".into(),
       Self::IncompatibleVersion => "HardwareVisualizer was updated while this AI client was running. Restart the AI client.".into(),
       Self::NotReady => "HardwareVisualizer is still starting and has no readings yet. Try again in a few seconds.".into(),
       Self::InvalidQuery { detail } => format!("The query is not valid: {detail}").into(),
@@ -273,9 +277,11 @@ pub enum Support {
 pub struct Inventory {
   pub cpu: Option<Cpu>,
   pub memory: Option<Memory>,
-  pub gpus: Vec<Gpu>,
+  /// Null when they could not be read, empty when there are none.
+  pub gpus: Option<Vec<Gpu>>,
   pub motherboard: Option<Motherboard>,
-  pub drives: Vec<Drive>,
+  /// One entry for each mounted volume. Null when they could not be read.
+  pub drives: Option<Vec<Drive>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -319,6 +325,7 @@ pub struct Motherboard {
 #[schemars(inline)]
 pub struct Drive {
   pub kind: DriveKind,
+  /// Rounded to about 10 MB, as the free space.
   pub size_bytes: Option<u64>,
   pub free_bytes: Option<u64>,
 }

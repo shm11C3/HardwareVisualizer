@@ -772,7 +772,7 @@ fn repeat(
 }
 
 /// Core reports the size as text, in MB or GB depending on the OS, or as "N/A".
-fn gibibytes(size: &str) -> Option<f32> {
+pub fn gibibytes(size: &str) -> Option<f32> {
   let (value, unit) = size.split_once(' ')?;
   let value: f32 = value.parse().ok()?;
   let gibibytes = match unit {

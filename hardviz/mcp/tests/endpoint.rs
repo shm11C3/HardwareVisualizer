@@ -5,12 +5,12 @@ mod sample;
 
 use std::future::pending;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hardviz_mcp::query::{
-  Capabilities, Current, CurrentQuery, Inventory, Metric, QueryError, QueryService,
+  Capabilities, Current, CurrentQuery, Inventory, Metric, Name, QueryError, QueryService,
 };
 use hardviz_mcp::{Address, Client, Endpoint};
 use sample::Sample;
@@ -92,6 +92,44 @@ async fn the_application_may_start_and_stop_between_queries() {
     assert!(client.inventory().await.is_ok());
     application.shutdown().await;
   }
+}
+
+/// Only keeps who asked.
+#[derive(Default)]
+struct Askers(Arc<Mutex<Vec<Option<Name>>>>);
+
+impl QueryService for Askers {
+  fn asked_by(&self, client: Option<&Name>) {
+    self.0.lock().unwrap().push(client.cloned());
+  }
+
+  async fn capabilities(&self) -> Result<Capabilities, QueryError> {
+    Err(QueryError::NotReady)
+  }
+
+  async fn inventory(&self) -> Result<Inventory, QueryError> {
+    Ok(Inventory::default())
+  }
+
+  async fn current(&self, _: CurrentQuery) -> Result<Current, QueryError> {
+    Err(QueryError::NotReady)
+  }
+}
+
+#[tokio::test]
+async fn the_application_learns_who_asks() {
+  let identifier = Identifier::new("Name");
+  let address = identifier.address();
+  let service = Askers::default();
+  let askers = Arc::clone(&service.0);
+  let _application = serve(&address, service).await;
+  let client = Client::new(address);
+
+  client.inventory().await.unwrap();
+  let name = Some(Name::new("Some client"));
+  client.asked_by(name.as_ref());
+  client.inventory().await.unwrap();
+  assert_eq!(*askers.lock().unwrap(), [None, name]);
 }
 
 /// `capabilities` never finishes and `current` panics.

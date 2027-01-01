@@ -126,6 +126,7 @@ jobs:
               - '!**/*.md'
             gpui:
               - 'hardviz/gpui/**'
+              - 'hardviz/mcp/**'
               - 'Cargo.*'
               - '.cargo/**'
               - 'rust-toolchain*'

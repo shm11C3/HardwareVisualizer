@@ -18,7 +18,8 @@ described in [the same document on
   `hardviz-core`, and only the App depends on it.
 - `hardviz/mcp/` (`hardviz-mcp`): the local MCP server and the HardvizAPI query
   types ([ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md)). It depends
-  on no other workspace crate. Nothing depends on it yet.
+  on no other workspace crate. Only `hardviz-gpui` depends on it, and maps Core's
+  data to its query types.
 - `hardviz/gpui/` (`hardviz-gpui`): the App: screens, App-owned settings,
   lifecycle, tray and updates, built with GPUI
   ([ADR 0038](../adr/0038-replace-tauri-and-react-with-gpui.md)). It calls the

@@ -107,6 +107,24 @@ answered in 1.x is asked again about the same contract.
 Versions before 2.0.0 save the answer and send nothing. They share the settings of 1.x, which would
 otherwise skip the days they had reported. `--demo` does not ask, and forgets the answer.
 
+## External Access
+
+Settings calls it MCP. Lets AI clients read what the app knows through [`hardviz-mcp`](../mcp/README.md)
+([ADR 0039](../../docs/adr/0039-hardviz-api-and-local-mcp-server.md)). Off until the user has read what
+it allows and agreed. Only a development build offers it, until an update ends the MCP servers that
+keep the executable in use and Settings explains how to set up an AI client (`IS_AVAILABLE` in
+`src/backend/external_access.rs`).
+
+- `--mcp` as the first argument makes the app the MCP server of an AI client instead of opening a
+  window (`src/startup/mcp.rs`). It runs before everything else in `main`, reads no file and writes
+  nothing but MCP to standard output. It asks the running app for each answer.
+- While it is off there is no endpoint, no subscription to the snapshots and no stored one.
+- `src/backend/external_access/answers.rs` names every field that leaves the app. Before you add one, read
+  "What is never returned" in the [design](../../docs/design/hardviz-api.md).
+- When the text the user agrees to names something new, raise `CURRENT_VERSION` in
+  `ExternalAccessSettings`, so that they are asked again.
+- `externalAccess` in `settings.json` has the choice. A restore keeps the one of this PC.
+
 ## Notices at the start
 
 After the window has opened the app shows at most one of them at a time, before the question about usage

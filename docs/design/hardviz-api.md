@@ -3,9 +3,13 @@
 Status: decided under
 [ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md). The Phase 1 tools
 and the [transport](#transport) exist in
-[`hardviz/mcp/`](../../hardviz/mcp/README.md) and answer from generated data.
-Nothing reaches the application or a package yet. Tracks [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246),
-Phases 0 to 2.
+[`hardviz/mcp/`](../../hardviz/mcp/README.md). The application answers them with
+its own readings once External Access is turned on, and is the MCP server with
+`--mcp`. Only development builds offer the switch until item 4 of the
+[work order](#work-order) has dealt with updates and the setup text is there.
+
+Tracks [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246), Phases 0
+to 2.
 
 ## Product claim
 
@@ -236,11 +240,14 @@ the application running. History is not available while the application is close
 
 ### Settings
 
-One section, External Access, with:
+One section, with the name MCP, because users know that name from their AI client.
+This document and the code call the setting External Access, because an interface
+for scripts may follow. It has:
 
 - one switch, marked as a preview;
 - the last query time and the name the client gave itself, kept in memory only. No
-  history of queries is stored;
+  history of queries is stored. The name travels with each query, and any program
+  can claim any name, so it is only shown;
 - setup text for supported clients with the correct path filled in, and a copy
   button. The application does not edit other programs' configuration.
 
@@ -257,6 +264,11 @@ off. The dialog says:
    client may send what it reads to its provider, and that cannot be undone. The
    text does not say that the application sends nothing at all, because a user may
    have consented to Product Analytics.
+
+Turning the switch off takes effect even when the settings file cannot be written.
+The application then says that the change was not saved. A restored backup never
+changes this setting. An application started with `--data-dir` has no External
+Access, because programs that ask reach the usual instance.
 
 The same text stays readable in the section afterwards. The application remembers
 that the user confirmed, and which version of the text. If a later release returns
@@ -345,7 +357,8 @@ pinned and kept behind `hardviz/mcp/`.
 Off means no endpoint, no event subscription and no stored snapshot. On and idle
 means one listener and one reference to the latest snapshot. `current` reads
 memory. `inventory` runs the existing inventory read once and keeps the result;
-a second caller waits for the first.
+a second caller waits for the first. Only the drives are read each time, because
+their free space changes.
 
 History is the risk. The native database has one read lane, so a long external
 query delays the Insights screens. The dispatch functions create their own
@@ -393,9 +406,11 @@ HardvizAPI, and add version negotiation and documentation then.
 
 ## Not verified yet
 
-- The application is a Windows GUI executable. It should use the pipes its parent
-  gives it, but this has not been tried, neither on Windows nor with real clients.
-  ADR 0039, decision 3 depends on it.
+- On Windows, a GUI executable answered one real AI client, the command line of
+  Codex ([#3340](https://github.com/shm11C3/HardwareVisualizer/issues/3340)). That
+  settled the condition in ADR 0039, decision 3. Claude Code and desktop clients,
+  and whether a console window appears for a moment, must be tried before a release
+  offers the switch.
 - Sandboxed AI clients, such as Flatpak or macOS App Sandbox builds, may be unable
   to start the adapter or reach the socket.
 - Whether Windows Installer closes adapters by itself when an MSI is run by hand.

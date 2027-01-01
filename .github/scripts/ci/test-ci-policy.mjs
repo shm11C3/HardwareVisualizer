@@ -324,6 +324,8 @@ test("changes to the packages build them, and the gate waits for it", () => {
 
 test("hardviz-mcp is covered by CodeQL, CI lint/test, and excluded from unclassified", () => {
   assert.ok(filterMatches("core", "hardviz/mcp/src/server.rs"));
+  // The GPUI app answers through it, so its own tests run as well.
+  assert.ok(filterMatches("gpui", "hardviz/mcp/src/server.rs"));
   assert.equal(
     filterMatches("unclassified", "hardviz/mcp/src/server.rs"),
     false,

@@ -46,6 +46,9 @@ user, and its lifetime belongs to the client, not to HardwareVisualizer.
    stdio server with real AI clients. If it does not, the MCP server becomes a
    separate executable, and the other decisions stay. This must be settled before
    the first release, because users' client configurations then contain the path.
+   The trial passed on 2027-01-01 with one client
+   ([#3340](https://github.com/shm11C3/HardwareVisualizer/issues/3340)), so the
+   mode is being built.
 4. **External Access is off by default.** While it is off, the endpoint does not
    exist. Turning it off closes the endpoint and every open connection at once.
    The application enforces access, not the MCP server.

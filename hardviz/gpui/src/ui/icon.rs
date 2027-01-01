@@ -52,6 +52,7 @@ icons! {
   CircleHalf => "circle-half";
   Info => "info";
   Lock => "lock-simple";
+  PlugsConnected => "plugs-connected";
   PaintBucket => "paint-bucket";
   Folder => "folder";
   Off => "prohibit-inset";

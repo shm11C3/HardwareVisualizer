@@ -7,6 +7,7 @@
 mod analytics;
 mod database;
 pub mod demo;
+mod external_access;
 mod machine;
 mod old_copy;
 mod sensors;
@@ -15,6 +16,7 @@ pub use analytics::Analytics;
 pub use database::{HistoryProblem, RestoreEnd, SetAside, is_unconverted};
 #[cfg(test)]
 pub use demo::sensors as demo_sensors;
+pub use external_access::{ExternalAccess, LastQuery, Status as AccessStatus};
 pub use old_copy::OldCopy;
 pub use sensors::{Sensors, SetupEnd};
 
@@ -295,6 +297,7 @@ pub struct Backend {
   runtime: Handle,
   source: Source,
   analytics: Analytics,
+  external_access: ExternalAccess,
   /// What was read, for tests of when it is.
   #[cfg(test)]
   pub reads: std::sync::Mutex<Vec<&'static str>>,
@@ -366,6 +369,7 @@ impl Backend {
       runtime,
       source: Source::Demo(Arc::default()),
       analytics: Analytics::demo(),
+      external_access: ExternalAccess::demo(),
       #[cfg(test)]
       reads: Default::default(),
       #[cfg(test)]
@@ -379,12 +383,14 @@ impl Backend {
   }
 
   /// Start reading this machine and recording into `directory`. `label` is for the
-  /// backup that is kept when the history has to be upgraded first.
+  /// backup that is kept when the history has to be upgraded first. `owns_identifier`
+  /// is for [`ExternalAccess::start`].
   pub fn machine(
     runtime: Handle,
     directory: &Path,
     settings: &mut Settings,
     label: BackupLabel,
+    owns_identifier: bool,
   ) -> (Self, Receiver<Arc<MetricsSnapshot>>) {
     let bus = EventBus::new();
     let receiver = bus.subscribe();
@@ -398,10 +404,18 @@ impl Backend {
       &bus,
       &runtime,
     );
+    let external_access = ExternalAccess::start(
+      owns_identifier,
+      settings.values(),
+      machine.history_store(),
+      bus,
+      &runtime,
+    );
     let backend = Self {
       runtime,
       source: Source::Machine(Box::new(machine)),
       analytics,
+      external_access,
       #[cfg(test)]
       reads: Default::default(),
       #[cfg(test)]
@@ -450,6 +464,11 @@ impl Backend {
       machine.follow(&values.core);
     }
     self.analytics.follow(values);
+    self.external_access.follow(values);
+  }
+
+  pub fn external_access(&self) -> &ExternalAccess {
+    &self.external_access
   }
 
   pub fn analytics(&self) -> &Analytics {
@@ -630,6 +649,7 @@ impl Backend {
   /// Stop the workers in order and close the database. Blocks, so call it after
   /// the UI has gone.
   pub fn shutdown(&self) {
+    self.runtime.block_on(self.external_access.stop());
     self.runtime.block_on(self.analytics.stop());
     if let Source::Machine(machine) = &self.source {
       machine.shutdown(&self.runtime);

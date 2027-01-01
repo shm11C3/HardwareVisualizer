@@ -56,7 +56,7 @@ use crate::{
   startup::{
     autostart, crash,
     instance::{self, Launch},
-    logging,
+    logging, mcp,
   },
   text::i18n::Text,
   ui::icon::Assets,
@@ -199,8 +199,13 @@ fn start(
   let view_state_file = folders.view_state.join("store.json");
   let panels = ViewState::read(&view_state_file).panels();
   let label = backup::label(settings.file(), &panels);
-  let (backend, receiver) =
-    Backend::machine(runtime.clone(), &folders.data, &mut settings, label);
+  let (backend, receiver) = Backend::machine(
+    runtime.clone(),
+    &folders.data,
+    &mut settings,
+    label,
+    options.data_directory.is_none(),
+  );
   Ok(Start::Ready(Started {
     backend: Arc::new(backend),
     settings,
@@ -266,6 +271,11 @@ fn main() -> Result<(), String> {
   let mut arguments: Vec<String> = arguments
     .map(|argument| argument.to_string_lossy().into_owned())
     .collect();
+  // First, because an AI client starts one for itself beside the running app, and
+  // nothing but the server may write to standard output.
+  if mcp::is_wanted(&arguments) {
+    return mcp::run().map_err(|e| e.to_string());
+  }
   #[cfg(windows)]
   if let Some(exit_code) =
     installer::handle(&arguments).or_else(|| former_setup::handle(&arguments))
