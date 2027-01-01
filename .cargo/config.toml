@@ -2,7 +2,7 @@
 # compiled by the `cc` crate with `/MD` unless the target has `crt-static`,
 # so the executable otherwise imports MSVCP140.dll. That DLL ships with the
 # VC++ Redistributable, not with Windows, and `/DEPENDENTLOADFLAG:0x800` in
-# hardviz/gpui/build.rs means it must come from System32. Measured on
+# app/gpui/build.rs means it must come from System32. Measured on
 # 2026-09-24 on the ci profile: without this flag the executable imports
 # msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll and the
 # api-ms-win-crt-* forwarders; with it, none of them. `cc` honours the flag

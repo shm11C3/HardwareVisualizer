@@ -3,7 +3,7 @@
 Status: decided under
 [ADR 0039](../adr/0039-hardviz-api-and-local-mcp-server.md). The Phase 1 tools
 and the [transport](#transport) exist in
-[`hardviz/mcp/`](../../hardviz/mcp/README.md). The application answers them with
+[`app/mcp/`](../../app/mcp/README.md). The application answers them with
 its own readings once External Access is turned on, and is the MCP server with
 `--mcp`. Only development builds offer the switch until item 4 of the
 [work order](#work-order) has dealt with updates and the setup text is there.
@@ -46,10 +46,10 @@ flowchart LR
 | Readings, history, analysis                                   | Core, unchanged                         |
 | Mapping Core data to the query types, access policy, limits   | Application, outside its interface code |
 | External Access preference                                    | Application, in `settings.json`         |
-| MCP tools, query types, framing, endpoint, peer check, client | `hardviz/mcp/`                          |
+| MCP tools, query types, framing, endpoint, peer check, client | `app/mcp/`                              |
 | Starting and ending the `--mcp` process                       | The AI client                           |
 
-`hardviz/mcp/` depends on no other crate in the workspace. The endpoint takes the
+`app/mcp/` depends on no other crate in the workspace. The endpoint takes the
 query service as a trait, so the tools, queries and transport can be built and
 tested against generated data before the GPUI application is ready.
 
@@ -92,7 +92,7 @@ Details that are easy to get wrong:
 
 ### Limits
 
-Starting values, kept as constants in `hardviz/mcp/` and confirmed by
+Starting values, kept as constants in `app/mcp/` and confirmed by
 measurement before release.
 
 | Limit                                 | Value                                        |
@@ -333,7 +333,7 @@ and a direct call without either. The optimized trial binary was 1.8 MB, used
 about 1.9 MB of private memory and exited when its input closed. The trial had no
 IPC and was not part of the application's executable, so these numbers are a
 lower bound. `rmcp` releases often and breaks its API in major versions, so it is
-pinned and kept behind `hardviz/mcp/`.
+pinned and kept behind `app/mcp/`.
 
 ## Packaging and updates
 
@@ -385,15 +385,15 @@ Item 3 starts once the result is known. If the trial passes, item 3 adds the
 `--mcp` mode. If it fails, item 3 builds a separate executable from the same crate,
 and item 4 signs, installs and updates it.
 
-| #   | Work                                                                                                                      | Needs                                       |
-| --- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| 1   | `hardviz/mcp/`: Phase 1 tools in both MCP generations with their queries, answered from generated data; the Windows trial | This decision                               |
-| 2   | The endpoint and its client on three platforms, peer checks and limits                                                    | 1                                           |
-| 3   | Query service for `capabilities`, `inventory` and `current`; External Access settings; the `--mcp` mode or its fallback   | 1 with the trial result, 2, GPUI foundation |
-| 4   | Packages, updater, user guide in English and Japanese, README notes, tests with real clients on real machines             | 3, GPUI installers and updater              |
-| 5   | Persistence: cancellation and recorded minutes; then `metric_history`                                                     | 3                                           |
-| 6   | `process_usage` and `workload_periods`                                                                                    | 5, #3312                                    |
-| 7   | `cooling_insight`                                                                                                         | 3, 5, the new Cooling verdict in #3303      |
+| #   | Work                                                                                                                    | Needs                                       |
+| --- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| 1   | `app/mcp/`: Phase 1 tools in both MCP generations with their queries, answered from generated data; the Windows trial   | This decision                               |
+| 2   | The endpoint and its client on three platforms, peer checks and limits                                                  | 1                                           |
+| 3   | Query service for `capabilities`, `inventory` and `current`; External Access settings; the `--mcp` mode or its fallback | 1 with the trial result, 2, GPUI foundation |
+| 4   | Packages, updater, user guide in English and Japanese, README notes, tests with real clients on real machines           | 3, GPUI installers and updater              |
+| 5   | Persistence: cancellation and recorded minutes; then `metric_history`                                                   | 3                                           |
+| 6   | `process_usage` and `workload_periods`                                                                                  | 5, #3312                                    |
+| 7   | `cooling_insight`                                                                                                       | 3, 5, the new Cooling verdict in #3303      |
 
 Items 1 to 4 deliver Phases 0 and 1. Items 5 to 7 deliver Phase 2.
 All seven are planned for v2.0.0, but none is a release gate: if GPUI and its

@@ -22,7 +22,7 @@ npm run gen:licenses:tmp
 cargo run --manifest-path packager/Cargo.toml -- target/release
 ```
 
-On Windows run `hardviz/sensor-service/build-bundle.ps1` first, because the MSI
+On Windows run `app/sensor-service/build-bundle.ps1` first, because the MSI
 installs the sensor service. On Linux continue with:
 
 ```bash
@@ -30,7 +30,7 @@ packager/linux/from-deb.sh target/release/bundle/deb/*.deb <URL of the release's
 ```
 
 The packages are in `target/release/bundle/`. Installing one replaces the installed
-HardwareVisualizer. Their version is that of `hardviz/gpui/Cargo.toml`, and
+HardwareVisualizer. Their version is that of `app/gpui/Cargo.toml`, and
 `set-version.ts` changes it before the app is built.
 
 ## Release
@@ -107,7 +107,7 @@ removes the files, the shortcuts and the entry in "Installed apps" of the former
 and lets the system start the new one, if it started the former one. Turned off in Task
 Manager, it stays off. An installation that fails changes nothing. What cannot be
 removed is tried again at the next start. See `replace-setup.wxs` and
-`hardviz/gpui/src/startup/former_setup.rs`.
+`app/gpui/src/startup/former_setup.rs`.
 
 Installing on macOS is not checked.
 

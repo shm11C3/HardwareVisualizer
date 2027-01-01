@@ -2,7 +2,7 @@
 id: LRN-20260711-persist-application-preferences-through-settings
 status: promoted
 cause_status: confirmed
-scope: hardviz/gpui/src/saved and Core settings
+scope: app/gpui/src/saved and Core settings
 trigger: a new value must survive restart or is exposed as a user-facing setting
 failure_signature: AI guidance described Tauri Store as the default persisted UI store and could route application preferences around typed Rust settings ownership
 root_cause: persistence mechanism was chosen from the frontend implementation convenience instead of the user-facing ownership contract

@@ -13,8 +13,8 @@ and exit-code conventions of the existing signing and MSI tools. This native pac
 or an additional Go toolchain. A shared Unix build step may use `sh` separately.
 
 ```powershell
-./hardviz/sensor-service/build-bundle.ps1 -BuildProfile dev
-./hardviz/sensor-service/check-msi.ps1 target/debug/bundle/msi/HardwareVisualizer_0.1.0_x64_en-US.msi
+./app/sensor-service/build-bundle.ps1 -BuildProfile dev
+./app/sensor-service/check-msi.ps1 target/debug/bundle/msi/HardwareVisualizer_0.1.0_x64_en-US.msi
 ```
 
 Release is the default profile; CI passes `-BuildProfile ci`.

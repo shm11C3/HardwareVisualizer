@@ -1,7 +1,7 @@
 # Core Instructions
 
 These instructions add to the repository root `AGENTS.md` for work under
-`hardviz/core/`, including the feature crates in its subdirectories.
+`app/core/`, including the feature crates in its subdirectories.
 
 ## Ownership
 
@@ -20,14 +20,14 @@ These instructions add to the repository root `AGENTS.md` for work under
   criterion (different dependencies, privilege or process) and an update to
   the README. The App imports each crate directly; do not re-export one crate
   through another.
-- Core publishes raw facts; `hardviz/gpui` owns presentation conversion.
-- Shared hardware access belongs behind `hardviz/core/src/platform/**`. Low-level OS or
-  vendor access belongs under `hardviz/core/src/providers/**`.
-- `hardviz/core/src/utils/**` holds domain-neutral helpers only; its
+- Core publishes raw facts; `app/gpui` owns presentation conversion.
+- Shared hardware access belongs behind `app/core/src/platform/**`. Low-level OS or
+  vendor access belongs under `app/core/src/providers/**`.
+- `app/core/src/utils/**` holds domain-neutral helpers only; its
   [`AGENTS.md`](src/utils/AGENTS.md) says where hardware knowledge goes instead.
 - Use `PlatformFactory`; do not instantiate an OS platform from App code.
 
-Read [`hardviz/core/README.md`](README.md),
+Read [`app/core/README.md`](README.md),
 [`docs/architecture/backend.md`](../../docs/architecture/backend.md), and
 [`docs/design-principles.md`](../../docs/design-principles.md), and the relevant
 shared rule: [`rust.md`](../../.agents/rules/rust.md),

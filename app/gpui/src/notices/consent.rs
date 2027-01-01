@@ -216,7 +216,7 @@ pub fn links(cx: &App) -> impl IntoElement + use<> {
     (Text::PrivacyNotice, notice(language)),
     (
       Text::ClientSource,
-      format!("{REPOSITORY}/tree/main/hardviz/core/product-analytics"),
+      format!("{REPOSITORY}/tree/main/app/core/product-analytics"),
     ),
     (
       Text::ServiceSource,

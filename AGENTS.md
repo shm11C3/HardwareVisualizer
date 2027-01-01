@@ -77,14 +77,14 @@ code. See
 ## Architecture Boundaries
 
 ```text
-App (`hardviz/gpui/`)         -> screens, view state, settings, lifecycle, tray, updates
-Core (`hardviz/core/` crates) -> collector, EventBus, platform, providers, persistence
+App (`app/gpui/`)         -> screens, view state, settings, lifecycle, tray, updates
+Core (`app/core/` crates) -> collector, EventBus, platform, providers, persistence
 OS / vendor APIs, and the DuckDB history database
 ```
 
 - Core does not depend on GPUI and owns hardware facts. The App owns
   presentation conversion, interaction, views, and its lifecycle.
-- Core publishes snapshots, and `hardviz/gpui/src/backend/` passes them to the
+- Core publishes snapshots, and `app/gpui/src/backend/` passes them to the
   screens. Access to hardware stays behind Core platform and provider
   boundaries.
 - Place a new file with the owner of what it checks, generates, or operates

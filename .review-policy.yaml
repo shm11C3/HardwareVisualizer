@@ -51,30 +51,25 @@ rules:
       ["**/package.json", "**/Cargo.toml", "package-lock.json", "**/Cargo.lock"]
     level: L1
   - name: core
-    paths:
-      [
-        "hardviz/core/src/**",
-        "hardviz/core/*/src/**",
-        "hardviz/sensor-service/**",
-      ]
+    paths: ["app/core/src/**", "app/core/*/src/**", "app/sensor-service/**"]
     level: L2
     floor: L1
   - name: persistence
-    paths: ["hardviz/core/persistence/src/**"]
+    paths: ["app/core/persistence/src/**"]
     level: L3
     floor: L3
   # Clean-room native sensor implementation: implementation reviewers need the clean-room
   # attestation, so a maintainer must approve.
   - name: clean-room-implementation
-    paths: ["hardviz/core/src/providers/windows/pawn_io/**"]
+    paths: ["app/core/src/providers/windows/pawn_io/**"]
     level: L2
     floor: L2
     require_human: true
   # Opt-in Product Analytics is the one recorded exception to "no outbound telemetry".
   - name: analytics
     paths:
-      - "hardviz/core/product-analytics/**"
-      - "hardviz/gpui/src/backend/analytics.rs"
+      - "app/core/product-analytics/**"
+      - "app/gpui/src/backend/analytics.rs"
     level: L2
     floor: L2
     require_human: true
@@ -84,7 +79,7 @@ rules:
       - ".github/actions/**"
       # What the packages contain, and the key that updates are checked with.
       - "packager/src/**"
-      - "hardviz/gpui/src/update/download.rs"
+      - "app/gpui/src/update/download.rs"
       - "infra/**"
       - "SECURITY.md"
       - "CODE_SIGNING_POLICY.md"

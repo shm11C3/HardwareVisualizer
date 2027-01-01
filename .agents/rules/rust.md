@@ -1,18 +1,18 @@
 ---
-scope: "hardviz/core/**/*.rs,hardviz/gpui/**/*.rs,hardviz/mcp/**/*.rs,Cargo.toml,hardviz/core/Cargo.toml,hardviz/core/*/Cargo.toml,hardviz/gpui/Cargo.toml,hardviz/mcp/Cargo.toml"
+scope: "app/core/**/*.rs,app/gpui/**/*.rs,app/mcp/**/*.rs,Cargo.toml,app/core/Cargo.toml,app/core/*/Cargo.toml,app/gpui/Cargo.toml,app/mcp/Cargo.toml"
 ---
 
 # Rust coding instructions (HardwareVisualizer)
 
 These instructions apply to Rust code in the App and Core crates of the
-workspace: the app with its GPUI interface at `hardviz/gpui/`, the base crate
-`hardviz-core` at `hardviz/core/`, and the feature crates in its subdirectories
-(`hardviz/core/<name>/`).
+workspace: the app with its GPUI interface at `app/gpui/`, the base crate
+`hardviz-core` at `app/core/`, and the feature crates in its subdirectories
+(`app/core/<name>/`).
 
 ## Logging macros
 
 The logging macros (`log_debug!`, `log_info!`, `log_warn!`, `log_error!`,
-`log_internal!`) live in `hardviz/core/src/utils/logger.rs`. `hardviz-core`
+`log_internal!`) live in `app/core/src/utils/logger.rs`. `hardviz-core`
 imports them with `use crate::log_warn;`; a feature crate imports them from
 `hardviz_core`
 (`use hardviz_core::{log_info, log_warn};`). The macros expand to `tracing::`
@@ -39,8 +39,8 @@ log_warn!("something happened", "my_function", None::<&str>);
 Crate ownership and dependency direction are owned by
 `docs/architecture/backend.md`,
 [ADR 0033](../../docs/adr/0033-split-core-into-base-and-feature-crates.md),
-and the scoped `hardviz/core/AGENTS.md`. For hardware access, the direction is
-**`hardviz/gpui/src/backend/` → `hardviz_core::platform` →
+and the scoped `app/core/AGENTS.md`. For hardware access, the direction is
+**`app/gpui/src/backend/` → `hardviz_core::platform` →
 `hardviz_core::providers` / OS APIs**.
 
 ## Platform-conditional code
@@ -74,10 +74,10 @@ and the scoped `hardviz/core/AGENTS.md`. For hardware access, the direction is
   tests call that production function on a fixture directory or a fake
   runner. A wrapper that passes the real `/sys` or the real command holds no
   logic of its own.
-- A GPUI screen gets a test in `hardviz/gpui/src/views/tests/` for what the user
+- A GPUI screen gets a test in `app/gpui/src/views/tests/` for what the user
   does with it and what is saved. Rules that need no window stay in pure
   functions with a test beside them. See
-  [`hardviz/gpui/README.md`](../../hardviz/gpui/README.md#test).
+  [`app/gpui/README.md`](../../app/gpui/README.md#test).
 - Never re-implement the code under test inside a test module. A test that
   calls its own copy of a parser passes whatever the production parser does.
 - A fixture that stands for kernel, firmware or tool output is copied from a

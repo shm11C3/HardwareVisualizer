@@ -176,7 +176,7 @@ For CI failures, inspect the failing leaf job and its exact error before
 changing code. Treat chat memory, handoff notes, aggregate checks, and stale
 checkouts as leads, not proof.
 
-See [the tests of the app](../hardviz/gpui/README.md#test) and
+See [the tests of the app](../app/gpui/README.md#test) and
 [AI Learning Records](agents/lessons/README.md).
 
 ### DP-10: Deliver one coherent product claim at a time
