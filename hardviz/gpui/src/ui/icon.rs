@@ -64,6 +64,7 @@ icons! {
   EnterFullScreen => "corners-out";
   LeaveFullScreen => "corners-in";
   MiniMonitor => "picture-in-picture";
+  Image => "image-square";
   Plus => "plus";
   Download => "download-simple";
   Minus => "minus";
