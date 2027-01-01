@@ -90,6 +90,13 @@ fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
     .with_guessed_format()
     .map_err(|e| e.to_string())?;
   let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+  // Unlike `ImageReader::decode`, this path does not check the size of the result,
+  // which a small file can claim to be many gigabytes.
+  let mut limits = Limits::default();
+  limits
+    .reserve(decoder.total_bytes())
+    .and_then(|()| decoder.set_limits(limits))
+    .map_err(|e| e.to_string())?;
   let orientation = decoder.orientation().map_err(|e| e.to_string())?;
   let mut picture = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
   picture.apply_orientation(orientation);
@@ -695,6 +702,18 @@ pub(super) mod tests {
     let cut = (moving_gif(&[100, 100]).len() + whole.len()) / 2;
     let steps = animation(&whole[..cut], ANIMATION_BYTES).unwrap();
     assert_eq!(steps.len(), 2);
+  }
+
+  #[test]
+  fn a_small_gif_that_claims_a_huge_size_is_refused() {
+    let mut gif = moving_gif(&[100, 100]);
+    // The size of the canvas follows the six bytes of the signature.
+    gif[6..10].fill(0xff);
+    let limit = image::ImageError::Limits(image::error::LimitError::from_kind(
+      image::error::LimitErrorKind::InsufficientMemory,
+    ));
+    assert_eq!(decode(&gif).err(), Some(limit.to_string()));
+    assert!(animation(&gif, ANIMATION_BYTES).is_err());
   }
 
   #[test]
