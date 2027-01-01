@@ -32,8 +32,6 @@ pub mod hardware_archive;
 pub mod migrate;
 pub mod native_database;
 pub mod native_schema;
-pub mod process_stats;
-pub mod storage_health;
 #[cfg(test)]
 pub(crate) mod test_database;
 #[cfg(test)]

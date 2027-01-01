@@ -1,10 +1,7 @@
-//! The Storage Health family through the dispatch boundary (#2134).
-//! `duckdb_storage_health.rs` has the rules of the family itself.
+//! The Storage Health tables through the dispatch boundary (#2134). The tests in
+//! `native_database/storage_health.rs` have the rules of the tables.
 //!
-//! Identities are producer-shaped (`storage_device_id`), for the reason
-//! `duckdb_storage_health.rs`'s module doc gives: a fixture with an invented
-//! id shape would certify routing against an id namespace production never
-//! writes.
+//! The device ids come from `storage_device_id`, as in the running app.
 
 mod selected_database;
 

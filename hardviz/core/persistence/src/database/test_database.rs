@@ -175,6 +175,22 @@ impl TestDatabase {
       .unwrap()
   }
 
+  pub(crate) async fn rows<T: Send + 'static>(
+    &self,
+    sql: impl Into<String>,
+    decode: fn(&duckdb::Row<'_>) -> duckdb::Result<T>,
+  ) -> Vec<T> {
+    let sql = sql.into();
+    self
+      .request_read(NativeCancellation::new(), move |context| {
+        let mut statement = context.connection().prepare(&sql).unwrap();
+        let rows = statement.query_map([], decode).unwrap();
+        Ok(rows.collect::<Result<_, _>>().unwrap())
+      })
+      .await
+      .unwrap()
+  }
+
   pub(crate) async fn insert_minute(&self, at: DateTime<Utc>, row: HardwareArchiveRow) {
     data_archive::insert(self, NativeCancellation::new(), row, at)
       .await

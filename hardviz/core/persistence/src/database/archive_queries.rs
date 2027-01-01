@@ -964,37 +964,6 @@ pub(crate) fn fill_ambient_archive_series(
   series
 }
 
-pub async fn select_process_stats(
-  start: &str,
-  end: &str,
-  order_by_cpu_desc: bool,
-) -> Result<Vec<ProcessStatRecord>, sqlx::Error> {
-  let pool = db::get_pool().await?;
-  let order_by = if order_by_cpu_desc {
-    " ORDER BY avg_cpu_usage DESC"
-  } else {
-    " ORDER BY pid, process_name"
-  };
-  let sql = format!(
-    "SELECT
-       pid,
-       process_name,
-       AVG(cpu_usage) AS avg_cpu_usage,
-       AVG(memory_usage) AS avg_memory_usage,
-       MAX(execution_sec) AS total_execution_sec,
-       MAX(timestamp) AS latest_timestamp
-     FROM PROCESS_STATS
-     WHERE timestamp BETWEEN $1 AND $2
-     GROUP BY pid, process_name{order_by}"
-  );
-
-  sqlx::query_as::<_, ProcessStatRecord>(sqlx::AssertSqlSafe(sql))
-    .bind(start)
-    .bind(end)
-    .fetch_all(&pool)
-    .await
-}
-
 pub async fn select_gpu_names() -> Result<Vec<String>, sqlx::Error> {
   let pool = db::get_pool().await?;
   let rows = sqlx::query_as::<_, GpuNameRow>(
