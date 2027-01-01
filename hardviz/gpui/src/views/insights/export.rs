@@ -11,6 +11,7 @@ use gpui_component::{Disableable, Sizable, WindowExt, button::Button};
 use hardviz_persistence::archive_export::ArchiveExportKind;
 use tokio::task::AbortHandle;
 
+use super::Passing;
 use crate::{
   appearance::theme::Palette,
   backend::Backend,
@@ -60,12 +61,13 @@ struct Writing {
 pub fn open(selection: Selection, window: &mut Window, cx: &mut App) {
   let form = ExportForm::shared(cx);
   form.update(cx, |form, _| form.selection = selection);
-  window.open_dialog(cx, move |dialog, _, cx| {
+  let dialog = window.open_dialog(cx, move |dialog, _, cx| {
     dialog
       .title(t(cx, Text::ExportCsv))
       .w(px(560.))
       .child(form.clone())
   });
+  cx.set_global(Passing(window.window_handle().window_id(), dialog));
 }
 
 struct Shared(Entity<ExportForm>);

@@ -26,7 +26,10 @@ use crate::{
   text::i18n::{Text, t},
   tray::{self, Request},
   update,
-  views::shell::{Shell, ShowUpdate},
+  views::{
+    insights,
+    shell::{Shell, ShowUpdate},
+  },
   window::placement::{self, Place},
 };
 
@@ -418,6 +421,7 @@ fn ask(window: &mut Window, cx: &mut App) {
   history_problem::dismiss(window, cx);
   consent::dismiss(window, cx);
   update::dismiss(window, cx);
+  insights::dismiss(window, cx);
   if window.has_active_dialog(cx) {
     return;
   }

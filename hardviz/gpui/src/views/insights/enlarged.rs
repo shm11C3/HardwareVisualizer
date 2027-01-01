@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::WindowExt;
 
-use super::history::HistoryView;
+use super::{Passing, history::HistoryView};
 use crate::text::i18n::{Text, t};
 
 /// The dialog is not wider than this on a very large monitor.
@@ -29,7 +29,7 @@ pub fn open(
     _changed: cx.observe(&history, |_, _, cx| cx.notify()),
     history,
   });
-  window.open_dialog(cx, move |dialog, window, cx| {
+  let dialog = window.open_dialog(cx, move |dialog, window, cx| {
     let closed = closed.clone();
     dialog
       .title(t(cx, title))
@@ -40,6 +40,7 @@ pub fn open(
       })
       .child(content.clone())
   });
+  cx.set_global(Passing(window.window_handle().window_id(), dialog));
 }
 
 struct EnlargedChart {

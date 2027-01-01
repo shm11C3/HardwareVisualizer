@@ -20,11 +20,13 @@ use activity::ActivityView;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use cooling::CoolingView;
 use gpui::{
-  AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Point, Render,
-  ScrollHandle, SharedString, Styled, Window, div, prelude::*,
+  AnyElement, App, Context, Div, Entity, Global, IntoElement, ParentElement, Point,
+  Render, ScrollHandle, SharedString, Styled, Window, WindowId, div, prelude::*,
 };
 use gpui_base::ScrollBounce;
-use gpui_component::{InteractiveElementExt, scroll::ScrollableElement};
+use gpui_component::{
+  InteractiveElementExt, WindowExt, dialog::DialogId, scroll::ScrollableElement,
+};
 use hardviz_product_analytics::{Capability, Insight, ProductEvent};
 use history::HistoryView;
 use serde::{Deserialize, Serialize};
@@ -149,6 +151,21 @@ impl Insights {
 }
 
 /// The blocks of a tab, one below the other.
+/// The last dialog that was opened only to look at something or to start an export.
+/// Every window counts its dialogs from the beginning.
+struct Passing(WindowId, DialogId);
+
+impl Global for Passing {}
+
+/// Closes such a dialog, for a question that must not wait for it.
+pub fn dismiss(window: &mut Window, cx: &mut App) {
+  if let Some(&Passing(place, dialog)) = cx.try_global()
+    && place == window.window_handle().window_id()
+  {
+    window.close_dialog_by_id(dialog, cx);
+  }
+}
+
 fn column(parts: Vec<AnyElement>) -> Div {
   div().flex().flex_col().flex_none().gap_3().children(parts)
 }
