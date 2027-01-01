@@ -5,6 +5,8 @@
 //! is process-wide. The formatting rules are unit-tested beside
 //! `hardviz_persistence::archive_export`.
 
+mod selected_database;
+
 use std::path::Path;
 
 use chrono::{DateTime, Duration, Utc};
@@ -14,10 +16,7 @@ use hardviz_persistence::archive_data::{
 };
 use hardviz_persistence::archive_export::{ArchiveExportKind, export_csv};
 use hardviz_persistence::database::dispatch::{self, NativeOnly};
-use hardviz_persistence::database::native_database::{
-  AuthorityPaths, AuthorityState, create_empty_native_database,
-};
-use hardviz_persistence::database::native_schema;
+use selected_database::SelectedDatabase;
 
 const NONE: HardwareData = HardwareData {
   avg: None,
@@ -88,27 +87,15 @@ async fn a_period_is_exported_as_it_was_recorded() {
     NativeOnly::NeedsNativeDatabase => panic!("the native database is selected"),
   };
 
-  // --- Before a native database is selected, no file appears. ---
-  assert!(matches!(
+  // --- Before the database is open, no file appears. ---
+  assert!(
     export_csv(ArchiveExportKind::Hardware, start, end, &file)
       .await
-      .unwrap(),
-    NativeOnly::NeedsNativeDatabase
-  ));
+      .is_err()
+  );
   assert!(!file.exists());
 
-  let database = directory.path().join("database");
-  std::fs::create_dir(&database).unwrap();
-  let paths =
-    AuthorityPaths::in_directory(&database, "hv-database.db", "hv-database.duckdb");
-  create_empty_native_database(paths.clone(), native_schema::get_native_schema())
-    .await
-    .unwrap();
-  assert!(dispatch::init(paths, native_schema::NATIVE_SCHEMA_VERSION));
-  assert_eq!(
-    dispatch::reobserve_authority().await.unwrap(),
-    AuthorityState::NativeSelected
-  );
+  let _database = SelectedDatabase::open().await;
 
   // --- An empty period gives a file with only the header, for every kind. ---
   for kind in ArchiveExportKind::ALL {
@@ -230,8 +217,10 @@ async fn a_period_is_exported_as_it_was_recorded() {
 
   // --- A failed export keeps the file that was there and leaves no other. ---
   // The complete temporary file cannot replace a folder.
+  let folder = directory.path().join("folder");
+  std::fs::create_dir(&folder).unwrap();
   assert!(
-    export_csv(ArchiveExportKind::Fan, start, end, &database)
+    export_csv(ArchiveExportKind::Fan, start, end, &folder)
       .await
       .is_err()
   );

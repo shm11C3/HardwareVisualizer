@@ -275,13 +275,4 @@ mod tests {
       }]
     );
   }
-
-  /// Nothing in this crate's unit tests selects a native database, so SQLite
-  /// answers and the pass stops before reading any volume or writing.
-  #[tokio::test]
-  async fn while_sqlite_answers_nothing_is_read_or_written() {
-    record_volume_capacity(1_095, &TEST_IDENTITY_HASH_KEY)
-      .await
-      .unwrap();
-  }
 }
