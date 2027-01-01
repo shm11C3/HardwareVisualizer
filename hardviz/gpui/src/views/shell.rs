@@ -227,15 +227,18 @@ impl Shell {
   }
 
   fn show(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
-    if self.screen == screen {
-      return;
-    }
+    let is_shown = self.screen == screen;
     if self.is_mini {
-      screen.record(cx);
+      if !is_shown {
+        screen.record(cx);
+      }
       main_window::reopen(window, cx, |state| {
         state.set_mini(false);
         state.screen = screen;
       });
+      return;
+    }
+    if is_shown {
       return;
     }
     self.screen = screen;
