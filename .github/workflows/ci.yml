@@ -145,7 +145,7 @@ jobs:
               - 'scripts/licenses/**'
               - '!**/*.md'
             cargo-license-config:
-              - 'hardviz/app/deny.toml'
+              - 'deny.toml'
               # Inputs to the DuckDB bundled-library notice check. The
               # hardviz/core/persistence/ manifest also reaches this job
               # through backend-deps; it is named here too because the duckdb
@@ -159,9 +159,6 @@ jobs:
             packages:
               - 'packager/**'
               - 'hardviz/sensor-service/**'
-              - 'hardviz/app/windows/**'
-              - 'hardviz/app/icons/**'
-              - 'hardviz/app/assets/linux/**'
               - 'hardviz/gpui/Cargo.toml'
               - 'hardviz/gpui/build.rs'
               - 'scripts/licenses/**'
@@ -211,9 +208,6 @@ jobs:
               - '!hardviz/sensor-service/**'
               - '!hardviz/mcp/**'
               - '!hardviz/gpui/**'
-              - '!hardviz/app/windows/**'
-              - '!hardviz/app/icons/**'
-              - '!hardviz/app/assets/linux/**'
               - '!packager/**'
               - '!Cargo.*'
               - '!.cargo/**'
@@ -633,7 +627,7 @@ jobs:
         run: node --experimental-strip-types scripts/licenses/check-duckdb-license-version.ts
 
       - name: Check Rust licenses
-        run: cargo deny --manifest-path Cargo.toml --config hardviz/app/deny.toml --features duckdb-archive check licenses
+        run: cargo deny --manifest-path Cargo.toml --config deny.toml --features duckdb-archive check licenses
   #
   # Final merge gate: Strict checks for required jobs = success, unnecessary jobs = skipped
   #

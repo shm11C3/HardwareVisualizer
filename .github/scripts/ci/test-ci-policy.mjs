@@ -309,7 +309,7 @@ test("changes to the packages build them, and the gate waits for it", () => {
   for (const file of [
     "packager/src/main.rs",
     "packager/linux/from-deb.sh",
-    "hardviz/app/windows/wix/main.wxs",
+    "packager/windows/wix/main.wxs",
     "scripts/licenses/generate-licenses.ts",
     "docs/licenses/manual/phosphor-icons.md",
     "docs/licenses/LICENSE_INFORMATION.md",

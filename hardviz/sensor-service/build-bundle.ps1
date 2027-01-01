@@ -51,7 +51,7 @@ try {
   $profileDir = if ($BuildProfile -eq 'dev') { 'debug' } else { $BuildProfile }
   $source = Join-Path (Join-Path $outputDir $profileDir) 'hardware-visualizer-sensors.exe'
 
-  $destinationDir = Join-Path $repoRoot 'hardviz/app/windows/wix/generated'
+  $destinationDir = Join-Path $repoRoot 'packager/windows/wix/generated'
   [void](New-Item -ItemType Directory -Path $destinationDir -Force)
   $destination = Join-Path $destinationDir 'hardware-visualizer-sensors.exe'
   Copy-Item -LiteralPath $source -Destination $destination -Force
