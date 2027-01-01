@@ -5,9 +5,7 @@ Status: accepted
 Implementation status: no release can capture yet. Acceptance settles the
 direction. It does not say that capture is ready for users: the checks in the
 list below are conditions for the release. If one of them fails, the affected
-part is not released or this decision is revised. The security review comes
-first: no published build, including a pre-release, accepts capture requests
-before it.
+part is not released or this decision is revised.
 
 This amends the scope of [ADR 0029](0029-windows-sensor-service.md), which
 limits the service to PawnIO-backed readings and keeps process data out of its
@@ -94,7 +92,9 @@ this one. Starting a recording remains an explicit user action.
 
 - **A separate capture service.** It would isolate a capture crash from sensor
   readings, but needs its own installation, authentication, update and signing
-  work. Reconsider it if scheduler capture cannot meet decision 9.
+  work. It would need the same check of the caller. Reconsider it if scheduler
+  capture cannot meet decision 9, or if it turns out to work without the rights
+  of LocalSystem, so that the split would also reduce privileges.
 - **Link PresentMon's C++ library into the service.** It gives full control of
   the session, but puts a large C++ event parser inside the LocalSystem process.
   Reconsider it if recording before launch does not work in practice.
@@ -118,7 +118,8 @@ this one. Starting a recording remains an explicit user action.
 ## Consequences
 
 - The service handles process-level data for the first time, including rows of
-  other programs that it must discard. This needs a security review.
+  other programs that it must discard. The checks of the caller and of process
+  ownership need a careful code review.
 - Recording can slow the application that it measures. In
   [one game at a low resolution](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8275524303),
   frames and threads together cost more than the proposed budget of 2%.
