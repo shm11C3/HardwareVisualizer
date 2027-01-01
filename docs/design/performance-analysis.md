@@ -504,8 +504,9 @@ on one PC. Each was made slow for one known reason at a time.
   does not: it was the same for a timer and for a thread that waited for a read it had
   started in the background
 - Waits for the GPU and low memory, which have not been measured
-- How to reduce the events while recording. The test kept every event of the PC,
-  about seven million in a minute, and analyzed them afterwards
+- How a delay is explained when the user marks it after the
+  [thread history](#windows-capture-proposed) has moved on. The history covers about
+  the last 10 seconds
 
 ## Analysis logic for the benchmark goal (proposed)
 
@@ -694,6 +695,28 @@ the decisions. Nothing here is implemented. The measurements behind them are in
   Its rows are discarded and counted, never attributed by name.
 - An executable name in a request must be a plain file name.
 
+**Recording threads**
+
+A [prototype](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272518411) of this part ran in a temporary
+service on one PC and explained 79 of 80 imposed delays as expected.
+
+- The service reads the scheduler, drive read and page read events itself, in its own
+  trace session. PresentMon is not involved.
+- These events cover every program, more than 100,000 per second in ordinary use. The service keeps only what each thread did in about the last 10 seconds.
+- The application asks questions instead of receiving events: what one thread did in an
+  interval, or which threads of the target were active in it. The answer splits the
+  interval into parts such as running, ready and waiting for a read, and names the
+  thread behind each part.
+- **The answer contains facts only.** Several possible reasons, the certainty level and
+  the wording belong to the application.
+- A question names a thread and times, nothing else. Time that the history does not
+  cover is answered as "not recorded", never as waiting.
+- Only threads of the target are explained. When the target waited for another program,
+  the answer says "another program", without a name.
+- Events arrive up to about a second late. Questions therefore follow the frames or the
+  delay by a second or two, while the recording runs. The application keeps the
+  answers, because the service cannot give them again later.
+
 **Reporting frame rates**
 
 - In the one game tested with DLSS frame generation at 2x, PresentMon wrote two
@@ -710,10 +733,12 @@ the decisions. Nothing here is implemented. The measurements behind them are in
 
 - ETW's lost events and buffers, and frames that overflowed PresentMon's own
   buffer, are separate counts. All of them count as loss.
-- PresentMon reports them only through `--track_etw_status`, which its help does
+- PresentMon reports its own loss only through `--track_etw_status`, which its help does
   not list. If an update removes it, loss is unknown, not zero.
 - The service sets PresentMon's buffer larger than the default. Every program
   that draws shares it, so a very fast one can cause loss for the target.
+- For thread events, the service also counts those that it could not process in time.
+  With any loss, a wait can get the wrong reason.
 - These counts can all be zero while rows are wrong.
   [In tests](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8249722599), two
   frames were missing just after a recording started under full CPU load, and rows
@@ -736,13 +761,41 @@ the decisions. Nothing here is implemented. The measurements behind them are in
 - The thread that receives events only copies them out. Reduction to intervals
   such as running, ready and waiting happens on another thread, so that slow
   analysis is less likely to cause loss.
+- **The memory limit holds at any event rate.** It is checked with the events, not at
+  intervals. A prototype that checked once per second grew to
+  [1.2 GB](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272960114) under an extreme load. When the limit is
+  reached, the history gets shorter.
 - Capture never holds the sensor provider gate.
 - Event payloads are untrusted input. SCM restarts the service only after its
   first two failures, so repeated crashes would also stop sensor readings.
 - A frame of the service's pipe protocol is at most 64 KiB, and the server waits
   250 ms after each reply. It cannot carry an event stream, which is why
-  reduction happens in the service.
+  reduction happens in the service. One question covers many intervals for the same
+  reason. Asking about each delay separately fell behind the history in a test.
 - A capture uses its own connection. A missed read deadline ends it.
+
+**Cost of recording**
+
+All values are from the prototype on one PC with 16 logical processors
+([service](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272518411),
+[application and memory](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272960114)).
+They are not limits that the product promises.
+
+| What was measured                                                            | Result                                                                                                     |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Frame time of a game-like load at about 155 fps, threads and frames recorded | 0.8% longer on average, 1.4% longer at the 99th percentile                                                 |
+| Processor time of the service while it recorded threads                      | 1.2 to 1.9% of one processor                                                                               |
+| Memory of the service for the thread history                                 | 70 to 90 MB, and about 150 MB under an extreme load, both in replays                                       |
+| Memory of Windows for the trace buffers of the thread session                | Configured for 32 MB, up to 128 MB                                                                         |
+| Lost thread events                                                           | None up to about 1.2 million thread switches per second. The game measured so far causes about 0.1 million |
+
+**Open questions for capture**
+
+- What recording costs a real game, and a game that leaves no processor free
+- How frames and threads form one recording. ADR 0036 allows one capture at a time on
+  the machine. In the prototype they are separate, so two clients could hold one each
+- Whether smaller trace buffers are enough
+- How long the history must be for the latency goal
 
 ## Release and non-goals
 
