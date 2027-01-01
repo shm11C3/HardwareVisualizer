@@ -95,7 +95,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Install cargo-nextest and cargo-mutants
-        uses: taiki-e/install-action@v2.91.6
+        uses: taiki-e/install-action@v2.91.10
         with:
           tool: cargo-nextest,cargo-mutants
 
@@ -165,7 +165,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Install cargo-nextest and cargo-mutants
-        uses: taiki-e/install-action@v2.91.6
+        uses: taiki-e/install-action@v2.91.10
         with:
           tool: cargo-nextest,cargo-mutants
 
