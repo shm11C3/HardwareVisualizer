@@ -455,6 +455,7 @@ fn join_nvml_readings(
       {
         sample.clock_limits = readings.clock_limits;
         sample.power = readings.power;
+        sample.cooler_level = readings.cooler_level;
       }
       sample
     })
@@ -478,14 +479,13 @@ fn sample_nvapi_gpus() -> Vec<(GpuSample, Option<String>)> {
           let memory_usage =
             nvapi_provider::get_gpu_dedicated_memory_usage_from_physical_gpu(gpu)
               .map(|kb| kb as f32);
-          let cooler_level = nvapi_provider::get_gpu_cooler_level_from_physical_gpu(gpu);
           let sample = GpuSample {
             gpu_id: format!("nvapi:{}", gpu.gpu_id().unwrap_or(0)),
             name,
             usage,
             temperature,
             dedicated_memory_kb: memory_usage,
-            cooler_level,
+            cooler_level: None,
             clocks: nvapi_provider::get_gpu_clocks_from_physical_gpu(gpu),
             clock_limits: GpuClockLimits::Unknown,
             power: GpuPower::Unknown,
@@ -966,10 +966,12 @@ mod tests {
     let power_limit = NvmlReadings {
       clock_limits: GpuClockLimits::Reported(vec![GpuClockLimitReason::PowerLimit]),
       power: GpuPower::Watts(360.0),
+      cooler_level: Some(55),
     };
     let idle = NvmlReadings {
       clock_limits: GpuClockLimits::Reported(vec![GpuClockLimitReason::Idle]),
       power: GpuPower::Watts(45.0),
+      cooler_level: Some(0),
     };
 
     let samples = join_nvml_readings(
@@ -991,6 +993,7 @@ mod tests {
         let readings = NvmlReadings {
           clock_limits: sample.clock_limits,
           power: sample.power,
+          cooler_level: sample.cooler_level,
         };
         (sample.gpu_id, readings)
       })

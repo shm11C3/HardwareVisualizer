@@ -1,7 +1,9 @@
-//! Clock limit reasons and board power from the NVIDIA driver's `nvml.dll`.
+//! Clock limit reasons, board power and fan speed from the NVIDIA driver's
+//! `nvml.dll`.
 //! NVAPI's own query, `NvAPI_GPU_GetPerfDecreaseInfo`, reports no reason while
 //! NVML names a voltage or reliability limit, so NVML is read beside NVAPI
-//! (#2982). `docs/specs/sensors/gpu-nvidia-nvml.md` specifies the power reading.
+//! (#2982). `docs/specs/sensors/gpu-nvidia-nvml.md` specifies the power and
+//! fan readings and where drivers install the library.
 
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_int, c_uint, c_ulonglong, c_void};
@@ -11,12 +13,15 @@ use std::time::Duration;
 use tokio::sync::{Semaphore, oneshot};
 use tokio::time::timeout;
 
-use super::system_dll::load_system_dll;
+use super::system_dll::{load_program_files_dll, load_system_dll};
 use crate::log_debug;
 use crate::models::{GpuClockLimits, GpuPower};
+use crate::providers::nvml_fan::{self, FanReadError};
 use crate::providers::{nvml_clock_limits, nvml_power};
 
 const NVML_DLL_NAME: &str = "nvml.dll";
+/// Where standard (non-DCH) driver packages install NVML, under Program Files.
+const NVSMI_DLL_PATH: &str = r"NVIDIA Corporation\NVSMI\nvml.dll";
 // Leave the rest of the one-second collector cycle time for other providers.
 const NVML_WAIT_BUDGET: Duration = Duration::from_millis(500);
 
@@ -29,21 +34,31 @@ type DeviceByPciBusIdFn =
   unsafe extern "C" fn(pci_bus_id: *const c_char, device: *mut *mut c_void) -> c_int;
 type ClockEventReasonsFn =
   unsafe extern "C" fn(device: *mut c_void, reasons: *mut c_ulonglong) -> c_int;
-type PowerUsageFn =
-  unsafe extern "C" fn(device: *mut c_void, milliwatts: *mut c_uint) -> c_int;
+/// A query that writes one unsigned integer about a device: its power, its
+/// number of fans, or the speed of its fan.
+type DeviceUintFn =
+  unsafe extern "C" fn(device: *mut c_void, value: *mut c_uint) -> c_int;
+type FanSpeedFn =
+  unsafe extern "C" fn(device: *mut c_void, fan: c_uint, percent: *mut c_uint) -> c_int;
 
 /// What NVML reads for one GPU beside NVAPI.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct NvmlReadings {
   pub(crate) clock_limits: GpuClockLimits,
   pub(crate) power: GpuPower,
+  /// The highest fan speed in percent, which can exceed 100.
+  pub(crate) cooler_level: Option<u32>,
 }
 
 struct Nvml {
   device_by_pci_bus_id: DeviceByPciBusIdFn,
   /// `None` when the driver is too old to export the query.
   clock_event_reasons: Option<ClockEventReasonsFn>,
-  power_usage: Option<PowerUsageFn>,
+  power_usage: Option<DeviceUintFn>,
+  fan_count: Option<DeviceUintFn>,
+  fan_speed: Option<FanSpeedFn>,
+  /// The older query, without a fan index.
+  only_fan_speed: Option<DeviceUintFn>,
   /// Keeps the entry points above valid.
   _library: libloading::Library,
 }
@@ -57,10 +72,13 @@ enum LoadError {
 
 impl Nvml {
   fn load() -> Result<Self, LoadError> {
-    // SAFETY: only the NVIDIA driver's DLL in System32 can be loaded, and the
-    // signatures are those `nvml.h` declares for these exports.
+    // SAFETY: only the NVIDIA driver's DLL in System32 or Program Files can be
+    // loaded, and the signatures are those `nvml.h` declares for these exports.
     unsafe {
-      let library = load_system_dll(NVML_DLL_NAME).map_err(|_| LoadError::Missing)?;
+      let library = load_system_dll(NVML_DLL_NAME)
+        .ok()
+        .or_else(|| load_program_files_dll(NVSMI_DLL_PATH))
+        .ok_or(LoadError::Missing)?;
       let init = *library
         .get::<InitFn>(b"nvmlInit_v2\0")
         .map_err(|_| LoadError::Missing)?;
@@ -73,8 +91,13 @@ impl Nvml {
         .or_else(|_| library.get(b"nvmlDeviceGetCurrentClocksThrottleReasons\0"))
         .ok()
         .map(|query| *query);
-      let power_usage = library
-        .get::<PowerUsageFn>(b"nvmlDeviceGetPowerUsage\0")
+      let device_uint =
+        |name: &[u8]| library.get::<DeviceUintFn>(name).ok().map(|query| *query);
+      let power_usage = device_uint(b"nvmlDeviceGetPowerUsage\0");
+      let fan_count = device_uint(b"nvmlDeviceGetNumFans\0");
+      let only_fan_speed = device_uint(b"nvmlDeviceGetFanSpeed\0");
+      let fan_speed = library
+        .get::<FanSpeedFn>(b"nvmlDeviceGetFanSpeed_v2\0")
         .ok()
         .map(|query| *query);
       match init() {
@@ -82,6 +105,9 @@ impl Nvml {
           device_by_pci_bus_id,
           clock_event_reasons,
           power_usage,
+          fan_count,
+          fan_speed,
+          only_fan_speed,
           _library: library,
         }),
         status => Err(LoadError::Init(status)),
@@ -101,6 +127,7 @@ impl Nvml {
       return NvmlReadings {
         clock_limits: limits_from_status(status, 0),
         power: power_from_status(status, 0),
+        cooler_level: None,
       };
     }
 
@@ -125,7 +152,35 @@ impl Nvml {
     NvmlReadings {
       clock_limits: limits_from_status(reasons_status, reasons),
       power: power_from_status(power_status, milliwatts),
+      cooler_level: self.cooler_level(device),
     }
+  }
+
+  /// `device` is a handle that a successful lookup filled.
+  fn cooler_level(&self, device: *mut c_void) -> Option<u32> {
+    let read = |query: Option<DeviceUintFn>| {
+      let mut value = 0;
+      // SAFETY: the caller passes a valid handle, and the query writes one
+      // unsigned integer.
+      let status = query.map_or(NVML_ERROR_FUNCTION_NOT_FOUND, |query| unsafe {
+        query(device, &mut value)
+      });
+      fan_reading_from_status(status, value)
+    };
+    nvml_fan::highest_speed(
+      read(self.fan_count),
+      |fan| {
+        let mut percent = 0;
+        // SAFETY: as above.
+        let status = self
+          .fan_speed
+          .map_or(NVML_ERROR_FUNCTION_NOT_FOUND, |query| unsafe {
+            query(device, fan, &mut percent)
+          });
+        fan_reading_from_status(status, percent)
+      },
+      || read(self.only_fan_speed),
+    )
   }
 }
 
@@ -142,6 +197,23 @@ fn limits_from_status(status: c_int, reasons: u64) -> GpuClockLimits {
         Some(&format!("NVML status {status}"))
       );
       GpuClockLimits::Unknown
+    }
+  }
+}
+
+fn fan_reading_from_status(status: c_int, value: u32) -> Result<u32, FanReadError> {
+  match status {
+    NVML_SUCCESS => Ok(value),
+    NVML_ERROR_NOT_SUPPORTED | NVML_ERROR_FUNCTION_NOT_FOUND => {
+      Err(FanReadError::Unsupported)
+    }
+    status => {
+      log_debug!(
+        "nvml_fan_failed",
+        "fan_reading_from_status",
+        Some(&format!("NVML status {status}"))
+      );
+      Err(FanReadError::Failed)
     }
   }
 }
@@ -189,10 +261,12 @@ fn read_all(pci_addresses: Vec<String>) -> HashMap<String, NvmlReadings> {
         Err(LoadError::Missing) => NvmlReadings {
           clock_limits: GpuClockLimits::Unsupported,
           power: GpuPower::Unsupported,
+          cooler_level: None,
         },
         Err(LoadError::Init(status)) => NvmlReadings {
           clock_limits: limits_from_status(*status, 0),
           power: power_from_status(*status, 0),
+          cooler_level: None,
         },
       };
       (address, readings)
@@ -256,6 +330,22 @@ mod tests {
     assert_eq!(
       power_from_status(NVML_ERROR_GPU_IS_LOST, 0),
       GpuPower::Unknown
+    );
+  }
+
+  #[test]
+  fn a_stopped_fan_is_told_from_a_fan_that_cannot_be_read() {
+    const NVML_ERROR_GPU_IS_LOST: c_int = 15;
+    assert_eq!(fan_reading_from_status(NVML_SUCCESS, 0), Ok(0));
+    for status in [NVML_ERROR_NOT_SUPPORTED, NVML_ERROR_FUNCTION_NOT_FOUND] {
+      assert_eq!(
+        fan_reading_from_status(status, 0),
+        Err(FanReadError::Unsupported)
+      );
+    }
+    assert_eq!(
+      fan_reading_from_status(NVML_ERROR_GPU_IS_LOST, 0),
+      Err(FanReadError::Failed)
     );
   }
 
