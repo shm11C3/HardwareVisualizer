@@ -1,9 +1,10 @@
 use crate::enums::error::PlatformError;
 use crate::models::hardware::GraphicInfo;
-use crate::models::{GpuClockLimits, GpuClocks, GpuSample};
+use crate::models::{GpuClockLimits, GpuClocks, GpuPower, GpuSample};
 use crate::providers;
 use crate::providers::adl_provider::{AdlAdapterActivity, AdlAdapterMetric};
 use crate::providers::directx::{AdapterDiscovery, InventoryAdapter};
+use crate::providers::nvml_provider::NvmlReadings;
 use crate::{log_error, log_warn};
 use std::collections::HashMap;
 
@@ -415,8 +416,8 @@ pub async fn sample_gpus() -> Vec<GpuSample> {
     .iter()
     .filter_map(|(_, pci_address)| pci_address.clone())
     .collect();
-  let clock_limits = nvml_provider::clock_limits(pci_addresses).await;
-  let mut gpu_metrics = join_clock_limits(nvidia_gpus, clock_limits);
+  let nvml_readings = nvml_provider::readings(pci_addresses).await;
+  let mut gpu_metrics = join_nvml_readings(nvidia_gpus, nvml_readings);
 
   if crate::providers::adl_provider::is_available().await {
     sample_amd_gpus(&mut gpu_metrics).await;
@@ -441,17 +442,19 @@ async fn sample_off_runtime<T: Send + 'static>(read: fn() -> T) -> Option<T> {
   }
 }
 
-/// Give each NVAPI sample the clock limits NVML read at its PCI address.
-fn join_clock_limits(
+/// Give each NVAPI sample what NVML read at its PCI address.
+fn join_nvml_readings(
   nvidia_gpus: Vec<(GpuSample, Option<String>)>,
-  mut clock_limits: HashMap<String, GpuClockLimits>,
+  mut nvml_readings: HashMap<String, NvmlReadings>,
 ) -> Vec<GpuSample> {
   nvidia_gpus
     .into_iter()
     .map(|(mut sample, pci_address)| {
-      if let Some(limits) = pci_address.and_then(|address| clock_limits.remove(&address))
+      if let Some(readings) =
+        pci_address.and_then(|address| nvml_readings.remove(&address))
       {
-        sample.clock_limits = limits;
+        sample.clock_limits = readings.clock_limits;
+        sample.power = readings.power;
       }
       sample
     })
@@ -485,6 +488,7 @@ fn sample_nvapi_gpus() -> Vec<(GpuSample, Option<String>)> {
             cooler_level,
             clocks: nvapi_provider::get_gpu_clocks_from_physical_gpu(gpu),
             clock_limits: GpuClockLimits::Unknown,
+            power: GpuPower::Unknown,
             source: "NVAPI".to_string(),
           };
           (
@@ -593,6 +597,7 @@ async fn sample_amd_gpus(gpu_metrics: &mut Vec<GpuSample>) {
       cooler_level: None,
       clocks: adapter.clocks,
       clock_limits: GpuClockLimits::Unsupported,
+      power: GpuPower::Unsupported,
       source: "ADL".to_string(),
     });
   }
@@ -747,6 +752,7 @@ async fn sample_pdh_gpus(gpu_metrics: &mut Vec<GpuSample>) {
         cooler_level: None,
         clocks: GpuClocks::UNSUPPORTED,
         clock_limits: GpuClockLimits::Unsupported,
+        power: GpuPower::Unsupported,
         source: "PDH".to_string(),
       }),
     }
@@ -935,12 +941,13 @@ mod tests {
       cooler_level: None,
       clocks: GpuClocks::default(),
       clock_limits: GpuClockLimits::default(),
+      power: GpuPower::default(),
       source: "NVAPI".into(),
     }]
   }
 
   #[test]
-  fn clock_limits_go_to_the_gpu_at_the_same_pci_address() {
+  fn nvml_readings_go_to_the_gpu_at_the_same_pci_address() {
     let gpu = |gpu_id: &str, pci_address: Option<&str>| {
       let sample = GpuSample {
         gpu_id: gpu_id.into(),
@@ -951,14 +958,21 @@ mod tests {
         cooler_level: None,
         clocks: GpuClocks::default(),
         clock_limits: GpuClockLimits::Unknown,
+        power: GpuPower::Unknown,
         source: "NVAPI".into(),
       };
       (sample, pci_address.map(str::to_string))
     };
-    let power = GpuClockLimits::Reported(vec![GpuClockLimitReason::PowerLimit]);
-    let idle = GpuClockLimits::Reported(vec![GpuClockLimitReason::Idle]);
+    let power_limit = NvmlReadings {
+      clock_limits: GpuClockLimits::Reported(vec![GpuClockLimitReason::PowerLimit]),
+      power: GpuPower::Watts(360.0),
+    };
+    let idle = NvmlReadings {
+      clock_limits: GpuClockLimits::Reported(vec![GpuClockLimitReason::Idle]),
+      power: GpuPower::Watts(45.0),
+    };
 
-    let samples = join_clock_limits(
+    let samples = join_nvml_readings(
       vec![
         gpu("nvapi:1", Some("0000:01:00.0")),
         gpu("nvapi:2", Some("0000:41:00.0")),
@@ -967,21 +981,27 @@ mod tests {
       ],
       HashMap::from([
         ("0000:41:00.0".to_string(), idle.clone()),
-        ("0000:01:00.0".to_string(), power.clone()),
+        ("0000:01:00.0".to_string(), power_limit.clone()),
       ]),
     );
 
-    let limits: Vec<_> = samples
+    let readings: Vec<_> = samples
       .into_iter()
-      .map(|sample| (sample.gpu_id, sample.clock_limits))
+      .map(|sample| {
+        let readings = NvmlReadings {
+          clock_limits: sample.clock_limits,
+          power: sample.power,
+        };
+        (sample.gpu_id, readings)
+      })
       .collect();
     assert_eq!(
-      limits,
+      readings,
       [
-        ("nvapi:1".to_string(), power),
+        ("nvapi:1".to_string(), power_limit),
         ("nvapi:2".to_string(), idle),
-        ("nvapi:3".to_string(), GpuClockLimits::Unknown),
-        ("nvapi:4".to_string(), GpuClockLimits::Unknown),
+        ("nvapi:3".to_string(), NvmlReadings::default()),
+        ("nvapi:4".to_string(), NvmlReadings::default()),
       ]
     );
   }
@@ -1397,6 +1417,7 @@ mod tests {
       cooler_level: None,
       clocks: GpuClocks::default(),
       clock_limits: GpuClockLimits::default(),
+      power: GpuPower::default(),
       source: "ADL".to_string(),
     }
   }

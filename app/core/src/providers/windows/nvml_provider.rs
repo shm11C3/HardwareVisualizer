@@ -1,9 +1,10 @@
-//! Clock limit reasons from the NVIDIA driver's `nvml.dll`. NVAPI's own query,
-//! `NvAPI_GPU_GetPerfDecreaseInfo`, reports no reason while NVML names a
-//! voltage or reliability limit, so NVML is read beside NVAPI (#2982).
+//! Clock limit reasons and board power from the NVIDIA driver's `nvml.dll`.
+//! NVAPI's own query, `NvAPI_GPU_GetPerfDecreaseInfo`, reports no reason while
+//! NVML names a voltage or reliability limit, so NVML is read beside NVAPI
+//! (#2982). `docs/specs/sensors/gpu-nvidia-nvml.md` specifies the power reading.
 
 use std::collections::HashMap;
-use std::ffi::{CString, c_char, c_int, c_ulonglong, c_void};
+use std::ffi::{CString, c_char, c_int, c_uint, c_ulonglong, c_void};
 use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
@@ -12,8 +13,8 @@ use tokio::time::timeout;
 
 use super::system_dll::load_system_dll;
 use crate::log_debug;
-use crate::models::GpuClockLimits;
-use crate::providers::nvml_clock_limits;
+use crate::models::{GpuClockLimits, GpuPower};
+use crate::providers::{nvml_clock_limits, nvml_power};
 
 const NVML_DLL_NAME: &str = "nvml.dll";
 // Leave the rest of the one-second collector cycle time for other providers.
@@ -21,16 +22,28 @@ const NVML_WAIT_BUDGET: Duration = Duration::from_millis(500);
 
 const NVML_SUCCESS: c_int = 0;
 const NVML_ERROR_NOT_SUPPORTED: c_int = 3;
+const NVML_ERROR_FUNCTION_NOT_FOUND: c_int = 13;
 
 type InitFn = unsafe extern "C" fn() -> c_int;
 type DeviceByPciBusIdFn =
   unsafe extern "C" fn(pci_bus_id: *const c_char, device: *mut *mut c_void) -> c_int;
 type ClockEventReasonsFn =
   unsafe extern "C" fn(device: *mut c_void, reasons: *mut c_ulonglong) -> c_int;
+type PowerUsageFn =
+  unsafe extern "C" fn(device: *mut c_void, milliwatts: *mut c_uint) -> c_int;
+
+/// What NVML reads for one GPU beside NVAPI.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct NvmlReadings {
+  pub(crate) clock_limits: GpuClockLimits,
+  pub(crate) power: GpuPower,
+}
 
 struct Nvml {
   device_by_pci_bus_id: DeviceByPciBusIdFn,
-  clock_event_reasons: ClockEventReasonsFn,
+  /// `None` when the driver is too old to export the query.
+  clock_event_reasons: Option<ClockEventReasonsFn>,
+  power_usage: Option<PowerUsageFn>,
   /// Keeps the entry points above valid.
   _library: libloading::Library,
 }
@@ -55,14 +68,20 @@ impl Nvml {
         .get::<DeviceByPciBusIdFn>(b"nvmlDeviceGetHandleByPciBusId_v2\0")
         .map_err(|_| LoadError::Missing)?;
       // Older drivers export the query only under its former name.
-      let clock_event_reasons = *library
+      let clock_event_reasons = library
         .get::<ClockEventReasonsFn>(b"nvmlDeviceGetCurrentClocksEventReasons\0")
         .or_else(|_| library.get(b"nvmlDeviceGetCurrentClocksThrottleReasons\0"))
-        .map_err(|_| LoadError::Missing)?;
+        .ok()
+        .map(|query| *query);
+      let power_usage = library
+        .get::<PowerUsageFn>(b"nvmlDeviceGetPowerUsage\0")
+        .ok()
+        .map(|query| *query);
       match init() {
         NVML_SUCCESS => Ok(Self {
           device_by_pci_bus_id,
           clock_event_reasons,
+          power_usage,
           _library: library,
         }),
         status => Err(LoadError::Init(status)),
@@ -70,28 +89,52 @@ impl Nvml {
     }
   }
 
-  fn clock_limits(&self, pci_address: &str) -> GpuClockLimits {
+  fn readings(&self, pci_address: &str) -> NvmlReadings {
     let Ok(pci_address) = CString::new(pci_address) else {
-      return GpuClockLimits::Unknown;
+      return NvmlReadings::default();
     };
     let mut device = std::ptr::null_mut();
+    // SAFETY: NVML is initialized and the address is a NUL-terminated string.
+    let status =
+      unsafe { (self.device_by_pci_bus_id)(pci_address.as_ptr(), &mut device) };
+    if status != NVML_SUCCESS {
+      return NvmlReadings {
+        clock_limits: limits_from_status(status, 0),
+        power: power_from_status(status, 0),
+      };
+    }
+
     let mut reasons = 0;
-    // SAFETY: NVML is initialized, the address is a NUL-terminated string, and
-    // the handle is used only after the lookup that filled it succeeded.
-    let status = unsafe {
-      match (self.device_by_pci_bus_id)(pci_address.as_ptr(), &mut device) {
-        NVML_SUCCESS => (self.clock_event_reasons)(device, &mut reasons),
-        status => status,
-      }
+    let mut milliwatts = 0;
+    // SAFETY: the lookup above succeeded and filled the handle, and each query
+    // writes one integer of the type `nvml.h` declares.
+    let (reasons_status, power_status) = unsafe {
+      (
+        self
+          .clock_event_reasons
+          .map_or(NVML_ERROR_FUNCTION_NOT_FOUND, |read| {
+            read(device, &mut reasons)
+          }),
+        self
+          .power_usage
+          .map_or(NVML_ERROR_FUNCTION_NOT_FOUND, |read| {
+            read(device, &mut milliwatts)
+          }),
+      )
     };
-    limits_from_status(status, reasons)
+    NvmlReadings {
+      clock_limits: limits_from_status(reasons_status, reasons),
+      power: power_from_status(power_status, milliwatts),
+    }
   }
 }
 
 fn limits_from_status(status: c_int, reasons: u64) -> GpuClockLimits {
   match status {
     NVML_SUCCESS => nvml_clock_limits::from_event_reasons(reasons),
-    NVML_ERROR_NOT_SUPPORTED => GpuClockLimits::Unsupported,
+    NVML_ERROR_NOT_SUPPORTED | NVML_ERROR_FUNCTION_NOT_FOUND => {
+      GpuClockLimits::Unsupported
+    }
     status => {
       log_debug!(
         "nvml_clock_event_reasons_failed",
@@ -103,23 +146,36 @@ fn limits_from_status(status: c_int, reasons: u64) -> GpuClockLimits {
   }
 }
 
-/// The clock limits of the GPUs at `pci_addresses`, keyed by address. A GPU is
+fn power_from_status(status: c_int, milliwatts: u32) -> GpuPower {
+  match status {
+    NVML_SUCCESS => nvml_power::from_milliwatts(milliwatts),
+    NVML_ERROR_NOT_SUPPORTED | NVML_ERROR_FUNCTION_NOT_FOUND => GpuPower::Unsupported,
+    status => {
+      log_debug!(
+        "nvml_power_usage_failed",
+        "power_from_status",
+        Some(&format!("NVML status {status}"))
+      );
+      GpuPower::Unknown
+    }
+  }
+}
+
+/// What NVML reads for the GPUs at `pci_addresses`, keyed by address. A GPU is
 /// absent when NVML did not answer in time.
-pub(crate) async fn clock_limits(
+pub(crate) async fn readings(
   pci_addresses: Vec<String>,
-) -> HashMap<String, GpuClockLimits> {
+) -> HashMap<String, NvmlReadings> {
   static READER: Semaphore = Semaphore::const_new(1);
   if pci_addresses.is_empty() {
     return HashMap::new();
   }
-  read_within(&READER, NVML_WAIT_BUDGET, move || {
-    read_clock_limits(pci_addresses)
-  })
-  .await
-  .unwrap_or_default()
+  read_within(&READER, NVML_WAIT_BUDGET, move || read_all(pci_addresses))
+    .await
+    .unwrap_or_default()
 }
 
-fn read_clock_limits(pci_addresses: Vec<String>) -> HashMap<String, GpuClockLimits> {
+fn read_all(pci_addresses: Vec<String>) -> HashMap<String, NvmlReadings> {
   static NVML: OnceLock<Nvml> = OnceLock::new();
   let nvml = match NVML.get() {
     Some(nvml) => Ok(nvml),
@@ -128,12 +184,18 @@ fn read_clock_limits(pci_addresses: Vec<String>) -> HashMap<String, GpuClockLimi
   pci_addresses
     .into_iter()
     .map(|address| {
-      let limits = match &nvml {
-        Ok(nvml) => nvml.clock_limits(&address),
-        Err(LoadError::Missing) => GpuClockLimits::Unsupported,
-        Err(LoadError::Init(status)) => limits_from_status(*status, 0),
+      let readings = match &nvml {
+        Ok(nvml) => nvml.readings(&address),
+        Err(LoadError::Missing) => NvmlReadings {
+          clock_limits: GpuClockLimits::Unsupported,
+          power: GpuPower::Unsupported,
+        },
+        Err(LoadError::Init(status)) => NvmlReadings {
+          clock_limits: limits_from_status(*status, 0),
+          power: power_from_status(*status, 0),
+        },
       };
-      (address, limits)
+      (address, readings)
     })
     .collect()
 }
@@ -178,6 +240,22 @@ mod tests {
     assert_eq!(
       limits_from_status(NVML_ERROR_GPU_IS_LOST, 0),
       GpuClockLimits::Unknown
+    );
+  }
+
+  #[test]
+  fn a_failed_power_read_is_never_zero_watts() {
+    const NVML_ERROR_GPU_IS_LOST: c_int = 15;
+    assert_eq!(
+      power_from_status(NVML_SUCCESS, 45_000),
+      GpuPower::Watts(45.0)
+    );
+    for status in [NVML_ERROR_NOT_SUPPORTED, NVML_ERROR_FUNCTION_NOT_FOUND] {
+      assert_eq!(power_from_status(status, 0), GpuPower::Unsupported);
+    }
+    assert_eq!(
+      power_from_status(NVML_ERROR_GPU_IS_LOST, 0),
+      GpuPower::Unknown
     );
   }
 
