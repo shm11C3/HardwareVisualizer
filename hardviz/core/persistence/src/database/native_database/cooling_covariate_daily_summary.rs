@@ -2,10 +2,7 @@
 //! `cooling_fan_covariate_daily_summary` projections against a finalized
 //! native database.
 //!
-//! Runs beside
-//! [`crate::database::cooling_covariate_daily_summary`].
-//!
-//! One module for both tables, as in SQLite: they are two shapes of one
+//! One module for both tables: they are two shapes of one
 //! projection, folded from one read and written in one transaction, and
 //! nothing reads one without the other. The ambient source is on every row
 //! because which sensor the Thermal Delta was measured against is part of the
@@ -419,4 +416,220 @@ pub async fn delete_old_data(
       })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::archive_data::HardwareArchiveRow;
+  use crate::cooling_covariate_rollup::{CovariateDaySummary, PairedFitStatistics};
+  use crate::cooling_rollup::{CpuLoadBand, DayRollup};
+  use crate::database::test_database::{
+    RetentionEdges, TestDatabase, day, empty_minute, steady, utc,
+  };
+
+  fn fit(n: u32) -> PairedFitStatistics {
+    PairedFitStatistics {
+      n,
+      sum_x: 10.0 * n as f64,
+      sum_y: 15.0 * n as f64,
+      sum_xy: 150.0 * n as f64,
+      sum_xx: 100.0 * n as f64,
+      sum_yy: 225.0 * n as f64,
+    }
+  }
+
+  fn summary(date: NaiveDate, source: &str, band: CpuLoadBand) -> CovariateDailySummary {
+    CovariateDailySummary {
+      date,
+      source: source.to_owned(),
+      band,
+      sample_minutes: 600,
+      band_share: 0.8,
+      ambient_temperature_median: 25.0,
+      delta_minutes: 590,
+      delta_temperature_median: Some(12.0),
+      power_minutes: 580,
+      cpu_power_median: Some(12.5),
+      delta_per_watt: fit(570),
+    }
+  }
+
+  fn fan_summary(date: NaiveDate, source: &str, fan: &str) -> FanCovariateDailySummary {
+    FanCovariateDailySummary {
+      date,
+      source: source.to_owned(),
+      fan_source: fan.to_owned(),
+      band: CpuLoadBand::Idle,
+      rpm_minutes: 600,
+      rpm_median: 950.0,
+      delta_per_rpm: fit(590),
+    }
+  }
+
+  async fn write(
+    database: &TestDatabase,
+    bands: Vec<CovariateDailySummary>,
+    fans: Vec<FanCovariateDailySummary>,
+  ) {
+    database
+      .roll_up(DayRollup {
+        covariates: CovariateDaySummary { bands, fans },
+        ..DayRollup::default()
+      })
+      .await;
+  }
+
+  async fn bands(database: &NativeDatabase) -> Vec<CovariateDailySummary> {
+    select_all_covariate_daily_summaries(database, NativeCancellation::new())
+      .await
+      .unwrap()
+  }
+
+  async fn fans(database: &NativeDatabase) -> Vec<FanCovariateDailySummary> {
+    select_all_fan_covariate_daily_summaries(database, NativeCancellation::new())
+      .await
+      .unwrap()
+  }
+
+  /// As the cursor of the temperature difference, except that a minute without
+  /// a load has no band, so it never becomes a row.
+  #[tokio::test]
+  async fn the_cursor_skips_a_pair_without_a_load() {
+    let database = TestDatabase::open().await;
+    let latest = async || {
+      max_classifiable_pairable_ambient_archive_timestamp_before(
+        &database,
+        NativeCancellation::new(),
+        &utc("2026-08-20T00:00:00Z"),
+      )
+      .await
+      .unwrap()
+    };
+    let without_load = HardwareArchiveRow {
+      cpu_temperature: steady(40.0),
+      ..empty_minute()
+    };
+    let (classifiable, unclassifiable) =
+      (utc("2026-08-18T10:00:00Z"), utc("2026-08-19T10:00:00Z"));
+    database.insert_idle_minute(classifiable, 40.0).await;
+    database.insert_minute(unclassifiable, without_load).await;
+    database
+      .insert_idle_minute(utc("2026-08-20T00:00:00Z"), 40.0)
+      .await;
+    assert_eq!(latest().await, None);
+
+    for at in [classifiable, unclassifiable, utc("2026-08-20T00:00:00Z")] {
+      database.insert_ambient(at, "Desk", 25.0).await;
+    }
+    assert_eq!(latest().await, Some(classifiable));
+  }
+
+  #[tokio::test]
+  async fn rows_read_back_as_written_by_date_source_and_band() {
+    let database = TestDatabase::open().await;
+    assert_eq!(
+      max_summarized_date(&database, NativeCancellation::new())
+        .await
+        .unwrap(),
+      None
+    );
+    let date = day("2026-08-15");
+    // Only the room was measured: absent, never zero.
+    let ambient_only = CovariateDailySummary {
+      delta_minutes: 0,
+      delta_temperature_median: None,
+      power_minutes: 0,
+      cpu_power_median: None,
+      delta_per_watt: PairedFitStatistics::default(),
+      ..summary(date, "Living Room", CpuLoadBand::Idle)
+    };
+    let in_order = vec![
+      summary(day("2026-08-10"), "Desk", CpuLoadBand::Idle),
+      summary(date, "Desk", CpuLoadBand::High),
+      summary(date, "Desk", CpuLoadBand::Idle),
+      ambient_only,
+    ];
+    let fans_in_order = vec![
+      fan_summary(date, "Desk", "Fan 1"),
+      fan_summary(date, "Desk", "Fan 2"),
+      fan_summary(date, "Living Room", "Fan 1"),
+    ];
+    write(
+      &database,
+      in_order.iter().rev().cloned().collect(),
+      fans_in_order.iter().rev().cloned().collect(),
+    )
+    .await;
+
+    assert_eq!(bands(&database).await, in_order);
+    assert_eq!(fans(&database).await, fans_in_order);
+    assert_eq!(
+      max_summarized_date(&database, NativeCancellation::new())
+        .await
+        .unwrap(),
+      Some(date)
+    );
+  }
+
+  #[tokio::test]
+  async fn a_day_that_is_rolled_up_again_replaces_its_rows() {
+    let database = TestDatabase::open().await;
+    let date = day("2026-08-15");
+    let mut band = summary(date, "Desk", CpuLoadBand::Idle);
+    let mut fan = fan_summary(date, "Desk", "Fan 1");
+    write(&database, vec![band.clone()], vec![fan.clone()]).await;
+    band.delta_temperature_median = Some(20.0);
+    band.delta_per_watt = fit(1200);
+    fan.rpm_median = 1200.0;
+    write(&database, vec![band.clone()], vec![fan.clone()]).await;
+
+    assert_eq!(bands(&database).await, [band]);
+    assert_eq!(fans(&database).await, [fan]);
+  }
+
+  #[tokio::test]
+  async fn an_unknown_band_is_an_error() {
+    let database = TestDatabase::open().await;
+    database
+      .execute(
+        "INSERT INTO cooling_covariate_daily_summary \
+           (date, source, band, sample_minutes, band_share, ambient_temperature_median) \
+         VALUES ('2026-08-15', 'Desk', 'turbo', 1, 1.0, 25.0)",
+      )
+      .await;
+
+    assert!(
+      select_all_covariate_daily_summaries(&database, NativeCancellation::new())
+        .await
+        .is_err()
+    );
+  }
+
+  #[tokio::test]
+  async fn expiry_keeps_the_oldest_day_and_the_pinned_window_of_both_tables() {
+    let database = TestDatabase::open().await;
+    let edges = RetentionEdges::of(400);
+    write(
+      &database,
+      edges
+        .all()
+        .map(|date| summary(date, "Desk", CpuLoadBand::Idle))
+        .to_vec(),
+      edges
+        .all()
+        .map(|date| fan_summary(date, "Desk", "Fan 1"))
+        .to_vec(),
+    )
+    .await;
+
+    delete_old_data(&database, NativeCancellation::new(), 400, &[edges.window()])
+      .await
+      .unwrap();
+
+    let band_dates: Vec<_> = bands(&database).await.iter().map(|row| row.date).collect();
+    let fan_dates: Vec<_> = fans(&database).await.iter().map(|row| row.date).collect();
+    assert_eq!(band_dates, edges.kept());
+    assert_eq!(fan_dates, edges.kept());
+  }
 }

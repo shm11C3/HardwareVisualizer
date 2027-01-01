@@ -1,8 +1,6 @@
 //! The `cooling_fan_daily_summary` projection against a finalized native
 //! database.
 //!
-//! Runs beside [`crate::database::cooling_fan_daily_summary`].
-//!
 //! Keyed by `(date, source)` rather than by `date` alone: how many fans a
 //! machine exposes is configuration-dependent, so each fan gets its own row and
 //! a fan with no reading that day is simply absent.
@@ -167,4 +165,120 @@ pub async fn delete_old_data(
       })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::cooling_rollup::DayRollup;
+  use crate::database::native_database::cooling_rollup::persist_day_rollup;
+  use crate::database::test_database::{RetentionEdges, TestDatabase, day};
+
+  fn summary(date: NaiveDate, source: &str, rpm: u32) -> FanDailySummary {
+    FanDailySummary {
+      date,
+      source: source.to_owned(),
+      rpm_avg: rpm as f32,
+      rpm_max: rpm + 100,
+      rpm_min: rpm,
+      sample_minutes: 600,
+    }
+  }
+
+  fn rollup(fans: Vec<FanDailySummary>) -> DayRollup {
+    DayRollup {
+      fans,
+      ..DayRollup::default()
+    }
+  }
+
+  async fn rows(database: &NativeDatabase) -> Vec<FanDailySummary> {
+    select_all_fan_daily_summaries(database, NativeCancellation::new())
+      .await
+      .unwrap()
+  }
+
+  #[tokio::test]
+  async fn rows_read_back_as_written_by_date_and_fan() {
+    let database = TestDatabase::open().await;
+    assert_eq!(
+      max_summarized_date(&database, NativeCancellation::new())
+        .await
+        .unwrap(),
+      None
+    );
+    // A fan that stood still reported 0, which is not the same as no report.
+    let still = FanDailySummary {
+      rpm_max: 0,
+      ..summary(day("2026-08-15"), "Fan 2", 0)
+    };
+    let in_order = vec![
+      summary(day("2026-08-10"), "Fan 1", 800),
+      summary(day("2026-08-15"), "Fan 1", 900),
+      still,
+    ];
+    let reversed = in_order.iter().rev().cloned().collect();
+    database.roll_up(rollup(reversed)).await;
+
+    assert_eq!(rows(&database).await, in_order);
+    assert_eq!(
+      max_summarized_date(&database, NativeCancellation::new())
+        .await
+        .unwrap(),
+      Some(day("2026-08-15"))
+    );
+  }
+
+  #[tokio::test]
+  async fn a_day_that_is_rolled_up_again_replaces_its_row() {
+    let database = TestDatabase::open().await;
+    for rpm in [900, 1200] {
+      let row = summary(day("2026-08-15"), "Fan 1", rpm);
+      database.roll_up(rollup(vec![row])).await;
+    }
+
+    assert_eq!(
+      rows(&database).await,
+      [summary(day("2026-08-15"), "Fan 1", 1200)]
+    );
+  }
+
+  /// Nothing else of that day is written either, so the next pass tries again.
+  #[tokio::test]
+  async fn a_nan_is_refused_with_its_whole_day() {
+    let database = TestDatabase::open().await;
+    let nan = FanDailySummary {
+      rpm_avg: f32::NAN,
+      ..summary(day("2026-08-15"), "Fan 2", 900)
+    };
+    let rollup = rollup(vec![summary(day("2026-08-15"), "Fan 1", 900), nan]);
+
+    let result = persist_day_rollup(&database, NativeCancellation::new(), rollup).await;
+
+    assert!(matches!(
+      result,
+      Err(NativeDatabaseError::NotANumberInRequiredColumn {
+        table: "cooling_fan_daily_summary",
+        column: "rpm_avg"
+      })
+    ));
+    assert_eq!(rows(&database).await, []);
+  }
+
+  #[tokio::test]
+  async fn expiry_keeps_the_oldest_day() {
+    let database = TestDatabase::open().await;
+    let edges = RetentionEdges::of(400);
+    let written = edges.all().map(|date| summary(date, "Fan 1", 900));
+    database.roll_up(rollup(written.to_vec())).await;
+
+    delete_old_data(&database, NativeCancellation::new(), 400)
+      .await
+      .unwrap();
+
+    assert_eq!(
+      rows(&database).await,
+      [summary(edges.oldest_kept, "Fan 1", 900)]
+    );
+  }
 }

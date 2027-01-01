@@ -2,10 +2,7 @@
 //! read the rollup folds it from, and the pairable-ambient cursor both it and
 //! the co-variate projection share - against a finalized native database.
 //!
-//! Runs beside
-//! [`crate::database::cooling_thermal_delta_daily_summary`].
-//!
-//! The pairing rule is structural here exactly as it is in SQLite: the ambient
+//! The pairing rule is structural: the ambient
 //! side is collapsed to one value per `(minute, source)` and then INNER JOINed
 //! on the minute, so every row is one archived minute beside one sensor's
 //! reading for that same minute. A minute with no ambient row for a source
@@ -415,4 +412,339 @@ pub async fn delete_old_data(
       })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::archive_data::HardwareArchiveRow;
+  use crate::cooling_delta_baseline::retention_exempt_source_windows;
+  use crate::cooling_rollup::DayRollup;
+  use crate::cooling_thermal_delta_rollup::summarize_thermal_delta_day;
+  use crate::database::test_database::{
+    RetentionEdges, TestDatabase, day, empty_minute, steady, utc,
+  };
+
+  const ROOM: &str = "Living Room";
+
+  fn band(avg: f32, sample_minutes: u32) -> BandSummary {
+    BandSummary {
+      avg: Some(avg),
+      max: Some(avg + 1.0),
+      min: Some(avg - 1.0),
+      sample_minutes,
+    }
+  }
+
+  fn summary(date: NaiveDate, source: &str, idle_delta: f32) -> ThermalDeltaDailySummary {
+    ThermalDeltaDailySummary {
+      date,
+      source: source.to_owned(),
+      coverage_minutes: 900,
+      idle: band(idle_delta, 600),
+      low: BandSummary::default(),
+      mid: BandSummary::default(),
+      high: BandSummary::default(),
+    }
+  }
+
+  async fn write(database: &TestDatabase, rows: Vec<ThermalDeltaDailySummary>) {
+    database
+      .roll_up(DayRollup {
+        thermal_deltas: rows,
+        ..DayRollup::default()
+      })
+      .await;
+  }
+
+  async fn rows(database: &NativeDatabase) -> Vec<ThermalDeltaDailySummary> {
+    select_all_thermal_delta_daily_summaries(database, NativeCancellation::new())
+      .await
+      .unwrap()
+  }
+
+  async fn pairs_of_august_15(
+    database: &NativeDatabase,
+  ) -> Vec<ThermalDeltaMinuteSample> {
+    select_thermal_delta_minutes_for_range(
+      database,
+      NativeCancellation::new(),
+      &utc("2026-08-15T00:00:00Z"),
+      &utc("2026-08-16T00:00:00Z"),
+    )
+    .await
+    .unwrap()
+  }
+
+  async fn latest_pair_before_august_20(
+    database: &NativeDatabase,
+  ) -> Option<DateTime<Utc>> {
+    max_pairable_ambient_archive_timestamp_before(
+      database,
+      NativeCancellation::new(),
+      &utc("2026-08-20T00:00:00Z"),
+    )
+    .await
+    .unwrap()
+  }
+
+  #[tokio::test]
+  async fn a_minute_has_a_pair_for_every_sensor_that_reported_in_it() {
+    let database = TestDatabase::open().await;
+    let at = utc("2026-08-15T12:00:00Z");
+    database.insert_idle_minute(at, 40.0).await;
+    database.insert_ambient(at, ROOM, 24.0).await;
+    database.insert_ambient(at, "Desk", 28.0).await;
+    // No reading of its own: a neighbouring minute must not stand in.
+    database
+      .insert_idle_minute(utc("2026-08-15T13:00:00Z"), 50.0)
+      .await;
+
+    let pair = |source: &str, ambient_temperature| ThermalDeltaMinuteSample {
+      timestamp: at,
+      source: source.to_owned(),
+      ambient_temperature,
+      cpu_usage_avg: Some(5.0),
+      cpu_temperature_avg: Some(40.0),
+      cpu_temperature_max: Some(40.0),
+      cpu_temperature_min: Some(40.0),
+      cpu_power_avg: None,
+    };
+    assert_eq!(
+      pairs_of_august_15(&database).await,
+      [pair("Desk", 28.0), pair(ROOM, 24.0)]
+    );
+  }
+
+  #[tokio::test]
+  async fn readings_pair_within_a_clock_minute_only() {
+    let database = TestDatabase::open().await;
+    database
+      .insert_idle_minute(utc("2026-08-15T12:00:00Z"), 40.0)
+      .await;
+    database
+      .insert_ambient(utc("2026-08-15T12:00:59.900Z"), ROOM, 25.0)
+      .await;
+    database
+      .insert_idle_minute(utc("2026-08-15T13:00:59.900Z"), 50.0)
+      .await;
+    database
+      .insert_ambient(utc("2026-08-15T13:01:00.100Z"), ROOM, 26.0)
+      .await;
+
+    let pairs = pairs_of_august_15(&database).await;
+
+    assert_eq!(pairs.len(), 1);
+    assert_eq!(pairs[0].cpu_temperature_avg, Some(40.0));
+    assert_eq!(pairs[0].ambient_temperature, 25.0);
+  }
+
+  /// The pair says that the minute was covered, even without a difference.
+  #[tokio::test]
+  async fn a_pair_keeps_an_absent_cpu_temperature() {
+    let database = TestDatabase::open().await;
+    let at = utc("2026-08-15T12:00:00Z");
+    let row = HardwareArchiveRow {
+      cpu: steady(5.0),
+      ..empty_minute()
+    };
+    database.insert_minute(at, row).await;
+    database.insert_ambient(at, ROOM, 25.0).await;
+
+    let pairs = pairs_of_august_15(&database).await;
+
+    assert_eq!(pairs.len(), 1);
+    assert_eq!(pairs[0].cpu_temperature_avg, None);
+    assert_eq!(pairs[0].cpu_usage_avg, Some(5.0));
+  }
+
+  #[tokio::test]
+  async fn a_days_pairs_end_with_the_day() {
+    let database = TestDatabase::open().await;
+    for (at, temperature) in [
+      ("2026-08-14T23:59:59Z", 39.0),
+      ("2026-08-15T00:00:00Z", 40.0),
+      ("2026-08-15T23:59:59.999Z", 41.0),
+      ("2026-08-16T00:00:00Z", 42.0),
+    ] {
+      database.insert_idle_minute(utc(at), temperature).await;
+      database.insert_ambient(utc(at), ROOM, 25.0).await;
+    }
+
+    assert_eq!(
+      pairs_of_august_15(&database)
+        .await
+        .iter()
+        .map(|pair| pair.cpu_temperature_avg)
+        .collect::<Vec<_>>(),
+      [Some(40.0), Some(41.0)]
+    );
+  }
+
+  /// Today is not due yet, and a reading without an archived minute can never
+  /// become a row. Counting either would make the rollup look behind on every
+  /// pass.
+  #[tokio::test]
+  async fn the_ambient_cursor_sees_pairs_before_the_bound() {
+    let database = TestDatabase::open().await;
+    for at in ["2026-08-18T10:00:00Z", "2026-08-20T00:00:00Z"] {
+      database.insert_idle_minute(utc(at), 40.0).await;
+    }
+    assert_eq!(latest_pair_before_august_20(&database).await, None);
+
+    for at in [
+      "2026-08-18T10:00:00Z",
+      "2026-08-19T10:00:00Z",
+      "2026-08-20T00:00:00Z",
+    ] {
+      database.insert_ambient(utc(at), ROOM, 25.0).await;
+    }
+    assert_eq!(
+      latest_pair_before_august_20(&database).await,
+      Some(utc("2026-08-18T10:00:00Z"))
+    );
+  }
+
+  #[tokio::test]
+  async fn days_read_back_as_written_by_date_and_source() {
+    let database = TestDatabase::open().await;
+    assert_eq!(
+      max_summarized_date(&database, NativeCancellation::new())
+        .await
+        .unwrap(),
+      None
+    );
+    let first = summary(day("2026-08-10"), "Desk", 14.0);
+    // Covered, but without a pair in any band: absent, never zero.
+    let covered = ThermalDeltaDailySummary {
+      idle: BandSummary::default(),
+      ..summary(day("2026-08-15"), "Desk", 0.0)
+    };
+    let room = summary(day("2026-08-15"), ROOM, 12.0);
+    write(
+      &database,
+      vec![room.clone(), covered.clone(), first.clone()],
+    )
+    .await;
+
+    assert_eq!(rows(&database).await, [first, covered, room]);
+    assert_eq!(
+      max_summarized_date(&database, NativeCancellation::new())
+        .await
+        .unwrap(),
+      Some(day("2026-08-15"))
+    );
+  }
+
+  #[tokio::test]
+  async fn a_day_that_is_rolled_up_again_replaces_its_row() {
+    let database = TestDatabase::open().await;
+    write(&database, vec![summary(day("2026-08-15"), "Desk", 12.0)]).await;
+    let again = summary(day("2026-08-15"), "Desk", 20.0);
+    write(&database, vec![again.clone()]).await;
+
+    assert_eq!(rows(&database).await, [again]);
+  }
+
+  #[tokio::test]
+  async fn expiry_keeps_the_oldest_day_and_the_pinned_window() {
+    let database = TestDatabase::open().await;
+    let edges = RetentionEdges::of(400);
+    let written = edges.all().map(|date| summary(date, "Desk", 12.0));
+    write(&database, written.to_vec()).await;
+
+    delete_old_data(&database, NativeCancellation::new(), 400, &[edges.window()])
+      .await
+      .unwrap();
+
+    assert_eq!(
+      rows(&database)
+        .await
+        .iter()
+        .map(|row| row.date)
+        .collect::<Vec<_>>(),
+      edges.kept()
+    );
+  }
+
+  /// Only the first source to establish is pinned (#2331). The reference of a
+  /// second one is derived from its own first qualifying days on every read, so
+  /// exactly those have to stay.
+  #[tokio::test]
+  async fn expiry_keeps_the_first_qualifying_days_of_a_second_source() {
+    let database = TestDatabase::open().await;
+    let today = chrono::Local::now().date_naive();
+    let ago = |days: i64| today - chrono::Duration::days(days);
+    let covered = |date: NaiveDate, source: &str| ThermalDeltaDailySummary {
+      idle: BandSummary::default(),
+      coverage_minutes: 1,
+      ..summary(date, source, 0.0)
+    };
+    let desk: Vec<_> = (514..=520)
+      .rev()
+      .map(|n| summary(ago(n), "Desk", 12.0))
+      .collect();
+    let room: Vec<_> = (492..=498)
+      .rev()
+      .map(|n| summary(ago(n), ROOM, 15.0))
+      .collect();
+    let recent = summary(ago(3), ROOM, 16.0);
+    let expired = [
+      covered(ago(500), ROOM),
+      covered(ago(499), ROOM),
+      // An eighth qualifying day is no part of the reference.
+      summary(ago(480), ROOM, 15.5),
+      covered(ago(470), "Hallway"),
+    ];
+    let kept = [desk, room, vec![recent]].concat();
+    write(&database, [&kept[..], &expired[..]].concat()).await;
+
+    let windows = retention_exempt_source_windows(&rows(&database).await, &[]);
+    assert_eq!(windows, [(ago(520), ago(514)), (ago(498), ago(492))]);
+    delete_old_data(&database, NativeCancellation::new(), 400, &windows)
+      .await
+      .unwrap();
+
+    assert_eq!(rows(&database).await, kept);
+  }
+
+  /// Every step from the two archives to the daily rows, which catches a column
+  /// that only some of them name.
+  #[tokio::test]
+  async fn paired_minutes_reach_a_row_per_source() {
+    let database = TestDatabase::open().await;
+    // The CPU and the room warm up together, so the difference stays.
+    for (minute, cpu, room) in [(0, 40.0, 20.0), (1, 44.0, 24.0), (2, 48.0, 28.0)] {
+      let at = utc(&format!("2026-08-15T12:0{minute}:00Z"));
+      database.insert_idle_minute(at, cpu).await;
+      database.insert_ambient(at, ROOM, room).await;
+      if minute < 2 {
+        database.insert_ambient(at, "Desk", room + 2.0).await;
+      }
+    }
+    database
+      .insert_idle_minute(utc("2026-08-15T12:03:00Z"), 100.0)
+      .await;
+
+    let pairs = pairs_of_august_15(&database).await;
+    write(
+      &database,
+      summarize_thermal_delta_day(day("2026-08-15"), &pairs),
+    )
+    .await;
+
+    assert_eq!(
+      rows(&database)
+        .await
+        .iter()
+        .map(|row| (
+          row.source.as_str(),
+          row.coverage_minutes,
+          row.idle.avg,
+          row.idle.sample_minutes
+        ))
+        .collect::<Vec<_>>(),
+      [("Desk", 2, Some(18.0), 2), (ROOM, 3, Some(20.0), 3)]
+    );
+  }
 }
