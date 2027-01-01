@@ -1,5 +1,6 @@
 //! Drawing parts shared by the screens.
 
+pub mod app_icon;
 pub mod chart;
 pub mod gauge;
 pub mod icon;
