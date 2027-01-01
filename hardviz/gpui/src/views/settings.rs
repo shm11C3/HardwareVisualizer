@@ -27,7 +27,6 @@ use gpui_component::{
   button::{Button, ButtonVariants},
   checkbox::Checkbox,
   scroll::ScrollableElement,
-  switch::Switch,
 };
 pub use sensors::{Guide, guide_button};
 
@@ -63,6 +62,7 @@ use crate::{
     label::{heading_label, label},
     panel::Dragged,
     parts::{choice_menu, failure_note, note, screen_title, segmented},
+    switch::switch,
   },
 };
 
@@ -431,13 +431,12 @@ impl SettingsView {
     } else {
       Text::ElevatedStartupHint
     };
-    let switch = Switch::new("elevated-startup")
-      .accessibility_label(t(cx, Text::ElevatedStartup))
-      .checked(is_on)
-      .on_click(|enabled, _, cx| {
+    let switch = switch("elevated-startup", Text::ElevatedStartup, is_on, cx).on_click(
+      |enabled, _, cx| {
         let enabled = *enabled;
         Settings::update(cx, |values| values.elevated_startup_mode = enabled);
-      });
+      },
+    );
     Some(row(Text::ElevatedStartup, Some(hint), switch, cx))
   }
 
@@ -555,13 +554,16 @@ fn burn_in_rows(values: &Values, cx: &App) -> Div {
       }
     },
   );
-  let idle_only = Switch::new("burn-in-idle-only")
-    .accessibility_label(t(cx, Text::BurnInIdleOnly))
-    .checked(values.burn_in_shift_idle_only)
-    .on_click(|enabled, _, cx| {
-      let enabled = *enabled;
-      Settings::update(cx, |values| values.burn_in_shift_idle_only = enabled);
-    });
+  let idle_only = switch(
+    "burn-in-idle-only",
+    Text::BurnInIdleOnly,
+    values.burn_in_shift_idle_only,
+    cx,
+  )
+  .on_click(|enabled, _, cx| {
+    let enabled = *enabled;
+    Settings::update(cx, |values| values.burn_in_shift_idle_only = enabled);
+  });
   div()
     .pl_6()
     .child(row(
@@ -678,11 +680,14 @@ impl Render for SettingsView {
       },
     );
 
-    let autostart = Switch::new("autostart")
-      .accessibility_label(t(cx, Text::Autostart))
-      .checked(self.autostart == Some(true))
-      .disabled(self.autostart.is_none() || self.autostart_locked)
-      .on_click(cx.listener(|view, enabled, _, cx| view.set_autostart(*enabled, cx)));
+    let autostart = switch(
+      "autostart",
+      Text::Autostart,
+      self.autostart == Some(true),
+      cx,
+    )
+    .disabled(self.autostart.is_none() || self.autostart_locked)
+    .on_click(cx.listener(|view, enabled, _, cx| view.set_autostart(*enabled, cx)));
     let autostart_hint = if self.autostart_locked {
       Text::AutostartForAllUsers
     } else if self.has_tray {
@@ -694,64 +699,73 @@ impl Render for SettingsView {
       failure_note("autostart-failure", t(cx, Text::AutostartFailed), cx).pb_4()
     });
 
-    let close_to_tray = Switch::new("close-to-tray")
-      .accessibility_label(t(cx, Text::CloseToTray))
-      .checked(self.has_tray && values.close_to_tray)
-      .disabled(!self.has_tray)
-      .on_click(|enabled, _, cx| {
-        let enabled = *enabled;
-        Settings::update(cx, |values| values.set_close_to_tray(enabled));
-      });
+    let close_to_tray = switch(
+      "close-to-tray",
+      Text::CloseToTray,
+      self.has_tray && values.close_to_tray,
+      cx,
+    )
+    .disabled(!self.has_tray)
+    .on_click(|enabled, _, cx| {
+      let enabled = *enabled;
+      Settings::update(cx, |values| values.set_close_to_tray(enabled));
+    });
     let close_to_tray_hint = if self.has_tray {
       Text::CloseToTrayHint
     } else {
       Text::CloseToTrayUnavailable
     };
 
-    let gpu_source = Switch::new("gpu-usage-source")
-      .accessibility_label(t(cx, Text::ShowGpuUsageSource))
-      .checked(ViewState::get(cx).gpu_source)
-      .on_click(|enabled, _, cx| {
-        let enabled = *enabled;
-        ViewState::update(cx, |state| state.gpu_source = enabled);
-      });
+    let gpu_source = switch(
+      "gpu-usage-source",
+      Text::ShowGpuUsageSource,
+      ViewState::get(cx).gpu_source,
+      cx,
+    )
+    .on_click(|enabled, _, cx| {
+      let enabled = *enabled;
+      ViewState::update(cx, |state| state.gpu_source = enabled);
+    });
 
     let has_tray_widget = self.has_tray && values.tray_widget.enabled;
-    let tray_widget = Switch::new("tray-widget")
-      .accessibility_label(t(cx, Text::TrayWidget))
-      .checked(has_tray_widget)
+    let tray_widget = switch("tray-widget", Text::TrayWidget, has_tray_widget, cx)
       .disabled(!self.has_tray)
       .on_click(|enabled, _, cx| {
         let enabled = *enabled;
         Settings::update(cx, |values| values.tray_widget.enabled = enabled);
       });
 
-    let titles = Switch::new("screen-titles")
-      .accessibility_label(t(cx, Text::ShowScreenTitles))
-      .checked(shows_screen_titles(cx))
-      .on_click(|enabled, _, cx| {
-        let enabled = *enabled;
-        Settings::update(cx, |values| values.show_screen_titles = Some(enabled));
-      });
+    let titles = switch(
+      "screen-titles",
+      Text::ShowScreenTitles,
+      shows_screen_titles(cx),
+      cx,
+    )
+    .on_click(|enabled, _, cx| {
+      let enabled = *enabled;
+      Settings::update(cx, |values| values.show_screen_titles = Some(enabled));
+    });
 
-    let burn_in = Switch::new("burn-in")
-      .accessibility_label(t(cx, Text::BurnIn))
-      .checked(values.burn_in_shift)
-      .on_click(|enabled, _, cx| {
+    let burn_in = switch("burn-in", Text::BurnIn, values.burn_in_shift, cx).on_click(
+      |enabled, _, cx| {
         let enabled = *enabled;
         Settings::update(cx, |values| values.burn_in_shift = enabled);
-      });
+      },
+    );
     let burn_in_rows = values.burn_in_shift.then(|| burn_in_rows(&values, cx));
 
-    let record = Switch::new("record-history")
-      .accessibility_label(t(cx, Text::RecordHistory))
-      .checked(values.core.hardware_archive.enabled)
-      .on_click(|enabled, _, cx| {
-        let enabled = *enabled;
-        Settings::update(cx, |values| {
-          values.core.hardware_archive.enabled = enabled;
-        });
+    let record = switch(
+      "record-history",
+      Text::RecordHistory,
+      values.core.hardware_archive.enabled,
+      cx,
+    )
+    .on_click(|enabled, _, cx| {
+      let enabled = *enabled;
+      Settings::update(cx, |values| {
+        values.core.hardware_archive.enabled = enabled;
       });
+    });
 
     let tray_widget_rows =
       has_tray_widget.then(|| self.tray_widget_rows(&values.tray_widget, cx));

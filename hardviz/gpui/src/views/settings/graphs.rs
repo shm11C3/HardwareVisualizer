@@ -10,7 +10,6 @@ use gpui_component::{
   Disableable, Sizable,
   button::Button,
   color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
-  switch::Switch,
 };
 
 use super::{position, row};
@@ -21,6 +20,7 @@ use crate::{
   ui::{
     chart::{Axis, Chart, Series},
     parts::segmented,
+    switch::switch,
   },
 };
 
@@ -122,10 +122,8 @@ impl Render for GraphSettings {
             });
           })),
       );
-    let fill = Switch::new("graph-fill")
-      .accessibility_label(t(cx, Text::GraphFill))
-      .checked(is_filled)
-      .on_click(|enabled, _, cx| {
+    let fill =
+      switch("graph-fill", Text::GraphFill, is_filled, cx).on_click(|enabled, _, cx| {
         let enabled = *enabled;
         Settings::update(cx, |values| values.line_graph_fill = enabled);
       });
@@ -139,13 +137,12 @@ impl Render for GraphSettings {
         }
       },
     );
-    let mix = Switch::new("graph-mix")
-      .accessibility_label(t(cx, Text::GraphMix))
-      .checked(values.line_graph_mix)
-      .on_click(|enabled, _, cx| {
+    let mix = switch("graph-mix", Text::GraphMix, values.line_graph_mix, cx).on_click(
+      |enabled, _, cx| {
         let enabled = *enabled;
         Settings::update(cx, |values| values.line_graph_mix = enabled);
-      });
+      },
+    );
     let series = Load::ALL
       .map(|load| Series::line(palette.load(load), example(load)).filled(is_filled))
       .into();

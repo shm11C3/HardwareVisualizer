@@ -8,3 +8,4 @@ pub mod layout;
 pub mod panel;
 pub mod parts;
 pub mod scroll_hold;
+pub mod switch;
