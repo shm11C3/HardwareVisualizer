@@ -128,12 +128,10 @@ pub struct Series {
 pub enum HistorySubject {
   /// The whole PC.
   Machine,
-  /// The history knows GPUs only by their name.
+  /// The history knows GPUs only by their name. If the PC has several with this
+  /// name, their readings are combined and cannot be told apart.
   Gpu {
     name: Name,
-    /// True when several GPUs with this name were recorded at the same time.
-    /// Their readings are combined and cannot be told apart.
-    combined: bool,
   },
   Fan {
     name: Name,

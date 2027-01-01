@@ -9,10 +9,10 @@
       "metric": "cpu.usage",
       "points": [
         {
-          "average": 20.0,
-          "maximum": 30.0,
-          "minimum": 17.5,
-          "recorded_minutes": 20,
+          "average": null,
+          "maximum": null,
+          "minimum": null,
+          "recorded_minutes": 0,
           "start": "2026-12-31T22:30:00Z"
         },
         {
@@ -39,10 +39,10 @@
       "metric": "gpu.usage",
       "points": [
         {
-          "average": 20.0,
-          "maximum": 30.0,
-          "minimum": 17.5,
-          "recorded_minutes": 20,
+          "average": null,
+          "maximum": null,
+          "minimum": null,
+          "recorded_minutes": 0,
           "start": "2026-12-31T22:30:00Z"
         },
         {
@@ -61,7 +61,6 @@
         }
       ],
       "subject": {
-        "combined": false,
         "kind": "gpu",
         "name": "Sample Graphics 9000"
       },
@@ -71,10 +70,10 @@
       "metric": "motherboard.fan",
       "points": [
         {
-          "average": 20.0,
+          "average": null,
           "maximum": null,
           "minimum": null,
-          "recorded_minutes": 20,
+          "recorded_minutes": 0,
           "start": "2026-12-31T22:30:00Z"
         },
         {

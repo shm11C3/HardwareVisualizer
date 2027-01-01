@@ -995,7 +995,6 @@ mod tests {
     let point = |offset: i64, value: f64| ArchiveSeriesPoint {
       timestamp: first + offset * range.bucket_ms,
       value: Some(value),
-      value_count: 1,
       minute_count: 1,
     };
     let after = range.buckets().len() as i64;

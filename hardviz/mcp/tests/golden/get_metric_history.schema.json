@@ -191,12 +191,8 @@
                   "type": "object"
                 },
                 {
-                  "description": "The history knows GPUs only by their name.",
+                  "description": "The history knows GPUs only by their name. If the PC has several with this\nname, their readings are combined and cannot be told apart.",
                   "properties": {
-                    "combined": {
-                      "description": "True when several GPUs with this name were recorded at the same time.\nTheir readings are combined and cannot be told apart.",
-                      "type": "boolean"
-                    },
                     "kind": {
                       "const": "gpu",
                       "type": "string"
@@ -206,7 +202,7 @@
                       "type": "string"
                     }
                   },
-                  "required": ["kind", "name", "combined"],
+                  "required": ["kind", "name"],
                   "type": "object"
                 },
                 {

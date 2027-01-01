@@ -8,7 +8,9 @@ use chrono::{DateTime, Duration, Utc};
 use duckdb::params;
 
 use super::NativeDatabaseError;
-use super::archive_sql::{FAN_EPOCH_MS, bucket_of_epoch, delete_expired_minutes};
+use super::archive_sql::{
+  FAN_EPOCH_MS, bucket_of_epoch, delete_expired_minutes, minute_key,
+};
 use super::runtime::{NativeCancellation, NativeDatabase};
 use super::stored_text;
 use super::write_stamp::write_stamp;
@@ -211,11 +213,12 @@ pub async fn select_fan_archive_series(
     .map_err(|source| NativeDatabaseError::ArchiveSeries { source })?;
   let (start_ms, end_ms) = (start.timestamp_millis(), end.timestamp_millis());
   let bucket = bucket_of_epoch(bucket_timestamp, FAN_EPOCH_MS, bucket_width_ms);
+  let minute = minute_key(FAN_EPOCH_MS);
   let sql = format!(
     "SELECT source,
             {bucket} AS timestamp,
             AVG(CAST(rpm AS DOUBLE)) AS value,
-            COUNT(rpm) AS value_count
+            COUNT(DISTINCT {minute}) FILTER (rpm IS NOT NULL) AS minute_count
      FROM FAN_ARCHIVE
      WHERE {FAN_EPOCH_MS} BETWEEN {start_ms} AND {end_ms}
      GROUP BY source, 2
@@ -234,7 +237,6 @@ pub async fn select_fan_archive_series(
             AggregatedArchiveBucket {
               timestamp: row.get(1)?,
               value: row.get(2)?,
-              value_count: row.get(3)?,
               minute_count: row.get(3)?,
             },
           ))

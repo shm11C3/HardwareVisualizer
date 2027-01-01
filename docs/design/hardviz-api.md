@@ -216,7 +216,7 @@ by name.
   application gives each GPU a short id such as `gpu-1`, valid until it restarts.
   `inventory` has no ids, because a client would join the two by them.
 - Every GPU also has its name. History is keyed by that name. When two GPUs share
-  one name, the answer says that their history is combined.
+  one name, the archive has one combined record for both, and the tool says so.
 - `inventory` and `current` are not joined for the client. Their GPUs match only
   by a name that is unique on both sides, the rule of ADR 0016.
 - A motherboard sensor is identified by its source and its name together.

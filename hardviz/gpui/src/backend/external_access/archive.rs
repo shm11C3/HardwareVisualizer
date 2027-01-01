@@ -240,7 +240,8 @@ impl Window {
     if start < DateTime::UNIX_EPOCH {
       return invalid("`start` is before 1970.");
     }
-    let length = (end - start).num_milliseconds() as u64;
+    // Like the database, which rounds each end down to a millisecond.
+    let length = (end.timestamp_millis() - start.timestamp_millis()) as u64;
     let minutes = length.div_ceil(u64::from(query.points()) * MINUTE_MS as u64);
     Ok(Self {
       start,
@@ -309,11 +310,8 @@ impl Window {
       if is_empty(&average) {
         continue;
       }
-      let combined = average
-        .iter()
-        .any(|point| point.value_count > point.minute_count);
       let range = Some((read(minimum).await?, read(maximum).await?));
-      let subject = HistorySubject::Gpu { name, combined };
+      let subject = HistorySubject::Gpu { name };
       found.push((subject, self.points(average, range, factor)));
     }
     Ok(found)
@@ -351,14 +349,18 @@ impl Window {
     };
     let (minimum, maximum) = range.unwrap_or_default();
     let points = average.iter().enumerate().filter_map(|(place, point)| {
-      // Two records can fall into one minute, such as after a restart.
-      let minutes = point.minute_count.clamp(0, i64::from(self.minutes));
+      let average = value(point);
+      // The three are read one after the other. A record written in between must
+      // not give a gap a range.
+      let bound = |bounds: &[ArchiveSeriesPoint]| {
+        average.and_then(|_| bounds.get(place).and_then(value))
+      };
       Some(Point {
         start: DateTime::from_timestamp_millis(point.timestamp)?,
-        average: value(point),
-        minimum: minimum.get(place).and_then(value),
-        maximum: maximum.get(place).and_then(value),
-        recorded_minutes: u32::try_from(minutes).unwrap_or_default(),
+        average,
+        minimum: bound(&minimum),
+        maximum: bound(&maximum),
+        recorded_minutes: u32::try_from(point.minute_count).unwrap_or_default(),
       })
     });
     points.collect()
@@ -403,6 +405,33 @@ mod tests {
     assert_eq!(minutes(120, 120), 1);
     assert_eq!(minutes(121, 120), 2);
     assert_eq!(minutes(525_600, 1_000), 526);
+  }
+
+  #[test]
+  fn parts_of_a_millisecond_do_not_add_a_point() {
+    let mut query = query(&[], 1, 1);
+    query.start -= TimeDelta::microseconds(100);
+    query.end += TimeDelta::microseconds(100);
+    let later = now() + TimeDelta::hours(1);
+    assert_eq!(Window::new(&query, later).unwrap().minutes, 2);
+  }
+
+  #[test]
+  fn a_record_written_between_the_reads_does_not_give_a_gap_a_range() {
+    let window = Window::new(&query(&[], 2, 2), now()).unwrap();
+    let point = |value| ArchiveSeriesPoint {
+      timestamp: 0,
+      value,
+      minute_count: i64::from(value.is_some()),
+    };
+    let bound = || vec![point(Some(1.)), point(Some(2.))];
+    let found = window.points(
+      vec![point(Some(1.5)), point(None)],
+      Some((bound(), bound())),
+      1.,
+    );
+    assert_eq!((found[0].minimum, found[0].maximum), (Some(1.), Some(1.)));
+    assert_eq!((found[1].minimum, found[1].maximum), (None, None));
   }
 
   #[test]
@@ -516,13 +545,12 @@ mod tests {
     assert_eq!(answer.minutes_per_point, 10);
     assert_eq!(answer.metrics_without_records, [Metric::CpuTemperature]);
     let subject = |place: usize| answer.series[place].subject.clone();
-    let gpu = |name: &str, combined| HistorySubject::Gpu {
+    let gpu = |name: &str| HistorySubject::Gpu {
       name: Name::new(name),
-      combined,
     };
     assert_eq!(answer.series.len(), 7);
-    assert_eq!(subject(1), gpu("one", false));
-    assert_eq!(subject(2), gpu("twin", true));
+    assert_eq!(subject(1), gpu("one"));
+    assert_eq!(subject(2), gpu("twin"));
 
     let recorded = |place: usize| {
       let points = answer.series[place].points.iter();

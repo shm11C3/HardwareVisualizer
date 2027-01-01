@@ -184,7 +184,6 @@ pub async fn select_gpu_archive_series(
   let query = NativeSeriesQuery {
     table: TABLE,
     value_expression: value_expression(column.sql()),
-    shares_minutes: true,
     aggregation: column.aggregation(),
     predicate: "gpu_name = ? AND \"timestamp\" BETWEEN ? AND ?".to_owned(),
     parameters: vec![
@@ -366,7 +365,7 @@ mod tests {
   }
 
   #[tokio::test]
-  async fn two_adapters_of_one_name_are_two_readings_of_one_minute() {
+  async fn a_minute_counts_once_however_often_it_was_recorded() {
     let database = TestDatabase::open().await;
     let without_usage = GpuData {
       usage_avg: None,
@@ -376,13 +375,14 @@ mod tests {
       ("2026-06-08T00:00:10Z", numbered("GPU", 40)),
       ("2026-06-08T00:00:10Z", numbered("GPU", 70)),
       ("2026-06-08T00:01:10Z", numbered("GPU", 10)),
+      ("2026-06-08T00:01:30Z", numbered("GPU", 10)),
       ("2026-06-08T00:02:10Z", without_usage),
     ] {
       database.insert_gpu(at, data).await;
     }
 
     let found = database.gpu_bucket(GpuArchiveColumn::UsageAvg, "GPU").await;
-    assert_eq!((found.value_count, found.minute_count), (3, 2));
+    assert_eq!(found.minute_count, 2);
   }
 
   #[tokio::test]
@@ -410,7 +410,7 @@ mod tests {
       (GpuArchiveColumn::TemperatureMax, 34.0),
     ] {
       let found = database.gpu_bucket(column, "GPU").await;
-      assert_eq!((found.value, found.value_count), (Some(expected), 1));
+      assert_eq!((found.value, found.minute_count), (Some(expected), 1));
     }
   }
 

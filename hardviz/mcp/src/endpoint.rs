@@ -259,7 +259,6 @@ mod tests {
       unit: Unit::Byte,
       subject: HistorySubject::Gpu {
         name: Name::new(&"あ".repeat(128)),
-        combined: false,
       },
       points: vec![point; HistoryQuery::MAX_POINTS as usize + 1],
     };

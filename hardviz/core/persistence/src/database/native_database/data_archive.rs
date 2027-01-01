@@ -212,7 +212,6 @@ pub async fn select_data_archive_series(
   let query = NativeSeriesQuery {
     table: TABLE,
     value_expression: value_expression(column.sql()),
-    shares_minutes: false,
     aggregation: column.aggregation(),
     predicate: "\"timestamp\" BETWEEN ? AND ?".to_owned(),
     parameters: vec![
@@ -443,7 +442,7 @@ mod tests {
         .await;
       assert_eq!(series.len(), 1);
       assert_eq!(series[0].value, Some(expected), "{}", column.sql());
-      assert_eq!(series[0].value_count, 2);
+      assert_eq!(series[0].minute_count, 2);
     }
   }
 
@@ -497,11 +496,10 @@ mod tests {
       )
       .await;
 
-    let point = |at: &str, value, value_count| ArchiveSeriesPoint {
+    let point = |at: &str, value, minute_count| ArchiveSeriesPoint {
       timestamp: utc(at).timestamp_millis(),
       value: Some(value),
-      value_count,
-      minute_count: value_count,
+      minute_count,
     };
     // Nothing was recorded after 00:02:00 yet, so that bucket is left out.
     assert_eq!(

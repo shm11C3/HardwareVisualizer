@@ -127,28 +127,33 @@ impl QueryService for Sample {
     Ok(Current::new(TAKEN_AT, 400, readings))
   }
 
-  /// Three points of the whole range, the second of which is a gap.
+  /// Three points of the whole range. The second is a gap, and so is every one
+  /// before the oldest record.
   async fn metric_history(&self, query: HistoryQuery) -> Result<History, QueryError> {
     let (start, end) = (query.start.to_utc(), query.end.to_utc());
     let minutes = ((end - start).num_minutes() / 3).max(1);
-    let is_recorded = |metric: &Metric| support(*metric) == Support::Supported;
+    let start_of = |place: i32| start + TimeDelta::minutes(minutes) * place;
+    let is_recorded = |metric: &Metric| {
+      support(*metric) == Support::Supported && start_of(2) >= OLDEST_RECORD
+    };
     let (recorded, without): (Vec<_>, Vec<_>) =
       query.metrics.into_iter().partition(is_recorded);
-    let point = |place: i32, average| Point {
-      start: start + TimeDelta::minutes(minutes) * place,
-      average,
-      minimum: average.map(|value| value - 2.5),
-      maximum: average.map(|value| value + 10.0),
-      recorded_minutes: if average.is_some() { minutes as u32 } else { 0 },
+    let point = |place: i32, average: Option<f64>| {
+      let start = start_of(place);
+      let average = average.filter(|_| start >= OLDEST_RECORD);
+      Point {
+        start,
+        average,
+        minimum: average.map(|value| value - 2.5),
+        maximum: average.map(|value| value + 10.0),
+        recorded_minutes: if average.is_some() { minutes as u32 } else { 0 },
+      }
     };
     let series = recorded.into_iter().map(|metric| {
       let mut points = vec![point(0, Some(20.0)), point(1, None), point(2, Some(30.5))];
       let subject = match subject(metric) {
         Subject::Machine => HistorySubject::Machine,
-        Subject::Gpu { name, .. } => HistorySubject::Gpu {
-          name,
-          combined: false,
-        },
+        Subject::Gpu { name, .. } => HistorySubject::Gpu { name },
         Subject::Sensor { name, .. } => {
           for point in &mut points {
             (point.minimum, point.maximum) = (None, None);
