@@ -170,6 +170,8 @@ fn launcher(entry: &str, commands: &[PathBuf]) -> Option<Launcher> {
     let mut files = commands.iter().map(|folder| folder.join(program));
     files.find_map(|file| file.canonicalize().ok())
   };
+  // The command of a snap is a link to the program that starts every snap.
+  let file = file.filter(|file| !file.ends_with("bin/snap"));
   Some(Launcher {
     name: program.file_name()?.to_str()?.to_owned(),
     file,
@@ -387,6 +389,25 @@ mod tests {
     assert!(!is_own("/usr/lib/x86_64-linux-gnu/libexec"));
     assert!(!is_own("/usr/lib/jvm/java-21/bin"));
     assert!(!is_own("/home/me/mail"));
+  }
+
+  #[test]
+  fn the_program_that_starts_every_snap_has_no_icon() {
+    let folder = tempfile::tempdir().unwrap();
+    // The answer has no links, so the folder must not have any.
+    let folder = folder.path().canonicalize().unwrap();
+    let [commands, links] = ["bin", "links"].map(|name| folder.join(name));
+    fs::create_dir_all(&commands).unwrap();
+    fs::create_dir_all(&links).unwrap();
+    let snap = commands.join("snap");
+    fs::write(&snap, "").unwrap();
+    std::os::unix::fs::symlink(&snap, links.join("mail")).unwrap();
+
+    let entry = "[Desktop Entry]\nExec=mail %u\nIcon=mail";
+    let mail = launcher(entry, &[links]).unwrap();
+    assert_eq!(mail.closeness(&snap), None);
+    let program = Path::new("/snap/mail/7/mail");
+    assert_eq!(mail.closeness(program), Some(Closeness::Name));
   }
 
   #[test]
