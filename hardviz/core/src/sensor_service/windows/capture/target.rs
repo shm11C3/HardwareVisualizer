@@ -16,7 +16,6 @@ use windows::Win32::System::Threading::{
 use windows::core::PWSTR;
 
 use super::super::security::{Identity, process_identity};
-use crate::sensor_service::protocol::FrameSample;
 
 /// Each checked process keeps a handle open, so this also bounds handles.
 const MAX_PROCESSES: usize = 4096;
@@ -26,8 +25,8 @@ const FILETIME_TICKS_PER_SECOND: i128 = 10_000_000;
 pub(super) enum Verdict {
   Target,
   Other,
-  /// The process ended before it could be checked, or an earlier process with
-  /// the same ID made the frame.
+  /// The process ended before it could be checked, or the event belongs to an
+  /// earlier process with the same ID.
   Unidentified,
 }
 
@@ -61,23 +60,22 @@ impl Selector {
     }
   }
 
-  pub(super) fn check(&mut self, frame: &FrameSample) -> Verdict {
-    if !self.checked.contains_key(&frame.process_id) {
+  /// `qpc` is when the process made the event.
+  pub(super) fn check(&mut self, process_id: u32, qpc: i64) -> Verdict {
+    if !self.checked.contains_key(&process_id) {
       if self.checked.len() >= MAX_PROCESSES {
         return Verdict::Unidentified;
       }
-      let Some(process) = (self.inspect)(frame.process_id) else {
+      let Some(process) = (self.inspect)(process_id) else {
         return Verdict::Unidentified;
       };
       let target = process.identity == self.caller
         && process.executable.to_lowercase() == self.executable;
-      self
-        .checked
-        .insert(frame.process_id, Checked { target, process });
+      self.checked.insert(process_id, Checked { target, process });
     }
 
-    match &self.checked[&frame.process_id] {
-      checked if frame.start_qpc < checked.process.created_qpc => Verdict::Unidentified,
+    match &self.checked[&process_id] {
+      checked if qpc < checked.process.created_qpc => Verdict::Unidentified,
       checked if checked.target => Verdict::Target,
       _ => Verdict::Other,
     }
@@ -144,29 +142,7 @@ pub(super) fn qpc_frequency() -> i64 {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::sensor_service::protocol::{GraphicsRuntime, PresentMode};
   use crate::sensor_service::windows::security::current_process_identity;
-
-  fn frame(process_id: u32, start_qpc: i64) -> FrameSample {
-    FrameSample {
-      process_id,
-      swap_chain: 1,
-      start_qpc,
-      runtime: GraphicsRuntime::Dxgi,
-      sync_interval: 0,
-      allows_tearing: false,
-      present_mode: PresentMode::Other,
-      frame_ms: None,
-      cpu_busy_ms: None,
-      cpu_wait_ms: None,
-      gpu_latency_ms: None,
-      gpu_time_ms: None,
-      gpu_busy_ms: None,
-      gpu_wait_ms: None,
-      display_latency_ms: None,
-      displayed_ms: None,
-    }
-  }
 
   fn selector(inspect: fn(u32) -> Option<Process>) -> Selector {
     Selector {
@@ -200,19 +176,19 @@ mod tests {
       }
     });
 
-    assert_eq!(selector.check(&frame(1, 100)), Verdict::Target);
+    assert_eq!(selector.check(1, 100), Verdict::Target);
     for id in [2, 3, 4] {
-      assert_eq!(selector.check(&frame(id, 100)), Verdict::Other, "{id}");
+      assert_eq!(selector.check(id, 100), Verdict::Other, "{id}");
     }
-    assert_eq!(selector.check(&frame(5, 100)), Verdict::Unidentified);
+    assert_eq!(selector.check(5, 100), Verdict::Unidentified);
   }
 
   #[test]
-  fn a_frame_older_than_the_process_belongs_to_an_earlier_one() {
+  fn an_event_older_than_the_process_belongs_to_an_earlier_one() {
     let mut selector =
       selector(|_| process(current_process_identity().unwrap(), "game.exe"));
-    assert_eq!(selector.check(&frame(1, 99)), Verdict::Unidentified);
-    assert_eq!(selector.check(&frame(1, 100)), Verdict::Target);
+    assert_eq!(selector.check(1, 99), Verdict::Unidentified);
+    assert_eq!(selector.check(1, 100), Verdict::Target);
   }
 
   #[test]

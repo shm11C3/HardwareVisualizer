@@ -36,9 +36,10 @@ use windows::Win32::System::Threading::{
 use windows::core::{PCWSTR, PWSTR, w};
 
 use super::super::security;
-use super::session::{self, TraceSession};
+use super::session::TraceSession;
 use crate::sensor_service::protocol::CaptureRefusal;
 
+pub(super) const SESSION_NAME: &str = "HardwareVisualizerFrameCapture";
 const FILE_NAME: &str = "PresentMon-2.6.1-x64.exe";
 const SHA256: [u8; 32] = [
   0x80, 0x9c, 0x33, 0x96, 0x27, 0x13, 0x6c, 0xb6, 0x18, 0xb1, 0xc7, 0x02, 0xa3, 0x30,
@@ -310,8 +311,7 @@ unsafe fn launch(path: &Path) -> Result<(Recorder, File), Failure> {
     let mut command = format!(
       "{FILE_NAME} --output_stdout --v2_metrics --qpc_time --no_console_stats \
        --track_etw_status --set_circular_buffer_size {PRESENT_BUFFER} \
-       --session_name {}",
-      session::NAME
+       --session_name {SESSION_NAME}"
     )
     .encode_utf16()
     .chain([0])

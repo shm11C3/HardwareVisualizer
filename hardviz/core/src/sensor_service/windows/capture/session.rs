@@ -5,33 +5,31 @@ use windows::Win32::System::Diagnostics::Etw::{
 };
 use windows::core::PCWSTR;
 
-/// Only this service uses the name, so a session that has it is a leftover.
-pub(super) const NAME: &str = "HardwareVisualizerFrameCapture";
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct EtwLoss {
   pub(super) events: u64,
   pub(super) buffers: u64,
 }
 
-/// The right to use the fixed session name. Dropping it stops the session.
-pub(super) struct TraceSession(());
+/// The right to use a fixed session name. Dropping it stops the session.
+pub(super) struct TraceSession(&'static str);
 
 impl TraceSession {
-  /// Stops a session an earlier process left under the name.
-  pub(super) fn claim() -> Self {
-    control(EVENT_TRACE_CONTROL_STOP);
-    Self(())
+  /// Only this service uses `name`, so a session that has it is a leftover of
+  /// an earlier process, and is stopped.
+  pub(super) fn claim(name: &'static str) -> Self {
+    control(name, EVENT_TRACE_CONTROL_STOP);
+    Self(name)
   }
 
   /// The loss so far, or `None` when there is no session.
   pub(super) fn loss(&self) -> Option<EtwLoss> {
-    control(EVENT_TRACE_CONTROL_QUERY)
+    control(self.0, EVENT_TRACE_CONTROL_QUERY)
   }
 
   /// Stops the session and returns its final loss.
   pub(super) fn stop(&self) -> Option<EtwLoss> {
-    control(EVENT_TRACE_CONTROL_STOP)
+    control(self.0, EVENT_TRACE_CONTROL_STOP)
   }
 }
 
@@ -48,8 +46,8 @@ struct Properties {
   names: [[u16; 1024]; 2],
 }
 
-fn control(code: EVENT_TRACE_CONTROL) -> Option<EtwLoss> {
-  let name = NAME.encode_utf16().chain([0]).collect::<Vec<_>>();
+fn control(name: &str, code: EVENT_TRACE_CONTROL) -> Option<EtwLoss> {
+  let name = name.encode_utf16().chain([0]).collect::<Vec<_>>();
   let mut properties = Box::new(Properties {
     trace: EVENT_TRACE_PROPERTIES::default(),
     names: [[0; 1024]; 2],

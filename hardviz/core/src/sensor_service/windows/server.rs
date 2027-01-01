@@ -9,7 +9,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use super::{
   MAX_CLIENTS,
-  capture::{self, Capture, CaptureSlot},
+  capture::{self, CaptureSlot, FrameCapture},
   core_temperatures::CoreTemperatures,
   providers::Providers,
   security,
@@ -251,7 +251,7 @@ async fn connection(
   write_result.map_err(|_| "Sensor handshake write timed out")??;
 
   // Ends with the connection, however that ends.
-  let mut capture: Option<Capture> = None;
+  let mut capture: Option<FrameCapture> = None;
 
   loop {
     let Some(request_result) = wait_or_stop(
@@ -277,7 +277,7 @@ async fn connection(
       Operation::StartFrameCapture { executable } => {
         let started = match security::caller(&pipe) {
           Ok(caller) => {
-            let start = captures.start(caller, executable);
+            let start = captures.start_frames(caller, executable);
             let Some(started) = wait_or_stop(&mut stop, start).await else {
               return Ok(());
             };
