@@ -8,8 +8,8 @@ use gpui::{
   AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, Div, Element, ElementId,
   Entity, FocusHandle, Global, GlobalElementId, InspectorElementId, IntoElement,
   KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-  ParentElement, Pixels, Point, Role, ScrollHandle, SharedString, Styled, Task, Window,
-  accesskit::Action, canvas, deferred, div, prelude::*, px,
+  ParentElement, Pixels, Point, Role, ScrollHandle, SharedString, Styled, Task,
+  WeakEntity, Window, accesskit::Action, canvas, deferred, div, prelude::*, px,
 };
 use gpui_component::{
   Sizable,
@@ -106,8 +106,9 @@ enum Direction {
   Right,
 }
 
-/// The panels draw their own headings, so they need to find it.
-struct Current(Entity<PanelEditor>);
+/// The panels draw their own headings, so they need to find it. Weak, so that a move
+/// ends with the window.
+struct Current(WeakEntity<PanelEditor>);
 
 impl Global for Current {}
 
@@ -128,7 +129,7 @@ impl PanelEditor {
       scroll,
       scrolling: None,
     });
-    cx.set_global(Current(editor.clone()));
+    cx.set_global(Current(editor.downgrade()));
     editor
   }
 
@@ -671,7 +672,7 @@ pub fn panel_header(panel: Panel, aside: Option<AnyElement>, cx: &App) -> Div {
 
 /// Hides and moves a panel. Only there in the edit mode.
 pub fn panel_controls(panel: Panel, cx: &App) -> Option<Div> {
-  let editor = &cx.try_global::<Current>()?.0;
+  let editor = &cx.try_global::<Current>()?.0.upgrade()?;
   let this = editor.read(cx);
   if !this.is_editing {
     return None;
@@ -833,9 +834,27 @@ impl Element for Slot {
 
 #[cfg(test)]
 mod tests {
-  use gpui::{point, size};
+  use gpui::{TestAppContext, point, size};
 
   use super::*;
+  use crate::{views::tests::Interface, window::main_window};
+
+  #[gpui::test]
+  fn a_move_ends_with_the_window(cx: &mut TestAppContext) {
+    let mut app = Interface::open(cx);
+    app.activate("Button", "Edit panels");
+    let editor = app.window.read(|cx| cx.global::<Current>().0.clone());
+    let grabbed = editor.update(&mut app.window, |this, cx| {
+      this.grab(Panel::Usage, Point::default(), cx);
+    });
+    grabbed.unwrap();
+    app.pause(SCROLL_STEP);
+    assert!(editor.upgrade().is_some());
+    app.window.update(main_window::keep_running);
+    app.settle();
+    // The page no longer scrolls for it, because that ends with the editor.
+    assert!(editor.upgrade().is_none());
+  }
 
   #[test]
   fn the_arrow_keys_go_to_the_panel_beside() {
