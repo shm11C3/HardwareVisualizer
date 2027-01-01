@@ -4,9 +4,7 @@
 use gpui::{
   App, Context, IntoElement, ParentElement, Render, Styled, Task, Window, div, px,
 };
-use gpui_component::{
-  Sizable, WindowExt, button::Button, dialog::DialogFooter, switch::Switch,
-};
+use gpui_component::{Sizable, WindowExt, button::Button, dialog::DialogFooter};
 
 use super::{row, section};
 use crate::{
@@ -18,6 +16,7 @@ use crate::{
     icon::Icon,
     label::{heading_label, label},
     parts::{failure_note, note, pill},
+    switch::switch,
   },
 };
 
@@ -168,10 +167,8 @@ impl Render for ExternalAccessSetting {
       return div();
     }
     let is_on = access.is_on();
-    let switch = Switch::new("external-access")
-      .accessibility_label(t(cx, Text::ExternalAccess))
-      .checked(is_on)
-      .on_click(|enabled, window, cx| {
+    let switch = switch("external-access", Text::ExternalAccess, is_on, cx).on_click(
+      |enabled, window, cx| {
         if !*enabled {
           turn_off(cx);
         } else if Settings::get(cx).values().external_access.is_confirmed() {
@@ -179,7 +176,8 @@ impl Render for ExternalAccessSetting {
         } else {
           ask(window, cx);
         }
-      });
+      },
+    );
     let control = div()
       .flex()
       .items_center()
