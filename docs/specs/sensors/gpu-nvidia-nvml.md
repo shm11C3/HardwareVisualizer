@@ -1,10 +1,10 @@
-# Spec: NVIDIA GPU power on Windows and Linux and fan speed on Linux through NVML
+# Spec: NVIDIA GPU power and fan speed on Windows and Linux through NVML
 
 | Field | Value |
 | --- | --- |
-| Revision | 2 |
-| Status | Implementation-ready (rev 2) |
-| Scope | Experimental, read-only GPU power on Windows and Linux and per-fan speed in percent on Linux, through the NVIDIA Management Library (NVML) installed with the driver. NVML fan speed on Windows (the existing NVAPI reading stays the only source there), fan RPM, power limits, fan control, every NVML set call, and hotspot or memory-junction temperature are out of scope. |
+| Revision | 3 |
+| Status | Implementation-ready (rev 3) |
+| Scope | Experimental, read-only GPU power and per-fan speed in percent on Windows and Linux, through the NVIDIA Management Library (NVML) installed with the driver. On Windows, NVML replaces the NVAPI cooler level as the only fan source; the other NVAPI readings do not change. Fan RPM, power limits, fan control, every NVML set call, and hotspot or memory-junction temperature are out of scope. |
 | Issue phase | [#2978](https://github.com/shm11C3/HardwareVisualizer/issues/2978) (power), [#2979](https://github.com/shm11C3/HardwareVisualizer/issues/2979) (fan), [#2983](https://github.com/shm11C3/HardwareVisualizer/issues/2983) (voltage disposition only) |
 
 ## Sources
@@ -27,8 +27,7 @@
 | Scope | Status | Default enablement |
 | --- | --- | --- |
 | Power, Windows and Linux | S1 covers the unit, meaning and averaging. No observation on hardware through this application. | Experimental |
-| Fan percent per fan, Linux | S1 covers the unit and meaning. No observation on hardware through this application. | Experimental |
-| Fan percent, Windows | S1 covers it, but the application already publishes an NVAPI fan percent there. One GPU must not have two sources. | Unsupported in this revision |
+| Fan percent per fan, Windows and Linux | S1 covers the unit and meaning. No observation on hardware through this application. | Experimental |
 | Fan RPM | S1: Maxwell or newer, through a versioned structure whose layout is not recorded here. | Unsupported in this revision |
 | GPU core voltage | S1 has no GPU voltage reading. S2 gives the voltages set for each performance state, which is a table and not a measurement. | Unsupported |
 | Hotspot and memory-junction temperature | S1 documents no such reading for consumer GPUs. | Unsupported |
@@ -57,15 +56,18 @@
 2. Power: watts are the returned value divided by 1000. Admit 0 to
    2000 W; outside that range power is Unavailable. The bound is an
    application plausibility limit, not a vendor limit.
-3. Fan, Linux only (make no NVML fan call on Windows): read the fan
-   count, then each index from 0 to count − 1 with the
-   indexed call. Admit 0 to 200 percent and do not clamp values above 100.
+3. Fan, on Windows and Linux: read the fan count, then each index
+   from 0 to count − 1 with the indexed call. Admit 0 to 200 percent and
+   do not clamp values above 100.
 4. If the indexed call or the fan count is missing or not supported, read
    the unindexed call once and publish one fan. If a card has several
    fans, publish each one; a single display value uses the highest.
 5. Result 3 or 13 makes that channel Unsupported for the GPU. Any other
    failure makes it Unavailable for the cycle. Neither becomes 0.
 6. A successful 0 percent is a stopped fan, which is a valid reading.
+7. On Windows, NVML is the only fan source. When it gives no fan value,
+   for any reason, the fan is Unsupported or Unavailable as in step 5.
+   Do not fall back to the NVAPI cooler level.
 
 ## Quirks
 
@@ -77,9 +79,10 @@
   turns (S1).
 - Power requires power-management support on the device, so some models
   return result 3 (S1).
-- NVML percent and NVAPI cooler level are different interfaces. On
-  Windows, NVAPI stays the only fan source, so that a GPU's history does
-  not mix them.
+- NVML percent and NVAPI cooler level are different interfaces, so their
+  values for one GPU can differ. Using only NVML keeps one GPU from
+  mixing them. The value shown on Windows can change when the source
+  moves from the first NVAPI cooler to the highest NVML fan.
 
 ## Safety notes
 
@@ -95,14 +98,12 @@
    The header lists "newer than Maxwell" among the reasons for result 3
    on the indexed fan call, which reads like a wording error because the
    call is described for all discrete products with fans.
-2. Non-blocking for #2979: this revision leaves the Windows fan reading unchanged.
-   On Windows the application shows the first NVAPI cooler. A later
-   revision could move to NVML, which adds the other fans but could change
-   the displayed percent. That is a maintainer decision.
-3. Non-blocking for #2978: a missing library already leaves NVML channels unavailable.
+2. Non-blocking for #2978 and #2979: a missing library already leaves NVML channels unavailable.
    The header describes `nvml.dll` under the NVIDIA program folder, while
    the application loads it only from the system directory. The oldest
    driver that installs it in the system directory is not documented here.
+   On Windows, a driver without it there also leaves the fan unavailable,
+   even where NVAPI gave a value before revision 3.
 
 ## Revision history
 
@@ -110,3 +111,4 @@
 | --- | --- | --- |
 | 1 | 2026-12-28 | Initial version, implementation-ready for the Experimental scopes above |
 | 2 | 2026-12-29 | Record why GPU core voltage (#2983) is Unsupported. No reading changes. |
+| 3 | 2027-01-01 | Move Windows fan percent from Unsupported to Experimental with NVML as its only source, replacing the NVAPI cooler level. This is the maintainer's decision of 2027-01-01 on the former Open question 2. No hardware fact changes. |
