@@ -209,8 +209,13 @@ fn insights_can_be_used(cx: &mut TestAppContext) {
       check(&mut app, "the activities of an app");
     }
   }
-  for opener in ["Save as CSV", "Enlarge CPU Usage"] {
+  let hint = "Drag across a chart to narrow the period.";
+  assert!(app.find("Label", hint).is_none());
+  for opener in ["Chart controls", "Save as CSV", "Enlarge CPU Usage"] {
     app.activate("Button", opener);
+    if opener == "Chart controls" {
+      app.get("Label", hint);
+    }
     check(&mut app, opener);
     app.press("escape");
     app.wait(Duration::from_secs(1));

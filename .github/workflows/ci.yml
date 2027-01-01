@@ -396,7 +396,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2.91.6
+        uses: taiki-e/install-action@v2.91.10
         with:
           tool: cargo-nextest
 
@@ -450,7 +450,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2.91.6
+        uses: taiki-e/install-action@v2.91.10
         with:
           tool: cargo-nextest
 
@@ -547,7 +547,7 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2.91.6
+        uses: taiki-e/install-action@v2.91.10
         with:
           tool: cargo-nextest
 

@@ -3207,7 +3207,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "auto-launch",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "core-graphics",
  "gif",
@@ -3244,7 +3244,7 @@ dependencies = [
  "unic-langid",
  "uuid",
  "windows 0.101.0",
- "windows-registry 0.6.1",
+ "windows-registry 0.101.0",
  "zbus 6.9.0",
 ]
 
