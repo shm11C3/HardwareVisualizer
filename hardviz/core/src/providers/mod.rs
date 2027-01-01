@@ -22,6 +22,12 @@ pub(crate) mod nzxt_kraken_elite;
   any(target_os = "windows", target_os = "linux", test)
 ))]
 pub(crate) mod nvml_clock_limits;
+// The unit and plausible range of NVML power, shared in the same way.
+#[cfg(all(
+  feature = "full",
+  any(target_os = "windows", target_os = "linux", test)
+))]
+pub(crate) mod nvml_power;
 #[cfg(feature = "full")]
 pub mod smartctl;
 #[cfg(feature = "full")]

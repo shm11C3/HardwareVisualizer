@@ -786,7 +786,9 @@ pub fn gibibytes(size: &str) -> Option<f32> {
 #[cfg(test)]
 pub mod tests {
   use gpui::{TestAppContext, prelude::*};
-  use hardviz_core::models::{GpuClocks, OptionalSensorProviderOutcomes, SensorSupport};
+  use hardviz_core::models::{
+    GpuClocks, GpuPower, OptionalSensorProviderOutcomes, SensorSupport,
+  };
   use tokio::runtime::Builder;
 
   use super::*;
@@ -967,6 +969,7 @@ pub mod tests {
       gpu_cooler_level: None,
       gpu_clocks: GpuClocks::default(),
       gpu_clock_limits: GpuClockLimits::Unknown,
+      gpu_power: GpuPower::Unknown,
     }
   }
 
