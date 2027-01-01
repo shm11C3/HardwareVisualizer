@@ -201,12 +201,15 @@ impl Performance {
   pub fn set_visible(&mut self, visible: bool, compact: bool, cx: &mut Context<Self>) {
     self.is_visible = visible;
     self.is_compact = compact || self.is_mini;
-    if !visible {
-      self
-        .editor
-        .update(cx, |editor, cx| editor.set_editing(false, cx));
-    }
     self.sync(cx);
+  }
+
+  /// Another screen takes its place. A window that is only out of sight comes back as it
+  /// was.
+  pub fn leave(&self, cx: &mut App) {
+    self
+      .editor
+      .update(cx, |editor, cx| editor.set_editing(false, cx));
   }
 
   fn enlarge(&mut self, is_enlarged: bool, window: &mut Window, cx: &mut Context<Self>) {

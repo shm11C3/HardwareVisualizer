@@ -1,4 +1,4 @@
-use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point};
+use gpui::{ScrollDelta, ScrollEvent, TestAppContext, WindowVisibility, point};
 use tempfile::tempdir;
 
 use super::*;
@@ -195,6 +195,12 @@ fn every_panel_can_be_hidden_and_moved(cx: &mut TestAppContext) {
 fn another_screen_ends_the_edit_mode(cx: &mut TestAppContext) {
   let mut app = Interface::open(cx);
   app.activate("Button", "Edit panels");
+  // A window that was minimized comes back as it was.
+  for visibility in [WindowVisibility::Hidden, WindowVisibility::Visible] {
+    app.window.simulate_visibility_change(visibility);
+    app.settle();
+  }
+  app.get("Button", "Hide Sensors");
   app.press("secondary-2");
   app.press("secondary-1");
   app.get("Button", "Edit panels");

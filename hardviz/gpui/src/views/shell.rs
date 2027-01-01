@@ -239,6 +239,7 @@ impl Shell {
       return;
     }
     self.screen = screen;
+    self.performance.update(cx, |view, cx| view.leave(cx));
     self.specifications.update(cx, |view, _| view.leave());
     self.settings.update(cx, |view, _| view.leave());
     ViewState::update(cx, |state| {
