@@ -590,6 +590,14 @@ the decisions. Nothing here is implemented. The measurements behind them are in
   the same swap chain ended. A break means that frames are missing or repeated there,
   and is reported with its position. Whether the repeated rows shared one swap chain
   is not known. If they did not, the rule for several swap chains applies instead.
+- The analysis leaves out the first second of a recording. Under full CPU load, rows
+  were wrong there in two test recordings, within about 0.1 seconds of the start.
+  In [one of them](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8270610822), the first rows
+  had no swap chain address and one frame between them and the normal rows was
+  missing. The check above compares rows of one swap chain only, so it did not see
+  this.
+- Rows without a swap chain address are not dropped in general. A program that uses
+  neither DXGI nor D3D9 may have no others.
 
 **Processing and transport**
 
