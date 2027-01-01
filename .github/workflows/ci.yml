@@ -339,10 +339,6 @@ jobs:
       - name: Start CI telemetry
         uses: $/.github/actions/ci-telemetry
 
-      - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-26.04'
-        uses: $/.github/actions/setup-linux-deps
-
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
         with:
@@ -387,10 +383,6 @@ jobs:
 
       - name: Start CI telemetry
         uses: $/.github/actions/ci-telemetry
-
-      - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-26.04'
-        uses: $/.github/actions/setup-linux-deps
 
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
@@ -446,10 +438,6 @@ jobs:
       - name: Start CI telemetry
         uses: $/.github/actions/ci-telemetry
 
-      - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-26.04'
-        uses: $/.github/actions/setup-linux-deps
-
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
         with:
@@ -499,8 +487,6 @@ jobs:
       - name: Setup Linux dependencies
         if: matrix.platform == 'ubuntu-26.04'
         uses: $/.github/actions/setup-linux-deps
-        with:
-          extra-packages: "libx11-xcb-dev libxkbcommon-x11-dev"
 
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
@@ -544,7 +530,7 @@ jobs:
         if: matrix.platform == 'ubuntu-26.04'
         uses: $/.github/actions/setup-linux-deps
         with:
-          extra-packages: "libx11-xcb-dev libxkbcommon-x11-dev imagemagick libegl1 libgl1-mesa-dri mesa-vulkan-drivers xvfb"
+          extra-packages: "imagemagick libegl1 libgl1-mesa-dri mesa-vulkan-drivers xvfb"
 
       - name: Setup Rust
         uses: $/.github/actions/setup-rust
@@ -632,10 +618,6 @@ jobs:
 
       - name: Start CI telemetry
         uses: $/.github/actions/ci-telemetry
-
-      - name: Setup Linux dependencies
-        if: matrix.platform == 'ubuntu-26.04'
-        uses: $/.github/actions/setup-linux-deps
 
       - name: Setup Rust
         uses: $/.github/actions/setup-rust

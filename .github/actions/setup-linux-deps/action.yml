@@ -1,5 +1,5 @@
 name: "Setup Linux Dependencies"
-description: "Install Linux build dependencies for Tauri"
+description: "Install the Linux libraries that the GPUI app links"
 inputs:
   extra-packages:
     description: "Additional packages to install"
@@ -13,10 +13,10 @@ runs:
       run: |
         sudo apt-get update
         sudo apt-get install -y \
-          libgtk-3-dev \
-          libwebkit2gtk-4.1-dev \
-          librsvg2-dev \
-          libjavascriptcoregtk-4.1-dev \
-          libsoup-3.0-dev \
+          libfontconfig-dev \
+          libwayland-dev \
+          libx11-xcb-dev \
+          libxcb1-dev \
+          libxkbcommon-x11-dev \
           ${{ inputs.extra-packages }}
       shell: bash
