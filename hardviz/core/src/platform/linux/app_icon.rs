@@ -66,10 +66,10 @@ fn icons_in(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Closeness {
   /// In the folder that the app has for itself.
-  SameFolder,
+  Folder,
   /// The command is a script or a link that starts a program of the same name.
-  SameName,
-  SameFile,
+  Name,
+  File,
 }
 
 /// What a desktop entry says about its app.
@@ -86,16 +86,16 @@ impl Launcher {
   fn closeness(&self, executable: &Path) -> Option<Closeness> {
     let file = self.file.as_deref();
     if file == Some(executable) {
-      return Some(Closeness::SameFile);
+      return Some(Closeness::File);
     }
     if executable.file_name() == Some(OsStr::new(&self.name)) {
-      return Some(Closeness::SameName);
+      return Some(Closeness::Name);
     }
     let folder = file?.parent()?;
     let is_own = APP_ROOTS
       .iter()
       .any(|root| folder != Path::new(root) && folder.starts_with(root));
-    (is_own && executable.parent() == Some(folder)).then_some(Closeness::SameFolder)
+    (is_own && executable.parent() == Some(folder)).then_some(Closeness::Folder)
   }
 }
 
@@ -290,9 +290,9 @@ mod tests {
     let app = launcher("/opt/vendor/browser/start");
     let closeness = |path: &str| app.closeness(Path::new(path));
     let same_file = closeness("/opt/vendor/browser/start");
-    assert_eq!(same_file, Some(Closeness::SameFile));
+    assert_eq!(same_file, Some(Closeness::File));
     let same_folder = closeness("/opt/vendor/browser/crash-handler");
-    assert_eq!(same_folder, Some(Closeness::SameFolder));
+    assert_eq!(same_folder, Some(Closeness::Folder));
     assert_eq!(closeness("/opt/vendor/mail/mail"), None);
 
     let shared = launcher("/usr/bin/browser-stable");
