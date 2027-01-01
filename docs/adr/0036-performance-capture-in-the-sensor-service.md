@@ -1,16 +1,18 @@
 # Performance Capture in the Windows Sensor Service
 
-Status: proposed
+Status: accepted
 
-Nothing described here is implemented. The maintainer chose the existing
-sensor service as the host, PresentMon as a child process for frame capture,
-and recording before launch as the answer to anti-cheat limits. The remaining
-rules are proposed for review. When accepted, this amends the scope of
-[ADR 0029](0029-windows-sensor-service.md), which limits the service to
-PawnIO-backed readings and keeps process data out of its interface.
+Implementation status: no release can capture yet. Acceptance settles the
+direction. It does not say that capture is ready for users: the open checks in
+the checklist linked below are conditions for the release. If one of them fails,
+the affected part is not released or this decision is revised.
+
+This amends the scope of [ADR 0029](0029-windows-sensor-service.md), which
+limits the service to PawnIO-backed readings and keeps process data out of its
+interface.
 
 - Measurements: [#3215](https://github.com/shm11C3/HardwareVisualizer/issues/3215)
-- Required before acceptance: [checklist](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8099480033)
+- Required before release: [checklist](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8099480033)
 - Implementation: [#3216](https://github.com/shm11C3/HardwareVisualizer/issues/3216)
   and the [design doc](../design/performance-analysis.md#windows-capture-proposed)
 
@@ -49,7 +51,8 @@ that already exists can still be used. We have not tested this.
    installs one pinned PresentMon executable in the protected application
    directory. It runs only during a recording, as LocalService with minimal
    privileges, and cannot outlive the service. Its output format stays inside
-   the service.
+   the service. PresentMon does not report which thread presents a frame, so the
+   service records the Present calls of the target itself for that purpose only.
 3. **A caller can capture only its own processes.** The target must have the
    same user and Windows session as the caller. An application that user started
    elevated still qualifies. Activity of other users' processes is reported only
@@ -89,7 +92,9 @@ this one. Starting a recording remains an explicit user action.
 
 - **A separate capture service.** It would isolate a capture crash from sensor
   readings, but needs its own installation, authentication, update and signing
-  work. Reconsider it if scheduler capture cannot meet decision 9.
+  work. It would need the same check of the caller. Reconsider it if scheduler
+  capture cannot meet decision 9, or if it turns out to work without the rights
+  of LocalSystem, so that the split would also reduce privileges.
 - **Link PresentMon's C++ library into the service.** It gives full control of
   the session, but puts a large C++ event parser inside the LocalSystem process.
   Reconsider it if recording before launch does not work in practice.
@@ -97,7 +102,9 @@ this one. Starting a recording remains an explicit user action.
   shared memory is readable by every authenticated user, which conflicts with
   decision 3.
 - **Parse frame events ourselves.** Displayed frames, OpenGL and Vulkan need
-  logic that PresentMon already maintains.
+  logic that PresentMon already maintains. A
+  [comparison](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8276210935)
+  in one game found no clear cost of PresentMon that this would save.
 - **Keep an idle session from service start.** Recording could then start after
   an anti-cheat game, but every installation would pay for its kernel memory,
   including those that never record.
@@ -111,7 +118,11 @@ this one. Starting a recording remains an explicit user action.
 ## Consequences
 
 - The service handles process-level data for the first time, including rows of
-  other programs that it must discard. This needs a security review.
+  other programs that it must discard. The checks of the caller and of process
+  ownership need a careful code review.
+- Recording can slow the application that it measures. In
+  [one game at a low resolution](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8275524303),
+  frames and threads together cost more than the proposed budget of 2%.
 - A PresentMon crash ends the frame capture but not sensor readings. Scheduler
   and disk capture runs inside the service, so repeated crashes there would also
   stop CPU and motherboard readings.
