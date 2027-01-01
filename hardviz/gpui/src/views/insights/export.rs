@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use chrono::{DateTime, Local, Utc};
 use gpui::{
   App, Context, Entity, Global, IntoElement, ParentElement, Render, SharedString, Styled,
-  Task, Window, div, prelude::*,
+  Task, Window, div, prelude::*, px,
 };
-use gpui_component::{Disableable, Sizable, button::Button};
+use gpui_component::{Disableable, Sizable, WindowExt, button::Button};
 use hardviz_persistence::archive_export::ArchiveExportKind;
 use tokio::task::AbortHandle;
 
@@ -15,8 +15,8 @@ use crate::{
   appearance::theme::Palette,
   backend::Backend,
   insights::history::{Period, Range, Selection},
-  text::i18n::{Text, message, t},
-  ui::parts::{announced_note, note},
+  text::i18n::{Text, language, message, t},
+  ui::parts::{announced_note, note, numeric},
 };
 
 /// How many rows Excel shows, without the one for the names of the columns.
@@ -56,12 +56,24 @@ struct Writing {
   is_cancelled: bool,
 }
 
+/// `selection` is the period on screen.
+pub fn open(selection: Selection, window: &mut Window, cx: &mut App) {
+  let form = ExportForm::shared(cx);
+  form.update(cx, |form, _| form.selection = selection);
+  window.open_dialog(cx, move |dialog, _, cx| {
+    dialog
+      .title(t(cx, Text::ExportCsv))
+      .w(px(560.))
+      .child(form.clone())
+  });
+}
+
 struct Shared(Entity<ExportForm>);
 
 impl Global for Shared {}
 
+/// Goes on with a file while the dialog is closed.
 pub struct ExportForm {
-  is_open: bool,
   selection: Selection,
   /// One at a time.
   saving: Option<Task<()>>,
@@ -86,7 +98,6 @@ impl ExportForm {
 
   fn new() -> Self {
     Self {
-      is_open: false,
       selection: Selection::Latest(Period::default()),
       saving: None,
       writing: None,
@@ -95,17 +106,13 @@ impl ExportForm {
     }
   }
 
-  pub fn is_open(&self) -> bool {
-    self.is_open
-  }
-
-  pub fn toggle(&mut self) {
-    self.is_open = !self.is_open;
-  }
-
-  /// The period on screen.
-  pub fn set_selection(&mut self, selection: Selection) {
-    self.selection = selection;
+  /// With the dates, which the charts leave out of a short period.
+  fn period(&self, cx: &App) -> String {
+    let range = self.selection.resolve(crate::clock::now());
+    let pattern = format!("{} %H:%M", language(cx).date_pattern());
+    let [start, end] =
+      [range.start, range.end].map(|time| time.with_timezone(&Local).format(&pattern));
+    format!("{start} – {end}")
   }
 
   fn save(&mut self, kind: ArchiveExportKind, cx: &mut Context<Self>) {
@@ -231,7 +238,8 @@ impl Render for ExportForm {
       .flex()
       .flex_col()
       .flex_none()
-      .gap_2()
+      .gap_3()
+      .child(numeric(self.period(cx)).text_size(px(12.)))
       .child(note(t(cx, Text::ExportHint), cx))
       .child(div().flex().flex_wrap().gap_2().children(buttons))
       .children(progress)
@@ -256,7 +264,7 @@ mod tests {
     let form = cx.update(ExportForm::shared);
     let save = |kind, period, file: Option<&str>, cx: &mut TestAppContext| {
       form.update(cx, |form, cx| {
-        form.set_selection(Selection::Latest(period));
+        form.selection = Selection::Latest(period);
         form.save(kind, cx);
       });
       cx.simulate_new_path_selection(|_| file.map(Into::into));

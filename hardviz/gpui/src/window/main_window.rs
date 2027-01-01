@@ -889,6 +889,7 @@ mod tests {
     app.settle();
     let mut app = app.reopened();
     app.press("secondary-3");
+    app.activate("Button", "Save as CSV");
     assert!(!app.get("Button", "Fans…").is_enabled());
 
     app

@@ -653,9 +653,6 @@ impl Render for Shell {
           this
             .performance
             .update(cx, |view, cx| view.leave_enlarged(window, cx));
-          this
-            .insights
-            .update(cx, |view, cx| view.leave_enlarged(window, cx));
         }
       }))
       .relative()

@@ -7,6 +7,7 @@ mod chart_card;
 mod cooling;
 mod day_chart;
 mod drives;
+mod enlarged;
 pub(super) mod export;
 mod hardware_change;
 mod help;
@@ -99,8 +100,7 @@ impl Insights {
     cx: &mut Context<Self>,
   ) -> Self {
     let scroll = ScrollHandle::new();
-    let history =
-      cx.new(|cx| HistoryView::new(live.clone(), inventory, scroll.clone(), window, cx));
+    let history = cx.new(|cx| HistoryView::new(live.clone(), inventory, window, cx));
     Self {
       tab: ViewState::get(cx).insights_tab,
       is_visible: false,
@@ -117,13 +117,6 @@ impl Insights {
       self.is_visible = visible;
       self.sync_visibility(cx);
     }
-  }
-
-  /// The Escape key, which the window hears.
-  pub fn leave_enlarged(&self, window: &mut Window, cx: &mut Context<Self>) {
-    self
-      .history
-      .update(cx, |view, cx| view.leave_enlarged(window, cx));
   }
 
   fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {
