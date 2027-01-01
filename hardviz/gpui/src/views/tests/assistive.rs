@@ -147,8 +147,9 @@ fn performance_and_specifications_can_be_used(cx: &mut TestAppContext) {
     app.activate("Tab", tab);
     check(&mut app, tab);
   }
-  app.activate("Button", "Panels");
-  check(&mut app, "the menu of the panels");
+  app.activate("Button", "Edit panels");
+  app.activate("Button", "Hide Network");
+  check(&mut app, "the edit mode of the panels");
 }
 
 /// They have no control of their own, so only their text can tell them.

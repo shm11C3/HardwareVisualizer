@@ -6,11 +6,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{
   AnyElement, App, Context, Div, Entity, FocusHandle, Hsla, IntoElement, ParentElement,
-  Render, Role, SharedString, StyleRefinement, Styled, Task, Toggled, Window, div,
-  prelude::*, px, relative,
+  Render, Role, ScrollHandle, SharedString, StyleRefinement, Styled, Task, Toggled,
+  Window, div, prelude::*, px, relative,
 };
-use gpui_base::cached_unless_a11y;
-use gpui_component::{scroll::ScrollableElement, tooltip::Tooltip};
+use gpui_base::{ScrollBounce, cached_unless_a11y};
+use gpui_component::{
+  InteractiveElementExt, scroll::ScrollableElement, tooltip::Tooltip,
+};
 use hardviz_core::models::{
   GpuClockLimitReason, GpuClockLimits, GpuMetric, MetricsSnapshot, SensorSupport,
 };
@@ -21,12 +23,12 @@ use super::live_graph::{LiveGraph, Shown};
 use super::mini_monitor::{self, readings};
 use super::monitor::Monitor;
 use super::network;
-use super::panel_menu::PanelMenu;
+use super::panel_editor::{PanelEditor, Slot, panel_controls};
 use super::per_core::PerCore;
 use super::process_table::{ProcessTable, Row};
 use super::sensors::Sensors;
 use crate::{
-  appearance::theme::{CARD_RADIUS, Palette, numeric_font},
+  appearance::theme::{Palette, numeric_font},
   backend::Cpu,
   monitoring::{
     live::{
@@ -48,7 +50,6 @@ use crate::{
     icon::{Icon, icon},
     label::label,
     layout::{content_width, is_compact, is_narrow},
-    panel::panel_heading,
     parts::{
       CARD_PADDING, card, expander, failure_placeholder, heading, note, pill,
       placeholder, screen_title, segmented, skeleton,
@@ -100,7 +101,8 @@ pub struct Performance {
   power: Entity<LiveGraph>,
   sensors: Entity<Sensors>,
   gpu_clocks: Entity<GpuClocks>,
-  menu: Entity<PanelMenu>,
+  editor: Entity<PanelEditor>,
+  scroll: ScrollHandle,
   monitor: Entity<Monitor>,
   is_visible: bool,
   /// Shows only the readings of the three cards.
@@ -153,7 +155,9 @@ impl Performance {
     let power = cx.new(|_| LiveGraph::new(live.clone(), Shown::Power));
     let sensors = cx.new(|cx| Sensors::new(live.clone(), cx));
     let gpu_clocks = cx.new(|_| GpuClocks::new(live.clone()));
-    let menu = cx.new(|_| PanelMenu::new());
+    let scroll = ScrollHandle::new();
+    let editor = PanelEditor::start(scroll.clone(), cx);
+    cx.observe(&editor, |_, _, cx| cx.notify()).detach();
     let monitor = cx.new(|cx| Monitor::new(live.clone(), cx));
     ViewState::observe(cx, Self::sync);
     cx.observe(&live, |this, _, cx| {
@@ -179,7 +183,8 @@ impl Performance {
       power,
       sensors,
       gpu_clocks,
-      menu,
+      editor,
+      scroll,
       monitor,
       is_visible: false,
       is_compact: false,
@@ -193,6 +198,11 @@ impl Performance {
   pub fn set_visible(&mut self, visible: bool, compact: bool, cx: &mut Context<Self>) {
     self.is_visible = visible;
     self.is_compact = compact || self.is_mini;
+    if !visible {
+      self
+        .editor
+        .update(cx, |editor, cx| editor.set_editing(false, cx));
+    }
     self.sync(cx);
   }
 
@@ -425,7 +435,7 @@ impl Performance {
     is_wide: bool,
     window: &Window,
     cx: &mut Context<Self>,
-  ) -> AnyElement {
+  ) -> Slot {
     // A graph and a list fill the height they are given.
     let filling = |height: f32, content: AnyElement| {
       div()
@@ -442,10 +452,20 @@ impl Performance {
           table.set_width(width - 2. * CARD_PADDING);
         });
         let processes = self.processes(self.live.read(cx), window, cx).size_full();
-        filling(
+        let list = filling(
           if is_wide { 420. } else { 400. },
           processes.into_any_element(),
-        )
+        );
+        // The heading of the list has controls of its own.
+        let controls = panel_controls(panel, cx).map(|controls| {
+          let row = div().flex().flex_none().justify_end().px_4().py_2();
+          row.child(controls)
+        });
+        div()
+          .flex()
+          .flex_col()
+          .children(controls)
+          .child(list.relative().flex_1())
       }
       Panel::Power => filling(240., self.power.clone().into_any_element()),
       Panel::Cores => {
@@ -466,32 +486,8 @@ impl Performance {
       }
       Panel::Network => div().child(network::panel(&self.inventory, width, cx)),
     };
-    let highlight = Palette::get(cx).primary;
-    let landing = div()
-      .id(("landing", panel as usize))
-      .absolute()
-      .inset_0()
-      .rounded(px(CARD_RADIUS))
-      .border_2()
-      .border_color(gpui::transparent_black())
-      .drag_over(move |style, dragged: &Panel, _, _| {
-        if *dragged == panel {
-          style
-        } else {
-          style.border_color(highlight)
-        }
-      })
-      .on_drop(move |dragged: &Panel, _, cx| {
-        ViewState::change_panels(cx, |panels| panels.move_to(*dragged, panel));
-      });
-    content
-      .relative()
-      .flex()
-      .flex_col()
-      .flex_1()
-      .min_w_0()
-      .child(landing)
-      .into_any_element()
+    let content = content.relative().flex().flex_col().flex_1().min_w_0();
+    Slot::new(panel, &self.editor, content, cx)
   }
 
   fn header(&self, view: View, cx: &App) -> Div {
@@ -520,7 +516,9 @@ impl Performance {
           .flex()
           .items_center()
           .gap_2()
-          .when(view == View::Panels, |bar| bar.child(self.menu.clone()))
+          .when(view == View::Panels, |bar| {
+            bar.child(PanelEditor::button(&self.editor, cx))
+          })
           .child(mini_monitor::open_button(cx))
           .child(views),
       )
@@ -619,7 +617,12 @@ impl Performance {
               .flex()
               .items_baseline()
               .gap_2()
-              .child(panel_heading(Panel::Processes, cx))
+              .child(heading(
+                Panel::Processes.symbol(),
+                Panel::Processes.hue(cx),
+                t(cx, Panel::Processes.title()),
+                cx,
+              ))
               .children(count.map(|count| {
                 div()
                   .text_size(px(12.))
@@ -903,15 +906,13 @@ impl Render for Performance {
       Panel::GpuClocks => live.gpu().is_some(),
       _ => true,
     });
-    let panels = ViewState::get(cx).panels();
-    let mut shown = panels.order();
-    shown.retain(|panel| panels.is_visible(*panel) && available.contains(panel));
-    self
-      .menu
-      .update(cx, |menu, cx| menu.set_available(available, cx));
+    let columns = if is_wide { 2 } else { 1 };
+    let shown = self.editor.update(cx, |editor, cx| {
+      editor.arrange(available, columns, window, cx)
+    });
 
     let mut rows = Vec::new();
-    for row in shown.chunks(if is_wide { 2 } else { 1 }) {
+    for row in shown.chunks(columns) {
       let gaps = GAP * (row.len() - 1) as f32;
       let width = (width - gaps) / row.len() as f32;
       let row = row
@@ -919,17 +920,35 @@ impl Render for Performance {
         .map(|panel| self.panel(*panel, width, is_wide, window, cx));
       rows.push(div().flex().flex_none().gap(px(GAP)).children(row));
     }
-    div()
+    let content = div()
       .flex()
       .flex_col()
-      .size_full()
+      .flex_none()
+      .min_h_full()
       .gap_3()
       .px_8()
       .py_6()
       .child(self.header(view, cx))
       .child(self.cards(&snapshot, width, is_narrow(window), cx))
-      .children(rows)
-      .overflow_y_scrollbar()
+      .children(PanelEditor::strip(&self.editor, cx))
+      .child(PanelEditor::grid(&self.editor, rows, GAP, cx));
+    let page = div()
+      .id("panels")
+      .flex()
+      .flex_col()
+      .size_full()
+      .track_scroll(&self.scroll)
+      .overflow_y_scroll()
+      .lock_scroll_axis()
+      .child(content);
+    div()
+      .relative()
+      .flex()
+      .flex_col()
+      .size_full()
+      .overflow_hidden()
+      .child(ScrollBounce::new("panels-bounce", &self.scroll, page))
+      .vertical_scrollbar(&self.scroll)
       .into_any_element()
   }
 }

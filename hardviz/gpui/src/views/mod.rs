@@ -10,7 +10,7 @@ mod mini_monitor;
 pub mod monitor;
 mod network;
 pub mod notice;
-mod panel_menu;
+mod panel_editor;
 mod per_core;
 pub mod performance;
 pub mod process_table;

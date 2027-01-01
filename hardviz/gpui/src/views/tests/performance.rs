@@ -2,6 +2,7 @@ use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point};
 use tempfile::tempdir;
 
 use super::*;
+use crate::{monitoring::panels::Panel, text::i18n::t};
 
 const GPUS: [&str; 2] = ["NVIDIA GeForce RTX 5070", "AMD Radeon Graphics"];
 
@@ -139,45 +140,153 @@ const ALL: [&str; 7] = [
   "sensors",
 ];
 
+/// The order in which the panels are saved.
+fn order(app: &mut Interface) -> Vec<Panel> {
+  app
+    .window
+    .update(|_, cx| ViewState::get(cx).panels().order())
+}
+
 #[gpui::test]
-fn a_panel_is_hidden_in_the_menu_and_stays_hidden(
+fn a_panel_is_hidden_in_the_edit_mode_and_shown_from_the_strip(
   cx: &mut TestAppContext,
   next: &mut TestAppContext,
 ) {
   let folder = tempdir().unwrap();
   let mut app = Interface::open_in(folder.path(), cx);
   assert_eq!(panels(&mut app), ALL);
-  app.activate("Button", "Panels");
-  app.activate("CheckBox", "Live processes");
+  assert!(app.find("Button", "Hide Live processes").is_none());
+  app.activate("Button", "Edit panels");
+  assert!(app.get("Button", "Done").is("toggled"));
+  assert!(app.find("Label", "Hidden panels:").is_none());
+  app.activate("Button", "Hide Live processes");
   let left: Vec<_> = ALL.into_iter().filter(|p| *p != "processes").collect();
   assert_eq!(panels(&mut app), left);
+  app.get("Label", "Hidden panels:");
 
+  // It opens without the edit mode.
   let mut app = Interface::open_in(folder.path(), next);
   assert_eq!(panels(&mut app), left);
-  app.activate("Button", "Panels");
-  app.activate("Button", "Restore the default panels");
+  assert!(app.find("Button", "Show Live processes").is_none());
+  app.activate("Button", "Edit panels");
+  app.activate("Button", "Show Live processes");
   assert_eq!(panels(&mut app), ALL);
+  assert!(app.find("Label", "Hidden panels:").is_none());
+  app.activate("Button", "Done");
+  assert!(app.find("Button", "Reorder Sensors").is_none());
+}
+
+#[gpui::test]
+fn every_panel_can_be_hidden_and_moved(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.activate("Button", "Edit panels");
+  for panel in Panel::ALL {
+    let name = app.window.update(|_, cx| t(cx, panel.title()));
+    app.get("Button", &format!("Hide {name}"));
+    app.get("Button", &format!("Reorder {name}"));
+  }
+  // Monitor has the same graphs, but no panels.
+  app.activate("Tab", "Monitor");
+  assert!(app.find("Button", "Hide Usage graphs").is_none());
+  assert!(app.find("Button", "Done").is_none());
+}
+
+#[gpui::test]
+fn another_screen_ends_the_edit_mode(cx: &mut TestAppContext) {
+  let mut app = Interface::open(cx);
+  app.activate("Button", "Edit panels");
+  app.press("secondary-2");
+  app.press("secondary-1");
+  app.get("Button", "Edit panels");
+  assert!(app.find("Button", "Hide Sensors").is_none());
 }
 
 #[gpui::test]
 fn the_keyboard_moves_a_panel(cx: &mut TestAppContext) {
-  let folder = tempdir().unwrap();
-  let mut app = Interface::open_in(folder.path(), cx);
-  app.activate("Button", "Panels");
-  assert!(!app.get("Button", "Move up: Usage graphs").is_enabled());
-  assert!(!app.get("Button", "Move down: Sensors").is_enabled());
-  app.activate("Button", "Move up: Sensors");
-  app.press("enter");
-  let order = app
+  use Panel::*;
+  let mut app = Interface::open(cx);
+  app.resize(size(px(900.), px(900.)));
+  app.activate("Button", "Edit panels");
+  app.focus("Button", "Reorder Sensors");
+  // The arrow keys do nothing before it is picked up.
+  app.press("up");
+  app.press("space up up");
+  app.get("Status", "Sensors: position 5 of 7");
+  assert_eq!(order(&mut app), Panel::ALL);
+  app.press("escape");
+  app.get("Status", "Sensors: back in its place");
+  assert_eq!(order(&mut app), Panel::ALL);
+
+  app.press("space up up down space");
+  app.get("Status", "Sensors: put down at position 6 of 7");
+  assert_eq!(order(&mut app)[4..], [Cores, Sensors, Network]);
+  // The page follows it to the top and back.
+  for (keys, place) in [("space up up up up up", 1), ("down down down down down", 6)] {
+    app.press(keys);
+    app.pause(Duration::from_millis(250));
+    app.get("Status", &format!("Sensors: position {place} of 7"));
+    let grip = app.place("reorder-Sensors");
+    assert!((px(0.)..px(900.)).contains(&grip.y), "{place}: {grip:?}");
+  }
+  app.press("space");
+  // Leaving it puts it down as well.
+  app.press("enter up tab up");
+  assert_eq!(order(&mut app)[4..], [Sensors, Cores, Network]);
+  let focused = app.focused().unwrap();
+  assert_ne!(focused.name, "Reorder Sensors");
+}
+
+#[gpui::test]
+fn the_pointer_drags_a_panel_to_a_place(cx: &mut TestAppContext) {
+  use Panel::*;
+  let mut app = Interface::open(cx);
+  app.resize(size(px(1_400.), px(2_400.)));
+  app.activate("Button", "Edit panels");
+  let drag = |app: &mut Interface, from, to, button| {
+    let (from, to) = (app.place(from), app.place(to));
+    let none = Modifiers::none();
+    app.window.simulate_mouse_move(from, None, none);
+    app
+      .window
+      .simulate_mouse_down(from, MouseButton::Left, none);
+    app.settle();
+    app.window.simulate_mouse_move(to, button, none);
+    app.settle();
+    to
+  };
+  let left = Some(MouseButton::Left);
+
+  // Two columns: the first panel goes to the second row.
+  let at = drag(&mut app, "reorder-Usage", "reorder-Power", left);
+  // The others make room before the button is released.
+  let held = app.place("reorder-Usage");
+  assert!((held - at).magnitude() < 2., "{held:?} is not at {at:?}");
+  assert_eq!(order(&mut app), Panel::ALL);
+  app
     .window
-    .update(|_, cx| ViewState::get(cx).panels().order());
-  use crate::monitoring::panels::Panel::*;
-  assert_eq!(order[3..], [GpuClocks, Sensors, Cores, Network]);
+    .simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+  app.settle();
+  assert_eq!(order(&mut app)[..3], [Processes, Power, Usage]);
+
+  // Escape takes it back.
+  drag(&mut app, "reorder-Usage", "reorder-Processes", left);
+  app.press("escape");
+  assert_eq!(order(&mut app)[..3], [Processes, Power, Usage]);
+  // So that the next one begins where the panels stay.
+  app.pause(Duration::from_millis(250));
+
+  // The button came up where the window did not hear of it.
+  drag(&mut app, "reorder-Usage", "reorder-Processes", None);
+  app
+    .window
+    .simulate_mouse_move(Point::default(), MouseButton::Left, Modifiers::none());
+  app.settle();
+  assert_eq!(order(&mut app)[..3], [Processes, Power, Usage]);
 }
 
 /// 1.x hid what an update added, and so many users never saw it.
 #[gpui::test]
-fn a_panel_the_user_has_not_seen_is_marked_until_the_menu_was_open(
+fn a_panel_the_user_has_not_seen_is_counted_until_the_edit_mode_was_on(
   cx: &mut TestAppContext,
 ) {
   let folder = tempdir().unwrap();
@@ -189,11 +298,10 @@ fn a_panel_the_user_has_not_seen_is_marked_until_the_menu_was_open(
   let mut app = Interface::open_in(folder.path(), cx);
   let seen: Vec<_> = ALL.into_iter().filter(|p| *p != "sensors").collect();
   assert_eq!(panels(&mut app), seen);
-  app.activate("Button", "Panels, new: Sensors");
-  assert!(!app.get("CheckBox", "Sensors, new").is("toggled"));
-  app.press("escape");
-  app.activate("Button", "Panels");
-  app.activate("CheckBox", "Sensors");
+  app.activate("Button", "Edit panels (1 hidden panel not yet reviewed)");
+  app.activate("Button", "Done");
+  app.activate("Button", "Edit panels");
+  app.activate("Button", "Show Sensors");
   assert_eq!(panels(&mut app), ALL);
 }
 

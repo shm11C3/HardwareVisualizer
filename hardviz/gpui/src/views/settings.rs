@@ -61,7 +61,6 @@ use crate::{
   ui::{
     icon::{Icon, icon},
     label::{heading_label, label},
-    panel::Dragged,
     parts::{choice_menu, failure_note, note, screen_title, segmented},
   },
 };
@@ -808,4 +807,27 @@ fn position<T: PartialEq>(choices: &[T], current: &T) -> usize {
     .iter()
     .position(|choice| choice == current)
     .unwrap_or(choices.len())
+}
+
+/// The name of what is under the pointer while it is dragged.
+struct Dragged(SharedString);
+
+impl Render for Dragged {
+  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let palette = Palette::get(cx);
+    div()
+      .flex()
+      .items_center()
+      .gap_2()
+      .h(px(28.))
+      .pl(px(6.))
+      .pr_3()
+      .rounded(px(8.))
+      .bg(palette.accent)
+      .text_color(palette.foreground)
+      .text_size(px(14.))
+      .shadow_md()
+      .child(icon(Icon::Grip, px(16.), palette.muted_foreground))
+      .child(self.0.clone())
+  }
 }

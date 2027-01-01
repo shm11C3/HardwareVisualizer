@@ -76,7 +76,7 @@ impl Panel {
 }
 
 /// What the user made of the panels. One that is not in the order came with an
-/// update: it is hidden and marked as new until the user opens the menu.
+/// update: it is hidden and counted as new until the user has seen the hidden panels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
@@ -157,7 +157,6 @@ impl Layout {
   }
 
   /// Puts `panel` in the place of `target`, and those between them one further.
-  /// New ones stay new: a panel can be dragged without opening the menu.
   pub fn move_to(&mut self, panel: Panel, target: Panel) {
     let place = |wanted| self.order.0.iter().position(|panel| *panel == wanted);
     if let (Some(from), Some(to)) = (place(panel), place(target)) {
@@ -197,7 +196,7 @@ mod tests {
     assert!(!layout.is_visible(Panel::Cores));
     assert!(!layout.is_new(Panel::Usage));
 
-    // The menu does not list what this computer has no readings for.
+    // The strip does not list what this computer has no readings for.
     layout.acknowledge(&[Panel::Cores, Panel::Usage]);
     assert!(layout.is_new(Panel::GpuClocks));
     layout.set_visible(Panel::Power, true);

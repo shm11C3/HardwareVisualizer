@@ -8,6 +8,7 @@ use gpui::{
 };
 use hardviz_core::models::hardware::NetworkInfo;
 
+use super::panel_editor::panel_header;
 use crate::{
   appearance::theme::Palette,
   monitoring::{
@@ -21,7 +22,6 @@ use crate::{
   ui::{
     label::named,
     layout::columns,
-    panel::panel_heading,
     parts::{card, load_failure, note, numeric, skeleton},
   },
 };
@@ -79,7 +79,7 @@ pub fn panel(inventory: &Entity<Inventory>, width: f32, cx: &App) -> Div {
   };
   card(cx)
     .flex_grow_1()
-    .child(panel_heading(Panel::Network, cx))
+    .child(panel_header(Panel::Network, None, cx))
     .child(body.mt_3())
 }
 
