@@ -495,8 +495,12 @@ fn paint_backdrop(layers: &'static [Layer], cx: &mut App) {
 
 fn component_theme(tokens: &Tokens) -> serde_json::Value {
   let hex = |value: u32| format!("#{value:08x}");
-  // Has to stand out from the page and still look less active than `primary`.
-  let switch_off = if tokens.dark { 0x80 } else { 0xa0 };
+  // The switch of 1.x: `neutral-800` and `neutral-950` of Tailwind in a dark theme.
+  let (switch_off, switch_thumb) = if tokens.dark {
+    (0x262626ff, 0x0a0a0aff)
+  } else {
+    (tokens.muted, 0xffffffff)
+  };
   json!({
     "name": "HardwareVisualizer",
     "themes": [{
@@ -524,7 +528,8 @@ fn component_theme(tokens: &Tokens) -> serde_json::Value {
         "tab.active.background": hex(tokens.background),
         "tab.active.foreground": hex(tokens.foreground),
         "tab.foreground": hex(tokens.muted_foreground),
-        "switch.background": hex(tokens.muted_foreground & 0xffffff00 | switch_off),
+        "switch.background": hex(switch_off),
+        "switch.thumb.background": hex(switch_thumb),
         // What is behind the window's content goes on under it.
         "scrollbar.background": "#00000000",
       }

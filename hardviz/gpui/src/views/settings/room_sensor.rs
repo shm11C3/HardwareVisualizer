@@ -5,10 +5,7 @@ use std::time::Duration;
 use gpui::{
   Context, IntoElement, ParentElement, Render, Styled, Task, Window, div, prelude::*, px,
 };
-use gpui_component::{
-  radio::{Radio, RadioGroup},
-  switch::Switch,
-};
+use gpui_component::radio::{Radio, RadioGroup};
 use hardviz_core::providers::switchbot_meter::DiscoveredSensor;
 
 use super::row;
@@ -19,7 +16,7 @@ use crate::{
     format,
     i18n::{Text, t},
   },
-  ui::{label::label, parts::note},
+  ui::{label::label, parts::note, switch::switch},
 };
 
 const REFRESH: Duration = Duration::from_secs(1);
@@ -90,10 +87,8 @@ impl Render for RoomSensor {
     let is_on = sensors.switchbot_meter_enabled;
     let chosen = sensors.chosen_device().map(str::to_owned);
 
-    let switch = Switch::new("room-sensor")
-      .accessibility_label(t(cx, Text::RoomSensor))
-      .checked(is_on)
-      .on_click(|enabled, _, cx| {
+    let switch =
+      switch("room-sensor", Text::RoomSensor, is_on, cx).on_click(|enabled, _, cx| {
         let enabled = *enabled;
         Settings::update(cx, |values| values.set_room_sensor(enabled));
       });

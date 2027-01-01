@@ -1,17 +1,14 @@
 //! Whether the window lets through what is behind it, how much, and how blurred.
 
 use gpui::{Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div};
-use gpui_component::{
-  slider::{SliderEvent, SliderState},
-  switch::Switch,
-};
+use gpui_component::slider::{SliderEvent, SliderState};
 
 use super::{percent, percent_slider, row};
 use crate::{
   appearance::transparency::{self, Blur, LEAST_OPACITY, WindowOpacity},
   saved::settings::Settings,
   text::i18n::{Text, t},
-  ui::parts::segmented,
+  ui::{parts::segmented, switch::switch},
 };
 
 pub struct TransparencySettings {
@@ -47,15 +44,14 @@ impl Render for TransparencySettings {
     let values = Settings::get(cx).values();
     let is_on = values.transparent_ui;
     let blur = Blur::from(values.glass_blur);
-    let switch = Switch::new("transparent-ui")
-      .checked(is_on)
-      .accessibility_label(t(cx, Text::TransparentUi))
-      .on_click(|is_on, _, cx| {
+    let switch = switch("transparent-ui", Text::TransparentUi, is_on, cx).on_click(
+      |is_on, _, cx| {
         let is_on = *is_on;
         Settings::update(cx, |values| values.transparent_ui = is_on);
         // The slider that goes away can still be held.
         transparency::preview(None, cx);
-      });
+      },
+    );
     let details = is_on.then(|| {
       let opacity = percent_slider::view(&self.opacity, Text::WindowOpacity, cx);
       let selected = Blur::ALL.iter().position(|choice| *choice == blur);
