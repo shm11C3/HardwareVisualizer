@@ -94,7 +94,7 @@ The action reads the pinned channel from `rust-toolchain.toml` before invoking
 `dtolnay/rust-toolchain`; the workflow does not carry a second version that
 can drift from the toolchain Cargo actually selects. It also takes a required
 `cache-key` input, one per job kind
-(`core-test`, `tauri-lint`, ...). Only `main` saves, and the first job to
+(`core-test`, `gpui-lint`, ...). Only `main` saves, and the first job to
 finish with a given key is the only one that saves it, so a key shared by a
 `clippy` job and a `test` job stores whichever finished first, which the other
 cannot reuse. Per-kind keys cost one entry per kind, platform, and lockfile
@@ -123,16 +123,12 @@ the key `gpui-package-release`, so a tag starts from what the last manual
 dispatch on `main` saved, if there was one.
 
 A key also has to stay with one Cargo profile, because each profile compiles
-into its own `target/` subdirectory. `test-build` used to share `tauri-build`
-between pull requests (`ci` profile) and `main` pushes (`release` profile),
-and a Windows installer job (`ci` profile) used it too. Whichever finished
+into its own `target/` subdirectory. The build job of the Tauri app used to
+share one key between pull requests (`ci` profile) and `main` pushes
+(`release` profile). Whichever finished
 first decided the profile the entry held; later runs got an exact hit and never
 saved again. In CI run 48710403452 `main`'s Windows release build restored
-an entry holding only `target/ci` and recompiled 324 crates in 8 m 11 s. Pull
-requests now use `tauri-build-ci` and `main`
-pushes use `tauri-build-release`. Because only `main` saves, the
-`warm-tauri-build-ci-cache` job repeats the pull-request build there on every
-push so that `tauri-build-ci` has an entry to restore.
+an entry holding only `target/ci` and recompiled 324 crates in 8 m 11 s.
 
 ## CI caches the DuckDB C++ build with sccache, backed by Cloudflare R2
 
@@ -144,24 +140,20 @@ auto-discovered MSVC tool before consulting the generic `RUSTC_WRAPPER`
 fallback, so the explicit wrapper is required for DuckDB's C++ translation
 units there. Every
 `ci.yml` job that compiles a meaningful amount of Rust runs it right after
-`setup-rust`: `lint-core`, `test-persistence`, and `lint-tauri` (the three
-that build with `--features duckdb-archive`, the original motivating case),
-plus `test-core`, `test-tauri`, `check-core-tauri-integration`,
-`check-tauri-bindings`, and `test-build`. It is deliberately not wired into `rust-format` (`cargo fmt`
-does not invoke rustc), `license-check-cargo` (`cargo deny check` parses
-`Cargo.lock`, it does not compile the workspace), or
-`test-render-memory-perf` (its only cargo step is `cargo install
-tauri-driver`, a small third-party binary, not this workspace). The `cc`
+`setup-rust`: `lint-core`, `test-core`, `test-persistence`, `lint-gpui` and
+`test-gpui`. It is deliberately not wired into `rust-format` (`cargo fmt`
+does not invoke rustc) or `license-check-cargo` (`cargo deny check` parses
+`Cargo.lock`, it does not compile the workspace). The `cc`
 crate uses the explicit Windows wrapper above and the `RUSTC_WRAPPER`
 fallback on Unix, so every `cl.exe` / `c++` invocation of the bundled DuckDB
 build (326 translation
 units, about 9 minutes of the 13 to 14 minute cold build in run
 34850128330) is keyed on preprocessed source, flags and compiler in the
-three `duckdb-archive` jobs. Non-incremental Rust dependency crates are
+jobs that build it. Non-incremental Rust dependency crates are
 cached the same way in every job that wires this action in, DuckDB feature
 or not; workspace crates are passed through. The exception is the Windows
-legs of `test-tauri`, `test-build`, `test-gpui` and `package.yml`, which set
-the action's `wrap-rustc: false`: the App library's rustc command line
+legs of `test-gpui` and `package.yml`, which set
+the action's `wrap-rustc: false`: the app's rustc command line
 carries one `-L dependency=` per dependency, exceeds Windows' 32,767-character
 limit, and sccache fails to spawn rustc from the argfile Cargo hands it
 (os error 206,

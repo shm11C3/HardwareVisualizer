@@ -1,11 +1,10 @@
-//! Tauri-independent persistence for HardwareVisualizer (ADR 0033).
+//! Persistence for HardwareVisualizer, without an interface (ADR 0033).
 //!
 //! - [`database`] owns the SQLite and native DuckDB engines and the one
 //!   dispatch boundary every database consumer goes through.
 //! - [`preflight`] runs the schema-version compatibility check before
-//!   the App brings up the SQLite plugin. The recovery dialog and
-//!   process restart flow live in App (`hardviz/app/src/app/startup.rs`);
-//!   this module owns only the read-only, Tauri-independent decision.
+//!   anything opens the database. The App tells the user; this module owns
+//!   only the read-only decision.
 //! - [`archive`] hosts the hardware-archive worker, which subscribes to
 //!   [`hardviz_core::event_bus::EventBus`] and writes summaries to SQLite via
 //!   [`crate::database`]. It does not share the

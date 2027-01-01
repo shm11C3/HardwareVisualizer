@@ -28,9 +28,6 @@
 //! processes of each minute's top names, so a summed usage can be lower than
 //! what the machine really used. Both limits are the caller's to show.
 //!
-//! The Workload help in `hardviz/frontend/src/lang/` states the thresholds,
-//! the gap and the minimum below as numbers: change them together.
-//!
 //! The family is native-only (ADR 0030): it reads `PROCESS_GPU_STATS`, which
 //! has no SQLite counterpart, so while SQLite is authoritative the answer is
 //! [`NativeOnly::NeedsNativeDatabase`].

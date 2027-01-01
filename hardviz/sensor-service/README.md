@@ -1,16 +1,15 @@
 # Windows Sensor Service
 
-This crate supplies the Tauri-independent Windows service executable for
+This crate supplies the Windows service executable for
 [ADR 0029](../../docs/adr/0029-windows-sensor-service.md). Core owns providers and
 authenticated local IPC; the app owns collection policy, settings and all
-history. The service has no archive database, WebView or runtime downloads.
+history. The service has no archive database, interface or runtime downloads.
 
 ## Build and Packaging
 
 `package.yml` runs `build-bundle.ps1` before it makes the Windows installers.
 Use PowerShell for this Windows-only packaging work: it shares the environment
-and exit-code conventions of the existing signing and MSI tools. Node remains
-the frontend toolchain; this native packaging step does not need a JS wrapper
+and exit-code conventions of the existing signing and MSI tools. This native packaging step does not need a JS wrapper
 or an additional Go toolchain. A shared Unix build step may use `sh` separately.
 
 ```powershell

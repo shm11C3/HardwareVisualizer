@@ -1,4 +1,4 @@
-//! A named event, as in `hardviz/app/src/windows_activation.rs` (ADR 0007).
+//! A named event, as in 1.x (ADR 0007).
 //! Versions before 1.11.1 do not have it. Their history is still SQLite, which
 //! this app never opens.
 

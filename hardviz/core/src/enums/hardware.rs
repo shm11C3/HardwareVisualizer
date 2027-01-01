@@ -1,6 +1,5 @@
 use std::fmt;
 
-/// POJO mirror of `hardviz/app/src/enums/hardware.rs::DiskKind`.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum DiskKind {
   Hdd,

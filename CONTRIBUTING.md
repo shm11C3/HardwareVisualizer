@@ -57,7 +57,7 @@ When submitting a Pull Request (PR), please:
 | Branch           | Holds                                                                                                        | Releases                                                                                                                   |
 | ---------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
 | `main` (default) | v2.0.0 ([#3303](https://github.com/shm11C3/HardwareVisualizer/issues/3303)) and everything 1.x and 2.x share | `v2.*` tags                                                                                                                |
-| `v1.x`           | The shipped Tauri application                                                                                | Every further `v1.*` tag, including the bridge release of [ADR 0025](docs/adr/0025-retire-sqlite-conversion-path-in-v2.md) |
+| `v1.x`           | The Tauri application of 1.x                                                                                 | Every further `v1.*` tag, including the bridge release of [ADR 0025](docs/adr/0025-retire-sqlite-conversion-path-in-v2.md) |
 
 Choose the base branch by the code the change touches:
 
@@ -93,17 +93,20 @@ Development requires the following tools:
 
 - [Node.js (LTS recommended)](https://nodejs.org/)
 - [Rust Stable](https://www.rust-lang.org/)
-- On Windows, [PowerShell 7 (`pwsh`)](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)
-  for `npm run tauri build`, which bundles the sensor service with
-  `hardviz/sensor-service/build-bundle.ps1`. Windows PowerShell 5.1 cannot run it.
+- On Windows, the [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+  and, to make an installer, [PowerShell 7 (`pwsh`)](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows).
+  Windows PowerShell 5.1 cannot run `hardviz/sensor-service/build-bundle.ps1`.
+- On macOS, Xcode with its command line tools
+- On Linux, a C++ compiler and the libraries that the app links. On Ubuntu:
 
-In addition, you will need the [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/#system-dependencies).
-Please make sure to install these as well.
+  ```bash
+  sudo apt-get install build-essential pkg-config libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev
+  ```
 
 Rust tests run through [cargo-nextest](https://nexte.st), as in CI. Install it
 once with `cargo install cargo-nextest --locked`.
 
-Next, install the dependencies:
+Next, install the tools that check scripts, workflows and Markdown:
 
 ```bash
 npm ci
@@ -112,14 +115,15 @@ npm ci
 ### Run Development App
 
 ```bash
-npm run tauri:dev
+cargo run -p hardviz-gpui            # this machine, with data of its own for development
+cargo run -p hardviz-gpui -- --demo  # generated data, nothing is read or saved
 ```
+
+The [guide of the app](hardviz/gpui/README.md) describes its options, its data and its tests.
 
 ### Production Build
 
-```bash
-npm run tauri build
-```
+See [packager](packager/README.md).
 
 ### Run linting, formatting, and tests locally before opening a PR
 
@@ -131,18 +135,17 @@ For JavaScript/TypeScript, YAML, and Markdown (Biome skips Markdown written for 
 ```bash
 npm run lint
 npm run format
-npm test
 ```
 
 For Rust:
 
 ```bash
-cargo tauri-fmt
-cargo tauri-lint
-cargo tauri-test
+cargo fmt --all
+cargo ws-lint
+cargo ws-test
 ```
 
-> Note: We use Cargo aliases defined at the project root (`.cargo/config.toml`).
+> Note: `ws-lint` and `ws-test` are Cargo aliases defined at the project root (`.cargo/config.toml`).
 
 ## Security
 

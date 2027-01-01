@@ -50,7 +50,7 @@ and the scoped `hardviz/core/AGENTS.md`. For hardware access, the direction is
 
 ## Testing
 
-- Run Rust tests with cargo-nextest, as CI does: `cargo tauri-test` for the
+- Run Rust tests with cargo-nextest, as CI does: `cargo ws-test` for the
   workspace, or `cargo nextest run -p hardviz-core` /
   `cargo nextest run -p hardviz-persistence` /
   `cargo nextest run -p hardviz-component-setup` /

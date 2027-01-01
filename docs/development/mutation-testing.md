@@ -10,9 +10,9 @@ score.
 
 - Crates: `hardviz-core`, `hardviz-persistence`, `hardviz-component-setup` and
   `hardviz-product-analytics`, the Core crates of [ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md), and
-  `hardviz-gpui`. The App crate adds the Tauri build to every mutant.
+  `hardviz-gpui`.
 - Lines: the diff of a branch (`--in-diff`). On 2026-12-01 the whole Core
-  crate had 8,610 mutants, App 1,834, so a full run is not practical.
+  crate had 8,610 mutants, so a full run is not practical.
 - Tests: library unit tests through nextest, set in
   [`.cargo/mutants.toml`](../../.cargo/mutants.toml). The DuckDB integration
   binaries under `hardviz/core/persistence/tests/` do not run for each

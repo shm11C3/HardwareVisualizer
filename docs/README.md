@@ -13,7 +13,7 @@ documentation.
 - [Performance Analysis Design Doc](design/performance-analysis.md)
 - [Backend architecture](architecture/backend.md)
 - [Core crate split decision](adr/0033-split-core-into-base-and-feature-crates.md)
-- [App code by feature (proposed)](adr/0037-group-app-code-by-feature.md)
+- [App code by feature (proposed for 1.x)](adr/0037-group-app-code-by-feature.md)
 - [External components](user/external-components.md) /
   [Japanese](user/external-components.ja.md)
 - [Hardware Compatibility Reports](user/hardware-compatibility.md)
@@ -51,11 +51,9 @@ documentation.
 - [Sensor hardware specs (clean-room)](specs/sensors/README.md), including
   specification revisions and model-specific enablement limits.
 - [GPUI app guide](../hardviz/gpui/README.md)
-- [Frontend layer boundaries decision](adr/0027-frontend-layer-boundaries-and-state-ownership.md)
-- [Frontend architecture Design Doc](design/frontend-architecture.md)
+- [Frontend layer boundaries decision (1.x)](adr/0027-frontend-layer-boundaries-and-state-ownership.md)
 - [Core crate guide](../hardviz/core/README.md)
-- [Add a new language](development/add-language.md)
-- [E2E capture harness](development/e2e-captures.md)
+- [Add a new language](../hardviz/gpui/lang/README.md)
 - [Linux hardware captures](development/linux-hardware-captures.md)
 - [Super I/O sensor work handoff](development/sensor-handoff/)
 - [GitHub label guide](development/labels.md)

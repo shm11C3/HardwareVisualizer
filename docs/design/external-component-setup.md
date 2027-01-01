@@ -38,7 +38,7 @@ The maintainer's request is:
 | The installed runtime is discovered through `InstallLocation` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO` with `%ProgramFiles%\PawnIO` as the fallback.                                                                  | Same spec; `hardviz/core/src/providers/windows/pawn_io/client.rs`                                                                           |
 | The provider opens and caches the shared module handle once per process.                                                                                                                                                                             | `open_shared_intel_msr` in `pawn_io/client.rs` uses a `OnceLock`                                                                            |
 | Tauri's MSI template uses `WixUI_InstallDir` and places fragment features under a hidden `External` feature; its NSIS template has no components page but exposes `NSIS_HOOK_PREINSTALL`, `POSTINSTALL`, `PREUNINSTALL`, and `POSTUNINSTALL` macros. | `crates/tauri-bundler/src/bundle/windows/msi/main.wxs` and `nsis/installer.nsi` at the pinned Tauri release                                 |
-| The MSI already downloads the WebView2 bootstrapper at install time when it is missing.                                                                                                                                                              | `hardviz/app/tauri.conf.json` `webviewInstallMode: downloadBootstrapper`                                                                    |
+| The MSI already downloads the WebView2 bootstrapper at install time when it is missing.                                                                                                                                                              | `hardviz/app/tauri.conf.json` of 1.x, `webviewInstallMode: downloadBootstrapper`                                                            |
 
 ## Chosen approach
 
@@ -60,9 +60,9 @@ flowchart LR
 | Detection of the installed runtime and module files                                                     | `hardviz-component-setup` (`hardviz/core/component-setup`), Windows only                                     |
 | Download, digest verification, running the runtime installer, extracting module files                   | `hardviz-component-setup`, Windows only ([ADR 0033](../adr/0033-split-core-into-base-and-feature-crates.md)) |
 | Launching the current executable elevated and waiting for it                                            | Core Windows platform implementation, `ProcessElevationPlatform` (generalizes the existing relaunch path)    |
-| Command-line dispatch of the setup mode and its exit code                                               | App (`hardviz/app/src/cli`)                                                                                  |
-| Typed IPC, wire DTOs, Settings UI, restart prompt, copy                                                 | App and frontend                                                                                             |
-| Installer dialogs, properties, custom actions (#2118), uninstall notice (#2119)                         | App bundle configuration (`hardviz/app/windows/`, wired in `hardviz/app/tauri.conf.json`)                    |
+| Command-line dispatch of the setup mode and its exit code                                               | App (`hardviz/gpui/src/startup/installer.rs`)                                                                |
+| Settings UI, restart prompt, copy                                                                       | App                                                                                                          |
+| Installer dialogs, properties, custom actions (#2118), uninstall notice (#2119)                         | Packager (`packager/windows/wix/`, wired in `packager/src/main.rs`)                                          |
 
 Nothing in this feature touches the clean-room sensor files. The setup module
 reads the same registry value and module file names the provider documents,
@@ -133,8 +133,7 @@ but it does not read registers or share code with the provider.
 
 The setup mode reports through its exit code only. `SetupFailureStage` in
 `hardviz/core/src/external_component_setup/mod.rs` owns the failure codes, and the
-App's command-line dispatch (`hardviz/app/src/cli`, `run_cli_mode_if_requested`
-in `hardviz/app/src/lib.rs`) owns the code of a command line that never
+App's command-line dispatch (`hardviz/gpui/src/startup/installer.rs`) owns the code of a command line that never
 reached a setup plan.
 
 #### Setup-mode exit codes
@@ -231,7 +230,7 @@ installed and its fallbacks unchanged.
   worker keeps running, and the Settings toggle rolls back. The child is
   launched with `--wait-for-parent <pid>:<creation-time>` added to the
   current arguments, the parent's own process creation time making the id
-  verifiable. Before its Tauri runtime starts, the child opens that process
+  verifiable. Before it opens a window, the child opens that process
   (`SYNCHRONIZE` and limited query), compares the creation time, and waits
   for it to exit with no timeout: the open handle keeps the id from being
   reused, and the parent still holds the single-instance lock and the
@@ -257,7 +256,7 @@ installed and its fallbacks unchanged.
   with the other account's profile (settings, app data) predates the handoff.
 
 - **MSI (implemented, #2118).** The WiX fragment
-  `hardviz/app/windows/wix/external-component-setup.wxs` adds an optional
+  `packager/windows/wix/external-component-setup.wxs` adds an optional
   components dialog with one checkbox per component, inserted between
   `InstallDirDlg` and `VerifyReadyDlg` by publishing `NewDialog` events with a
   higher order than `WixUI_InstallDir` (the last `NewDialog` wins). The
@@ -295,11 +294,11 @@ installed and its fallbacks unchanged.
   out of the installer avoids adding a new elevation entry point on top of
   the existing Settings path; NSIS users set PawnIO up from Settings.
 - **Installer verification.** CI (`package.yml`) builds the
-  MSI when `hardviz/app/windows/**`, `packager/**` or the workflow changes,
+  MSI when `packager/**` or the workflow changes,
   and asserts the MSI tables with
-  `hardviz/app/windows/wix/check-external-component-setup.ps1`, which sits next
+  `packager/windows/wix/check-external-component-setup.ps1`, which sits next
   to the fragment it checks. The MSI template is a copy of Tauri's
-  (`hardviz/app/windows/wix/main.wxs`); `check-main-template.ps1` fails when it
+  (`packager/windows/wix/main.wxs`); `check-main-template.ps1` fails when it
   drifts from the `tauri-bundler` that builds the installer. The interactive
   behaviour needs a manual run on Windows whenever the Tauri bundler templates
   change: the dialog appears pre-selected, opting out runs nothing, the MSI
@@ -322,7 +321,7 @@ installed and its fallbacks unchanged.
     `REBOOTPROMPT=S`, unattended like NSIS `/P`), when `UPGRADINGPRODUCTCODE` is set (the
     old version being removed by an upgrade), and outside Program Files,
     because an uninstall started from an elevated prompt runs it elevated.
-  - **NSIS (1.x):** `NSIS_HOOK_PREUNINSTALL` in `hardviz/app/windows/nsis/hooks.nsh`,
+  - **NSIS (1.x):** `NSIS_HOOK_PREUNINSTALL` in `hardviz/app/windows/nsis/hooks.nsh` on `v1.x`,
     skipped for `/S`, `/P`, `/UPDATE`, and when the command line carries
     `_?=` (Tauri's `PageLeaveReinstall` runs the old uninstaller that way
     when a newer `*-setup.exe` is run by hand, and Apps & features never

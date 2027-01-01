@@ -76,6 +76,6 @@ comment, with both boxes checked. Do not approve without it.
 ## Checklist
 
 - [ ] Self-reviewed the code
-- [ ] Linting and formatting pass (`npm run lint && npm run format` / `cargo tauri-lint && cargo tauri-fmt`)
-- [ ] Tests pass (`npm test` / `cargo tauri-test`)
+- [ ] Linting and formatting pass (`npm run lint && npm run format` / `cargo ws-lint && cargo fmt --all`)
+- [ ] Tests pass (`cargo ws-test`)
 - [ ] No new warnings or errors

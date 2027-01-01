@@ -39,7 +39,7 @@ automation.
 - `change:ci` - CI, GitHub Actions, or repository automation changes; set
   from the `ci:` title type or from changed files.
 - `change:deps` - dependency or lockfile updates.
-- `change:config` - build, TypeScript, Vite, Vitest, Cargo, or Tauri config.
+- `change:config` - build, TypeScript, Biome, or Cargo config.
 - `change:test` - test harness, fixtures, or coverage changes; set from the
   `test:` title type or from changed files.
 
@@ -62,20 +62,20 @@ Use `area:` labels for the code or repository boundary affected by a pull
 request. They can also be useful on implementation-ready issues, but avoid
 guessing before the likely owner is clear.
 
-- `area:frontend` - React, TypeScript, UI components, browser tests, or Vite.
+- `area:frontend` - the interface in `hardviz/gpui/**`, or the React interface of
+  1.x.
 - `area:backend` - manually assigned during triage for backend behavior that
   spans App and Core.
-- `area:core` - `hardviz/core/**` or Tauri-independent domain/runtime code.
-- `area:tauri` - `hardviz/app/**`, Tauri commands, app wiring, or bundling.
+- `area:core` - `hardviz/core/**`.
+- `area:tauri` - the Tauri application of 1.x, on the `v1.x` branch only.
 - `area:github-actions` - workflows and composite actions under `.github/**`.
 - `area:javascript` - JavaScript/TypeScript dependency or tooling work.
 - `area:docs` - documentation files or docs automation.
 - `area:config` - project configuration files.
 
 Rust work is labeled by crate boundary, not by language alone. Use
-`area:core` for the Tauri-independent Core crate and `area:tauri` for the
-Tauri/App crate. Use both labels for root Cargo, toolchain, or workspace changes
-that can affect both crates.
+`area:core` for the Core crates and `area:frontend` for the app crate. Use both
+labels for root Cargo, toolchain, or workspace changes that can affect both.
 
 ### Screen
 
@@ -111,7 +111,6 @@ for exact colors.
 - `feat:background-images`
 - `feat:tray-widget`
 - `feat:external-components`
-- `feat:e2e`
 - `feat:i18n`
 - `feat:release`
 - `feat:supply-chain`
@@ -162,9 +161,9 @@ labels were created:
 - `configuration` -> `change:config` + `area:config`.
 - `frontend`, `backend`, `javascript`, `tauri`, `hardviz_core`, and
   `hardviz_tauri` -> `area:*`.
-- `rust` -> `area:core`, `area:tauri`, or both, depending on the affected crate.
+- `rust` -> `area:core`, `area:frontend`, or both, depending on the affected crate.
 - `hardware` and `monitoring` -> use a precise `feat:*` label.
-- `testing` and `automation testing` -> `change:test` or `feat:e2e`.
+- `testing` and `automation testing` -> `change:test`.
 - `automated` -> `source:automation`.
 
 Do not recreate removed unprefixed project labels. Keep only GitHub standard

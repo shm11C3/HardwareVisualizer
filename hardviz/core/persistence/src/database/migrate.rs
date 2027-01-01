@@ -1,15 +1,9 @@
 //! Schema migration runner executed against Core's own connection pool.
 //!
 //! Core owns the database path and pool ([`super::db`]), so it also owns
-//! applying schema migrations. App supplies the ordered migration set
-//! (see `hardviz/app/src/database/migration.rs`) and calls
-//! [`run`] once at startup, before any persistence worker writes.
-//!
-//! This replaces the previous reliance on `tauri-plugin-sql` to apply
-//! migrations, which never ran: the database is never loaded through the
-//! plugin (there is no `preload` entry and the frontend never calls
-//! `Database.load`), so the registered migrations stayed dormant and any
-//! table added by a newer migration (e.g. `storage_devices`) was missing.
+//! applying schema migrations. The App of 1.x supplies the ordered migration
+//! set and calls [`run`] once at startup, before any persistence worker writes.
+//! Here only the tests do, with the copy in `tests/sqlite_migrations/`.
 
 use std::future::Future;
 use std::pin::Pin;

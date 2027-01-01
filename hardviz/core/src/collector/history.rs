@@ -1,7 +1,6 @@
-//! Per-sensor history rings + the Core read API used by App-side commands.
+//! Per-sensor history rings + the Core read API that the App uses.
 //!
-//! `HistoryStore` replaces `crate::models::hardware::HardwareMonitorState`
-//! (which lived in `hardviz/app` before Phase 3). It owns:
+//! `HistoryStore` owns:
 //!
 //! - the shared `sysinfo::System` instance refreshed each tick,
 //! - 60-second CPU / memory ring buffers,

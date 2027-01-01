@@ -1,5 +1,4 @@
-//! Colors of the existing UI, converted from the CSS tokens in
-//! `hardviz/frontend/src/index.css`.
+//! Colors of the interface of 1.x, converted from its CSS tokens.
 
 mod backdrop;
 
