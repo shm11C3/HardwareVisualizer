@@ -102,11 +102,31 @@ for more than the one before:
   every run keeps its environment. It can then offer the runs from before and after. It cannot
   read the settings of a game or the scene that was played.
 
+**Asking about the settings.** A question during or right after a game is a nuisance, and nobody
+remembers whether a scene was the same two weeks ago. So the application asks as little as it can:
+
+- **It asks only on the screen of the comparison**, when the user opens it. There is no
+  notification.
+- **It asks one question: did you change the graphics settings in between?** A change that one
+  made is easier to remember than whether everything was the same. The answer is kept, so it is
+  asked once.
+- **It does not ask about the scene.** It states the workload of an automatic run as ordinary
+  use, so such runs match each other and never a run of a named scene. Different scenes then
+  show up as variation between the runs, and a large variation gives "undecided".
+- **It does not ask about the version**, but reads it from the executable.
+
+| Answer                  | What the user sees                                                            |
+| ----------------------- | ----------------------------------------------------------------------------- |
+| Not changed             | The difference with its interval, never as confirmed                          |
+| Changed                 | The values only, and that the effects of the two changes cannot be told apart |
+| Not known, or no answer | The values only                                                               |
+
+A game that gets heavier as the user advances can look like the effect of a new driver. The
+comparison says so beside every difference between automatic runs.
+
 Open questions:
 
-- How to learn whether the settings and the scene were the same without interrupting the user or
-  asking for something that nobody remembers. Until then the values are shown without a
-  verdict, as for every unknown condition
+- How reliable the version of the executable is. A game can be updated without changing it
 - The cost and the size of recordings up to the time limit. Only short ones were measured
 - Which part of a longer use to record, and how long to keep automatic runs
 
