@@ -182,9 +182,13 @@ pub async fn plan(
       context.with_transaction(|transaction| {
         let failed = |error| NativeDatabaseError::duckdb("plan a run series", error);
         let connection = transaction.connection();
-        let unfinished = read(connection)
-          .map_err(failed)?
-          .into_iter()
+        let all = read(connection).map_err(failed)?;
+        let reversed = plan.comparison.reversed();
+        if let Some(earlier) = all.iter().find(|s| s.plan.comparison == reversed) {
+          return Ok(Err(SeriesRejection::Reversed(earlier.id)));
+        }
+        let unfinished = all
+          .iter()
           .find(|s| s.plan.comparison == plan.comparison && s.next_place().is_some());
         if let Some(unfinished) = unfinished {
           return Ok(Err(SeriesRejection::Unfinished(unfinished.id)));

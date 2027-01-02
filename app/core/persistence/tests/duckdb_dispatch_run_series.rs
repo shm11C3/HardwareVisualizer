@@ -106,6 +106,13 @@ async fn a_series_is_planned_filled_and_deleted_without_its_runs() {
   let refused = run_series::plan(more_runs, at(LATER)).await;
   assert_eq!(rejection(refused), SeriesRejection::Unfinished(id));
 
+  // --- A repetition has the sides of the earlier series. ---
+  let mut swapped = settings.clone();
+  let comparison = &mut swapped.comparison;
+  std::mem::swap(&mut comparison.baseline, &mut comparison.changed);
+  let refused = run_series::plan(swapped, at(LATER)).await;
+  assert_eq!(rejection(refused), SeriesRejection::Reversed(id));
+
   // --- Only a new run of the same application and goal gets a place. ---
   let early = save(recording("2027-01-02T09:00:00.249Z")).await;
   let another_application = save(Recording {

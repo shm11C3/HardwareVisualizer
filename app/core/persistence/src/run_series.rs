@@ -67,6 +67,17 @@ pub struct Comparison {
   pub result: String,
 }
 
+impl Comparison {
+  /// The same question with swapped sides.
+  pub(crate) fn reversed(&self) -> Self {
+    Self {
+      baseline: self.changed.clone(),
+      changed: self.baseline.clone(),
+      ..self.clone()
+    }
+  }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeriesPlan {
   pub comparison: Comparison,
@@ -180,6 +191,10 @@ pub enum SeriesRejection {
   /// This series has the same comparison and is continued instead.
   #[error("the same comparison has an unfinished series")]
   Unfinished(SeriesId),
+  /// This series has the same comparison the other way round. Planned apart from it, the
+  /// new one would not count as its repetition.
+  #[error("the same comparison has a series with swapped sides")]
+  Reversed(SeriesId),
   #[error("the series is complete")]
   Complete,
   #[error("the run is of another application or goal")]
