@@ -38,6 +38,7 @@ pub mod hardware_change;
 pub mod hardware_change_comparison;
 pub mod period_temperature;
 pub mod process_usage;
+pub mod run_comparison;
 pub mod storage_health;
 pub mod volume_capacity;
 pub mod workload_period;

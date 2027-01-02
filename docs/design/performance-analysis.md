@@ -511,8 +511,9 @@ on one PC. Each was made slow for one known reason at a time.
 ## Analysis logic for the benchmark goal (proposed)
 
 This section covers another Analysis Goal: why a benchmark score is lower than
-that of a comparable run. Nothing here is implemented. It uses the same
-judgements and certainty levels as the frame rate goal. The differences are below.
+that of a comparable run. Only the check whether runs can be compared is implemented, and
+no screen uses it yet. The logic uses the same judgements and certainty levels as the
+frame rate goal. The differences are below.
 
 A frame rate has a target. A score has none, and a benchmark is built to keep its
 device busy, so "the CPU was busy" explains nothing. One score alone therefore cannot
@@ -526,9 +527,11 @@ latency, is shown and compared, but not split.
 
 ### From score to answer
 
-1. **Check that the runs can be compared.** The benchmark, its version, the test,
-   its settings, the selected device and the unit must be the same. If one differs or
-   is unknown, say which, and do not compare the scores.
+1. **Check that the runs can be compared.** The application, the benchmark, its version,
+   the test, its settings, the selected device, the unit and whether higher is better must
+   be the same. If one differs or is unknown, say which, and do not compare the scores. A
+   condition that does not apply to either run counts as the same. This check does not
+   depend on the Analysis Goal.
 2. **Check the difference against the run variability.** This needs repeated runs of
    both sides. Compare a typical score of each side, such as the median:
    - There is a difference to explain only when it is larger than the usual difference
