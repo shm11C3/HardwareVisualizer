@@ -1201,6 +1201,14 @@ pub mod run_series {
     Ok(native::plan(&database, NativeCancellation::new(), plan, planned_at).await?)
   }
 
+  pub async fn repeat(
+    id: SeriesId,
+    planned_at: DateTime<Utc>,
+  ) -> Result<Result<u32, SeriesRejection>, DispatchError> {
+    let database = super::boundary::native().await?;
+    Ok(native::repeat(&database, NativeCancellation::new(), id, planned_at).await?)
+  }
+
   pub async fn add_run(
     id: SeriesId,
     run: AnalysisRunId,

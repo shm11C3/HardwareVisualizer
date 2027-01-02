@@ -96,15 +96,12 @@ async fn a_series_is_planned_filled_and_deleted_without_its_runs() {
   assert_eq!((all[1].id, &all[1].plan), (id, &settings));
   assert_eq!(all[1].planned_at, planned_at);
   assert_eq!(all[1].rules_version, RULES_VERSION);
+  assert_eq!((all[1].rounds, all[1].round_planned_at), (1, planned_at));
   assert_eq!(all[1].runs, []);
 
-  // --- The same comparison goes on in the unfinished series. ---
-  let more_runs = SeriesPlan {
-    runs_per_side: 9,
-    ..settings.clone()
-  };
-  let refused = run_series::plan(more_runs, at(LATER)).await;
-  assert_eq!(rejection(refused), SeriesRejection::Unfinished(id));
+  // --- An unfinished series is continued instead of repeated. ---
+  let refused = run_series::repeat(id, at(LATER)).await;
+  assert_eq!(rejection(refused), SeriesRejection::Unfinished);
 
   // --- Only a new run of the same application and goal gets a place. ---
   let early = save(recording("2027-01-02T09:00:00.249Z")).await;
@@ -163,18 +160,34 @@ async fn a_series_is_planned_filled_and_deleted_without_its_runs() {
   let refused = run_series::add_run(other, expected[3].run).await;
   assert_eq!(rejection(refused), SeriesRejection::RunNotFound);
 
-  // --- A complete series can be repeated. ---
-  let repeat = run_series::plan(settings, at("2027-01-02T12:00:00Z"))
-    .await
-    .unwrap();
-  assert_eq!(ids().await, [repeat, other, id]);
+  // --- A repetition is another round of the same series, and needs new runs. ---
+  const REPEATED: &str = "2027-01-02T12:00:00Z";
+  let rounds = run_series::repeat(id, at(REPEATED)).await.unwrap();
+  assert_eq!(rounds, 2);
+  let all = run_series::list().await.unwrap();
+  assert_eq!((all[1].rounds, all[1].round_planned_at), (2, at(REPEATED)));
+  assert_eq!((&all[1].plan, all[1].planned_at), (&settings, planned_at));
+  let refused = run_series::add_run(id, extra).await;
+  assert_eq!(rejection(refused), SeriesRejection::RecordedBeforePlan);
+  for place in 8..24 {
+    if place == 16 {
+      let rounds = run_series::repeat(id, at(REPEATED)).await.unwrap();
+      assert_eq!(rounds, 3);
+    }
+    let run = save(recording(REPEATED)).await;
+    assert_eq!(run_series::add_run(id, run).await.unwrap(), place);
+  }
+  let refused = run_series::repeat(id, at(REPEATED)).await;
+  assert_eq!(rejection(refused), SeriesRejection::TooManyRounds);
 
   // --- Without the series, its runs are still saved runs. ---
   let before = analysis_run::list().await.unwrap();
   run_series::delete(id).await.unwrap();
-  assert_eq!(ids().await, [repeat, other]);
+  assert_eq!(ids().await, [other]);
   assert_eq!(analysis_run::list().await.unwrap(), before);
   let refused = run_series::delete(id).await;
+  assert_eq!(rejection(refused), SeriesRejection::SeriesNotFound);
+  let refused = run_series::repeat(id, at(REPEATED)).await;
   assert_eq!(rejection(refused), SeriesRejection::SeriesNotFound);
   let refused = run_series::add_run(id, extra).await;
   assert_eq!(rejection(refused), SeriesRejection::SeriesNotFound);
