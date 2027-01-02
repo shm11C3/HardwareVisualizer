@@ -2,7 +2,7 @@
 use crate::enums::error::PlatformError;
 #[cfg(feature = "full")]
 use crate::models::hardware::{
-  GpuMemoryUsage, GraphicInfo, MemoryInfo, MotherboardInfo, NetworkInfo,
+  GpuMemoryUsage, GraphicInfo, GraphicsDriver, MemoryInfo, MotherboardInfo, NetworkInfo,
   SuperIoChipIdDiagnostics,
 };
 #[cfg(feature = "full")]
@@ -68,6 +68,10 @@ impl GpuPlatform for WindowsPlatform {
 
   async fn get_gpu_info(&self) -> Result<Vec<GraphicInfo>, PlatformError> {
     gpu::get_gpu_info().await
+  }
+
+  async fn graphics_drivers(&self) -> Vec<GraphicsDriver> {
+    gpu::graphics_drivers().await
   }
 
   async fn get_gpu_memory_usage(&self) -> Result<Option<GpuMemoryUsage>, PlatformError> {
