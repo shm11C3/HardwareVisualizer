@@ -76,7 +76,7 @@ windows-registry = "0.101.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The version of GPUI, whose display ids it takes.
-core-graphics = "0.24.0"
+core-graphics = "0.25.0"
 raw-window-handle = "0.6.2"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
