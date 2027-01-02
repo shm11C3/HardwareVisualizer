@@ -30,11 +30,17 @@
         </ServiceInstall>
         <ServiceControl Id="ControlWindowsSensorService" Name="HardwareVisualizerSensors" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
       </Component>
+      <!-- The service starts it, so it may only be in the same protected folder. -->
+      <Component Id="PresentMonComponent" Guid="2750364F-0F4B-49E9-AC0F-77EA5DB7417D" Win64="yes">
+        <Condition>$(var.ProtectedSensorDir)</Condition>
+        <File Id="PresentMonExe" Source="$(sys.SOURCEFILEDIR)generated\PresentMon.exe" KeyPath="yes" />
+      </Component>
     </DirectoryRef>
     <!-- Follow the required application parent, including major upgrades;
          this feature remains an MSI repair boundary, not a user preference. -->
     <Feature Id="WindowsSensorService" Title="Windows sensor service" Description="Collect PawnIO readings without elevating the resident application." Level="1" InstallDefault="followParent" Absent="disallow" AllowAdvertise="no" Display="hidden">
       <ComponentRef Id="WindowsSensorServiceComponent" />
+      <ComponentRef Id="PresentMonComponent" />
     </Feature>
   </Fragment>
 </Wix>

@@ -160,6 +160,7 @@ jobs:
             packages:
               - 'packager/**'
               - 'app/sensor-service/**'
+              - 'app/core/src/sensor_service/presentmon.sha256'
               - 'app/gpui/Cargo.toml'
               - 'app/gpui/build.rs'
               - 'scripts/licenses/**'

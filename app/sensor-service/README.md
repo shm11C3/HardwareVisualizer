@@ -25,6 +25,14 @@ owner's ignored `generated/` directory and signs it when
 validator use those same bytes. The service is a standard MSI feature, not a
 sidecar the app can accidentally execute from a writable installation.
 
+The script also downloads the console executable of
+[PresentMon](https://github.com/GameTechDev/PresentMon), with which the service will
+record frames ([ADR 0036](../../docs/adr/0036-performance-capture-in-the-sensor-service.md)).
+`app/core/src/sensor_service/presentmon.sha256` names the release and its hash, and a
+different file stops the build. To change the version, change that file and
+`docs/licenses/manual/presentmon.md`. The MSI installs the executable unchanged as
+`PresentMon.exe`, in the same protected folder as the service.
+
 `--validate-install-dir <directory>` performs read-only path/ACL validation
 from the installer's embedded copy before `InstallFiles`. With no arguments,
 the executable is started only by the Windows Service Control Manager.
