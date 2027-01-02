@@ -8,6 +8,7 @@ pub mod external_access;
 mod graphs;
 mod kept_histories;
 mod license;
+mod mcp_setup;
 mod old_copy;
 mod percent_slider;
 pub mod report;

@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::{Sizable, WindowExt, button::Button, dialog::DialogFooter};
 
-use super::{row, section};
+use super::{mcp_setup, row, section};
 use crate::{
   appearance::theme::Palette,
   backend::{AccessStatus, Backend, LastQuery},
@@ -194,6 +194,12 @@ impl Render for ExternalAccessSetting {
       .small()
       .label(t(cx, Text::AccessExplain))
       .on_click(|_, window, cx| explain(window, cx));
+    let set_up = is_on.then(|| {
+      Button::new("set-up-ai-client")
+        .small()
+        .label(t(cx, Text::SetupOpen))
+        .on_click(|_, window, cx| mcp_setup::open(window, cx))
+    });
     section(Icon::PlugsConnected, Text::ExternalAccess, cx).child(
       row(
         Text::ExternalAccess,
@@ -202,13 +208,14 @@ impl Render for ExternalAccessSetting {
         cx,
       )
       .child(
-        div()
-          .w_full()
-          .flex()
-          .flex_col()
-          .gap_2()
-          .child(state)
-          .child(div().flex().child(explain)),
+        div().w_full().flex().flex_col().gap_2().child(state).child(
+          div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .children(set_up)
+            .child(explain),
+        ),
       ),
     )
   }

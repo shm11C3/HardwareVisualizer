@@ -18,5 +18,12 @@
   "accessNotAsked": "アプリの起動後、問い合わせはありません",
   "accessLastQuery": "最後の問い合わせ: {{time}}（{{client}}）",
   "accessLastQueryUnnamed": "最後の問い合わせ: {{time}}（名前を伝えなかったプログラム）",
-  "accessFailed": "MCP を開始できませんでした。一度オフにしてから、もう一度オンにしてください。"
+  "accessFailed": "MCP を開始できませんでした。一度オフにしてから、もう一度オンにしてください。",
+  "setupOpen": "AI クライアントを設定",
+  "setupOther": "その他のクライアント",
+  "setupCommandHint": "このコマンドをターミナルで一度だけ実行し、{{client}} を起動し直してください。",
+  "setupJsonHint": "Claude Desktop など、MCP サーバーを JSON ファイルで設定するクライアント向けです。ファイルにすでに \"mcpServers\" がある場合は、その中に \"hardware-visualizer\" の項目だけを追加し、クライアントを起動し直してください。",
+  "setupWhenRunning": "AI クライアントが読み取れるのは、HardwareVisualizer が起動していて MCP がオンの間だけです。アプリを移動した場合は、もう一度設定してください。",
+  "setupMoveApp": "現在、macOS がアプリを一時的な場所から実行しています。アプリを「アプリケーション」フォルダーに移動し、そこから開いてください。",
+  "setupNoPath": "アプリのインストール場所を確認できませんでした。"
 }

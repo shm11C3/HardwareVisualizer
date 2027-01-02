@@ -2,9 +2,9 @@
 
 use chrono::{DateTime, Local};
 use gpui::{
-  Anchor, AnyElement, App, ClipboardItem, Context, DismissEvent, Div, Entity, FontWeight,
-  Hsla, IntoElement, ParentElement, Render, Role, SharedString, Styled, Task, Window,
-  div, prelude::*, px, relative,
+  Anchor, AnyElement, App, Context, DismissEvent, Div, Entity, FontWeight, Hsla,
+  IntoElement, ParentElement, Render, Role, SharedString, Styled, Task, Window, div,
+  prelude::*, px, relative,
 };
 use gpui_component::{
   Disableable, button::Button, scroll::ScrollableElement, tooltip::Tooltip,
@@ -35,6 +35,7 @@ use crate::{
     i18n::{Text, language, message, t},
   },
   ui::{
+    clipboard::write_to_clipboard,
     icon::{Icon, icon},
     label::{heading_label, label, named},
     layout::{columns, content_width},
@@ -62,23 +63,6 @@ pub struct Specifications {
   failed_copies: usize,
   /// The compatibility report, which takes the place of the screen.
   report: Option<Entity<ReportPage>>,
-}
-
-/// Returns whether the clipboard has the text now. GPUI does not report a failure,
-/// such as another app that keeps the clipboard of Windows open. Linux gives back
-/// what this app holds itself, or on Wayland an older text, so it proves nothing.
-fn write_to_clipboard(text: String, cx: &App) -> bool {
-  cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-  if cfg!(target_os = "linux") {
-    return true;
-  }
-  let held = cx.read_from_clipboard().and_then(|item| item.text());
-  held.is_some_and(|held| is_same_text(&held, &text))
-}
-
-/// Windows can change the line ends.
-fn is_same_text(held: &str, text: &str) -> bool {
-  held.lines().eq(text.lines())
 }
 
 impl Specifications {
@@ -1536,12 +1520,6 @@ mod tests {
     ] {
       assert_eq!(without_address(name), copied);
     }
-  }
-
-  #[test]
-  fn a_copy_is_recognized_with_the_line_ends_of_windows() {
-    assert!(is_same_text("CPU\r\nName: x", "CPU\nName: x"));
-    assert!(!is_same_text("something else", "CPU\nName: x"));
   }
 
   /// A zero from Core means that it could not read the value.

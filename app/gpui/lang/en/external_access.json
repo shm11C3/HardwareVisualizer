@@ -18,5 +18,12 @@
   "accessNotAsked": "No query since the app started",
   "accessLastQuery": "Last query: {{time}}, from {{client}}",
   "accessLastQueryUnnamed": "Last query: {{time}}, from a program that gave no name",
-  "accessFailed": "MCP could not start. Turn it off and on again."
+  "accessFailed": "MCP could not start. Turn it off and on again.",
+  "setupOpen": "Set up an AI client",
+  "setupOther": "Other clients",
+  "setupCommandHint": "Run this command once in a terminal. Then start {{client}} again.",
+  "setupJsonHint": "For clients that read their MCP servers from a JSON file, such as Claude Desktop. If the file already has \"mcpServers\", add only the \"hardware-visualizer\" entry to it. Then start the client again.",
+  "setupWhenRunning": "AI clients get answers only while HardwareVisualizer is running and MCP is on. If you move the app, set the client up again.",
+  "setupMoveApp": "macOS runs the app from a temporary place now. Move the app to the Applications folder and open it from there.",
+  "setupNoPath": "Could not find out where the app is installed."
 }
