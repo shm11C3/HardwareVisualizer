@@ -6,7 +6,9 @@
 
 use std::collections::HashMap;
 
-use crate::analysis_run::{AnalysisRun, ConditionValue, EnvironmentPart, RunCondition};
+use crate::analysis_run::{
+  AnalysisRun, AnalysisRunId, ConditionValue, EnvironmentPart, RunCondition,
+};
 use crate::run_comparison::{
   ComparedPart, Mismatch, MismatchReason, change_mismatch, mismatch, mismatches, stated,
 };
@@ -71,16 +73,21 @@ pub fn judge(
 ) -> Option<SeriesVerdict> {
   let series = all_series.iter().find(|series| series.id == id)?;
   let comparison = &series.plan.comparison;
+  let runs: HashMap<_, _> = runs.iter().map(|run| (run.id, run)).collect();
   // Ids grow with the time of planning.
   let pooled: Vec<_> = all_series
     .iter()
-    .filter(|other| other.id.0 <= id.0 && other.plan.comparison == *comparison)
+    .filter(|other| other.id.0 <= id.0)
+    .filter_map(|other| Some((other, repetition(series, other, &runs)?)))
     .collect();
-  if pooled.iter().any(|series| series.next_place().is_some()) {
+  if pooled
+    .iter()
+    .any(|(series, _)| series.next_place().is_some())
+  {
     return Some(SeriesVerdict::Incomplete);
   }
 
-  let sides = Sides::of(&pooled, runs);
+  let sides = Sides::of(&pooled, &runs);
   let (Some(baseline), Some(changed)) = (
     values(&comparison.result, &sides.baseline),
     values(&comparison.result, &sides.changed),
@@ -127,6 +134,57 @@ pub fn judge(
   })
 }
 
+type Runs<'a> = HashMap<AnalysisRunId, &'a AnalysisRun>;
+
+/// How the sides of an earlier series relate to those of the judged one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Direction {
+  Same,
+  Swapped,
+}
+
+/// Whether `other` asks the same question as `series`.
+///
+/// Another part of the PC is known by what the application read, because users can name
+/// the same driver differently. Their text decides only where nothing was read, and for
+/// conditions, which the application cannot read. A plan never swaps the text.
+fn repetition(series: &Series, other: &Series, runs: &Runs) -> Option<Direction> {
+  let (asked, asked_before) = (&series.plan.comparison, &other.plan.comparison);
+  if let ChangedPart::Environment(part) = asked.changed_part
+    && let (Some([from, to]), Some(before)) = (
+      values_read(series, part, runs),
+      values_read(other, part, runs),
+    )
+  {
+    let renamed = Comparison {
+      baseline: asked.baseline.clone(),
+      changed: asked.changed.clone(),
+      ..asked_before.clone()
+    };
+    return match before {
+      _ if renamed != *asked => None,
+      before if before == [from, to] => Some(Direction::Same),
+      before if before == [to, from] => Some(Direction::Swapped),
+      _ => None,
+    };
+  }
+  (asked == asked_before).then_some(Direction::Same)
+}
+
+/// What the application read for `part` on each side. Runs that contradict each other
+/// are found later, so the first one of a side is enough.
+fn values_read<'a>(
+  series: &Series,
+  part: EnvironmentPart,
+  runs: &Runs<'a>,
+) -> Option<[&'a String; 2]> {
+  let read = |side| {
+    let mut of_side = series.runs.iter().filter(|run| side_at(run.place) == side);
+    of_side.find_map(|run| runs.get(&run.run)?.recording.environment.get(&part))
+  };
+  Some([read(Side::Baseline)?, read(Side::Changed)?])
+}
+
 struct Sides<'a> {
   baseline: Vec<&'a AnalysisRun>,
   changed: Vec<&'a AnalysisRun>,
@@ -135,19 +193,24 @@ struct Sides<'a> {
 }
 
 impl<'a> Sides<'a> {
-  fn of(pooled: &[&Series], runs: &'a [AnalysisRun]) -> Self {
-    let runs: HashMap<_, _> = runs.iter().map(|run| (run.id, run)).collect();
+  fn of(pooled: &[(&Series, Direction)], runs: &Runs<'a>) -> Self {
     let mut sides = Self {
       baseline: Vec::new(),
       changed: Vec::new(),
       deleted: false,
     };
-    let usable = pooled.iter().flat_map(|series| &series.runs);
-    for planned in usable.filter(|run| run.usable) {
-      match (runs.get(&planned.run), side_at(planned.place)) {
-        (None, _) => sides.deleted = true,
-        (Some(run), Side::Baseline) => sides.baseline.push(run),
-        (Some(run), Side::Changed) => sides.changed.push(run),
+    for (series, direction) in pooled {
+      for planned in series.runs.iter().filter(|run| run.usable) {
+        let Some(run) = runs.get(&planned.run) else {
+          sides.deleted = true;
+          continue;
+        };
+        match (side_at(planned.place), direction) {
+          (Side::Baseline, Direction::Same) | (Side::Changed, Direction::Swapped) => {
+            sides.baseline.push(run);
+          }
+          _ => sides.changed.push(run),
+        }
       }
     }
     sides
@@ -224,8 +287,8 @@ mod tests {
 
   use super::*;
   use crate::analysis_run::{
-    AnalysisGoal, AnalysisRunId, Recording, RecordingEnd, RunOutcome, RunResult,
-    StatedCondition, ValueSource,
+    AnalysisGoal, Recording, RecordingEnd, RunOutcome, RunResult, StatedCondition,
+    ValueSource,
   };
   use crate::run_series::{RULES_VERSION, SeriesPlan, SeriesRun};
 
@@ -421,6 +484,64 @@ mod tests {
     // Another change is another comparison.
     saved.series[0].plan.comparison.changed = "other".to_owned();
     assert!(saved.judge().is_confirmed());
+  }
+
+  #[test]
+  fn another_part_of_the_pc_is_known_by_what_was_read_and_not_by_its_name() {
+    let confidence = |saved: &Saved| match saved.judge() {
+      SeriesVerdict::Compared { confidence, .. } => confidence,
+      other => panic!("{other:?}"),
+    };
+    let rename = |saved: &mut Saved, baseline: &str, changed: &str| {
+      let comparison = &mut saved.series[0].plan.comparison;
+      comparison.baseline = baseline.to_owned();
+      comparison.changed = changed.to_owned();
+    };
+
+    // The same two drivers under other names.
+    let mut renamed = Saved::new(DRIVER, &[NOISY, CLEAR]);
+    rename(&mut renamed, "old", "new");
+    assert_eq!(confidence(&renamed), Confidence::Percent99);
+
+    // The same two drivers with swapped sides: each run joins the side of its driver.
+    let mut swapped = Saved::new(DRIVER, &[CLEAR, CLEAR]);
+    rename(&mut swapped, "new", "old");
+    for run in &mut swapped.runs[..8] {
+      let driver = run
+        .recording
+        .environment
+        .get_mut(&EnvironmentPart::GraphicsDriver)
+        .unwrap();
+      *driver = if driver == "before" {
+        "after"
+      } else {
+        "before"
+      }
+      .to_owned();
+      let value = &mut run.outcome.results[0].value;
+      *value = 18.0 - *value;
+    }
+    assert_eq!(confidence(&swapped), Confidence::Percent99);
+    assert!(swapped.judge().is_confirmed());
+
+    // Another driver under the same names.
+    let mut other = Saved::new(DRIVER, &[NOISY, CLEAR]);
+    for run in &mut other.runs[..8] {
+      let environment = &mut run.recording.environment;
+      let driver = environment
+        .get_mut(&EnvironmentPart::GraphicsDriver)
+        .unwrap();
+      driver.push_str(" 2");
+    }
+    assert!(other.judge().is_confirmed());
+
+    // Nothing was read, so only the names are left.
+    let mut unread = Saved::new(DRIVER, &[NOISY, CLEAR]);
+    for run in &mut unread.runs {
+      let environment = &mut run.recording.environment;
+      environment.remove(&EnvironmentPart::GraphicsDriver);
+    }
+    assert_eq!(confidence(&unread), Confidence::Percent99);
   }
 
   #[test]
