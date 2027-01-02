@@ -268,4 +268,9 @@ pub trait Platform:
   + SensorPlatform
   + ProcessElevationPlatform
 {
+  /// The installed build of the operating system, precise enough to notice an update.
+  /// Platforms that do not read it report none.
+  fn os_build(&self) -> Option<String> {
+    None
+  }
 }

@@ -39,6 +39,7 @@ pub mod hardware_change_comparison;
 pub mod period_temperature;
 pub mod process_usage;
 pub mod run_comparison;
+pub mod run_environment;
 pub mod run_series;
 pub mod run_verdict;
 pub mod series_verdict;

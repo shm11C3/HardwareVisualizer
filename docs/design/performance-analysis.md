@@ -903,7 +903,9 @@ then says how much the runs varied, and that a steadier scene helps more than on
 
 - **Its environment:** the CPU, the graphics cards, the memory, the motherboard, the graphics
   driver and the Windows version, as the application read them at the start. A part that
-  could not be read is missing, and is never guessed. These are kept apart from the
+  could not be read is missing, and is never guessed. The memory includes its clock, and the
+  motherboard the version of its firmware, because both can be changed without replacing a part.
+  These are kept apart from the
   [conditions](#what-has-to-match), because a difference in them does not prevent the comparison.
 - **How the recording ended, and the lost events.** An unknown loss stays unknown, and such a
   run does not count.
