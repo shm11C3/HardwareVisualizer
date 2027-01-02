@@ -79,7 +79,7 @@ pub fn process_usage(
   let known: HashSet<u32> = known.collect();
   let measured = processes.iter().filter(|process| {
     // An id can be used again. The start is in seconds since 1970.
-    gpu.is_some_and(|gpu| process.start_time as i64 <= gpu.taken_at.timestamp())
+    gpu.is_some_and(|gpu| (process.start_time as i64) < gpu.taken_at.timestamp())
   });
   let measured: HashSet<u32> = measured
     .map(|process| process.pid.cast_unsigned())
@@ -582,7 +582,7 @@ pub mod tests {
     // Nor does one whose id is used again.
     let mut reused = processes();
     for process in &mut reused {
-      process.start_time = measured.taken_at.timestamp() as u64 + 1;
+      process.start_time = measured.taken_at.timestamp() as u64;
     }
     let reused = process_usage(&latest, Some(&measured), reused, &Default::default());
     assert_eq!(reused.programs[0].gpu_percent, None);
