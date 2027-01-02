@@ -17,9 +17,21 @@ use wmi::WMIConnection;
 #[serde(rename_all = "PascalCase")]
 struct Win32PhysicalMemory {
   capacity: u64,
+  /// What the module is rated for.
   speed: u32,
+  /// What the firmware set it to, which an overclocking profile changes. 0 when unknown.
+  configured_clock_speed: Option<u32>,
   memory_type: Option<u16>,
   smbios_memory_type: Option<u16>,
+}
+
+impl Win32PhysicalMemory {
+  fn clock(&self) -> u32 {
+    self
+      .configured_clock_speed
+      .filter(|&clock| clock > 0)
+      .unwrap_or(self.speed)
+  }
 }
 
 /// The two `Win32_PhysicalMemory` properties a sensor safety gate reads. Both
@@ -148,7 +160,7 @@ fn query_memory_tables() -> Result<MemoryTables, String> {
   let physical_memory = MEMORY_MODULE_QUERY.run(
     || {
       spawn_wmi_query(
-        "SELECT Capacity, Speed, MemoryType, SMBIOSMemoryType FROM Win32_PhysicalMemory"
+        "SELECT Capacity, Speed, ConfiguredClockSpeed, MemoryType, SMBIOSMemoryType FROM Win32_PhysicalMemory"
           .into(),
       )
     },
@@ -191,7 +203,7 @@ async fn memory_info_off_runtime(
 
   let memory_info = MemoryInfo {
     size: formatter::format_size(physical_memory.iter().map(|mem| mem.capacity).sum(), 1),
-    clock: first_module.speed,
+    clock: first_module.clock(),
     clock_unit: "MHz".to_string(),
     memory_count: physical_memory.len() as u32,
     total_slots: physical_memory_array
@@ -553,6 +565,7 @@ mod tests {
     let module = Win32PhysicalMemory {
       capacity: 16 * 1024 * 1024 * 1024,
       speed: 6000,
+      configured_clock_speed: None,
       memory_type: Some(0),
       smbios_memory_type: Some(34),
     };
@@ -574,6 +587,24 @@ mod tests {
 
     let info = info.unwrap();
     assert_eq!((info.memory_count, info.total_slots), (1, 4));
+  }
+
+  // Synthetic modules, by the meaning Microsoft documents for the two properties.
+  #[test]
+  fn memory_clock_is_the_configured_one_when_known() {
+    let clock = |configured_clock_speed| {
+      let module = Win32PhysicalMemory {
+        capacity: 16 * 1024 * 1024 * 1024,
+        speed: 6000,
+        configured_clock_speed,
+        memory_type: Some(0),
+        smbios_memory_type: Some(34),
+      };
+      module.clock()
+    };
+    assert_eq!(clock(Some(4800)), 4800);
+    assert_eq!(clock(Some(0)), 6000);
+    assert_eq!(clock(None), 6000);
   }
 
   #[tokio::test(flavor = "current_thread")]
