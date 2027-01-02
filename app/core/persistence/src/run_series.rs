@@ -165,7 +165,7 @@ pub struct Series {
 }
 
 impl Series {
-  const fn places_per_round(&self) -> u32 {
+  pub(crate) const fn places_per_round(&self) -> u32 {
     self.plan.runs_per_side.saturating_mul(2)
   }
 
