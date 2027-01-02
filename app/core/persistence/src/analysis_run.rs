@@ -193,7 +193,7 @@ impl RunOutcome {
   }
 }
 
-fn filled(text: &str) -> Option<String> {
+pub(crate) fn filled(text: &str) -> Option<String> {
   let text = text.trim();
   (!text.is_empty()).then(|| text.to_owned())
 }
@@ -267,6 +267,12 @@ impl RecordingEnd {
   pub(crate) fn from_key(key: &str) -> Option<Self> {
     Self::ALL.into_iter().find(|end| end.key() == key)
   }
+}
+
+/// Whether a recording can count in a comparison: nothing cut it short, and it is known
+/// that nothing was lost.
+pub(crate) fn is_usable(end: RecordingEnd, lost: Option<u64>) -> bool {
+  matches!(end, RecordingEnd::Stopped | RecordingEnd::TimeLimit) && lost == Some(0)
 }
 
 /// A recording that has ended.
@@ -495,6 +501,16 @@ mod tests {
       recording.checked().unwrap().environment,
       BTreeMap::from([text(EnvironmentPart::Cpu, "Fixture CPU")])
     );
+  }
+
+  #[test]
+  fn a_recording_that_is_cut_short_or_lost_something_is_not_usable() {
+    assert!(is_usable(RecordingEnd::Stopped, Some(0)));
+    assert!(is_usable(RecordingEnd::TimeLimit, Some(0)));
+    assert!(!is_usable(RecordingEnd::SystemSuspended, Some(0)));
+    assert!(!is_usable(RecordingEnd::RecorderFailed, Some(0)));
+    assert!(!is_usable(RecordingEnd::Stopped, Some(1)));
+    assert!(!is_usable(RecordingEnd::Stopped, None));
   }
 
   #[test]
