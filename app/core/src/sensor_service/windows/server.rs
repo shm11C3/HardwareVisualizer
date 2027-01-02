@@ -77,7 +77,7 @@ pub(super) async fn serve(
   let core_temperatures = Arc::new(CoreTemperatures::default());
   let clients = Arc::new(Semaphore::new(MAX_CLIENTS));
   let captures = Arc::new(CaptureSlot::new());
-  capture::remove_leftover_session();
+  capture::remove_leftover_sessions();
   let mut pipe = security::server_pipe(true)?;
   // Only report SERVICE_RUNNING after the initial named pipe exists.
   on_ready();
@@ -169,6 +169,7 @@ async fn start_capture(
   captures: &CaptureSlot,
   pipe: &NamedPipeServer,
   executable: &str,
+  evidence: Evidence,
 ) -> Result<Capture, CaptureRefusal> {
   let caller = capture::caller(pipe).map_err(|error| {
     crate::log_warn!(
@@ -178,7 +179,7 @@ async fn start_capture(
     );
     CaptureRefusal::CallerUnknown
   })?;
-  captures.start(caller, executable).await
+  captures.start(caller, executable, evidence).await
 }
 
 async fn backoff_or_stop(stop: &mut watch::Receiver<bool>, duration: Duration) {
@@ -286,22 +287,29 @@ async fn connection(
         };
         Payload::CpuCoreTemperatures(reading)
       }
-      Operation::StartCapture { executable } => {
-        let start = start_capture(&captures, &pipe, &executable);
+      Operation::StartCapture {
+        executable,
+        evidence,
+      } => {
+        let start = start_capture(&captures, &pipe, &executable, evidence);
         let Some(started) = wait_or_stop(&mut stop, start).await else {
           return Ok(());
         };
         Payload::CaptureStarted(started.map(|started| capture = Some(started)))
       }
+      Operation::ReadFrames => {
+        let batch = capture.as_ref().and_then(Capture::read_frames);
+        Payload::Frames(batch.map(Box::new))
+      }
       Operation::ExplainThread {
         thread_id,
         intervals,
       } => Payload::Threads(match &capture {
-        Some(capture) => Some(Box::new(capture.explain(thread_id, intervals).await?)),
+        Some(capture) => capture.explain(thread_id, intervals).await?.map(Box::new),
         None => None,
       }),
       Operation::ListActiveThreads { interval } => Payload::Threads(match &capture {
-        Some(capture) => Some(Box::new(capture.active_threads(interval).await?)),
+        Some(capture) => capture.active_threads(interval).await?.map(Box::new),
         None => None,
       }),
       Operation::StopCapture => Payload::CaptureEnded(match &mut capture {

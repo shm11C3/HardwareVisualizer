@@ -1,7 +1,6 @@
 //! Narrow read-only IPC; never exposes PawnIO handles or register operations.
 
-// Nothing starts PresentMon yet.
-#[cfg(test)]
+#[cfg(any(target_os = "windows", test))]
 mod frame_rows;
 pub mod protocol;
 #[cfg(any(target_os = "windows", test))]

@@ -214,12 +214,24 @@ impl PerformanceCapture {
 
   pub async fn start(
     executable: String,
+    evidence: Evidence,
   ) -> Result<Result<Self, CaptureRefusal>, PlatformError> {
     let mut connection = handshake().await.map_err(PlatformError::unavailable)?;
-    let operation = Operation::StartCapture { executable };
+    let operation = Operation::StartCapture {
+      executable,
+      evidence,
+    };
     let reply = connection.request(operation).await;
     match reply.map_err(PlatformError::unavailable)? {
       Payload::CaptureStarted(started) => Ok(started.map(|()| Self::new(connection))),
+      _ => Err(unexpected_capture_response()),
+    }
+  }
+
+  /// Takes the next frames. Read again while `remaining` is not zero.
+  pub async fn read_frames(&mut self) -> Result<FrameBatch, PlatformError> {
+    match self.request(Operation::ReadFrames).await? {
+      Payload::Frames(Some(batch)) => Ok(*batch),
       _ => Err(unexpected_capture_response()),
     }
   }
@@ -247,7 +259,7 @@ impl PerformanceCapture {
       .await
   }
 
-  /// Stops recording. What was recorded can still be asked about.
+  /// Stops recording. What was recorded can still be read and asked about.
   pub async fn stop(&mut self) -> Result<CaptureEnd, PlatformError> {
     match self.request(Operation::StopCapture).await? {
       Payload::CaptureEnded(Some(end)) => Ok(end),
