@@ -76,7 +76,9 @@ pub fn process_usage(
   let gpu = gpu.filter(|gpu| gpu.arrived.elapsed() < GPU_USE_IS_RECENT);
   let gpu_percent = |name: &str| {
     let of_name = gpu?.snapshot.processes.iter();
-    let of_name = of_name.filter(|process| process.name == name);
+    let mut of_name = of_name.filter(|process| process.name == name).peekable();
+    // It started after the measurement.
+    of_name.peek()?;
     let percents = of_name.filter_map(|process| process.gpu_usage?.average_percent());
     // Core knows that a program without a reading used no GPU meanwhile.
     Some(rounded(percents.fold(0., |sum, percent| sum + percent)))
@@ -522,6 +524,12 @@ pub mod tests {
       usage_percent_seconds: 300.,
       covered_seconds: 10.,
     });
+    let before_java = Latest::new(Arc::new(measured.clone()));
+    measured.processes.push(ProcessSample {
+      name: "java".into(),
+      gpu_usage: None,
+      ..measured.processes[0].clone()
+    });
     let measured = Latest::new(Arc::new(measured));
     let mut running = snapshot();
     let sample = running.processes[0].clone();
@@ -548,6 +556,10 @@ pub mod tests {
     assert_eq!(
       ask(Some(&measured), UsageOrder::Cpu),
       [(browser.clone(), Some(30.)), (java.clone(), Some(0.))]
+    );
+    assert_eq!(
+      ask(Some(&before_java), UsageOrder::Cpu),
+      [(browser.clone(), Some(30.)), (java.clone(), None)]
     );
     // Without a measurement it is unknown.
     assert_eq!(ask(None, UsageOrder::Gpu), [(browser, None), (java, None)]);
