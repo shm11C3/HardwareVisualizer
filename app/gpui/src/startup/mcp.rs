@@ -7,7 +7,7 @@ use hardviz_mcp::{Address, Client, McpServer};
 
 use crate::saved::folders::IDENTIFIER;
 
-const FLAG: &str = "--mcp";
+pub const FLAG: &str = "--mcp";
 
 /// Only as the first argument, where the setup text for AI clients puts it.
 pub fn is_wanted(arguments: &[String]) -> bool {

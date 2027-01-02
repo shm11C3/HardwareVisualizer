@@ -97,3 +97,24 @@ fn settings_tells_who_asked_last_and_what_failed(cx: &mut TestAppContext) {
   stage(&mut app, failed);
   app.get("Status", "MCP could not start. Turn it off and on again.");
 }
+
+#[gpui::test]
+fn the_setup_text_of_the_chosen_client_is_copied(cx: &mut TestAppContext) {
+  let mut app = opened(cx);
+  assert_eq!(app.find("Button", "Set up an AI client"), None);
+  app.activate("Switch", "MCP");
+  app.activate("Button", "Turn on");
+  app.activate("Button", "Set up an AI client");
+  for (client, start) in [
+    ("Claude Code", "claude mcp add"),
+    ("Codex", "codex mcp add"),
+    ("Other clients", "{"),
+  ] {
+    app.activate("Tab", client);
+    app.activate("Button", "Copy");
+    app.get("Button", "Copied");
+    let item = app.window.read_from_clipboard();
+    let text = item.and_then(|item| item.text()).unwrap();
+    assert!(text.starts_with(start) && text.contains("--mcp"), "{text}");
+  }
+}

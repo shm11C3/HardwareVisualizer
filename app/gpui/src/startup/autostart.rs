@@ -1,9 +1,8 @@
 //! Starting with the system, through the entry that 1.x also uses.
 
-use std::path::PathBuf;
-
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 
+use super::executable::executable;
 use crate::saved::folders::IDENTIFIER;
 
 /// Tells a start by the system from one by the user.
@@ -73,20 +72,6 @@ fn entry() -> Result<AutoLaunch, String> {
     .set_args(&[FLAG]);
   platform::configure(&mut entry);
   entry.build().map_err(|e| e.to_string())
-}
-
-/// The file to start next time. Inside an AppImage the running one is gone by
-/// then.
-fn executable() -> Result<String, String> {
-  let running = std::env::current_exe().map_err(|e| e.to_string())?;
-  let variable = |name| std::env::var_os(name).map(PathBuf::from);
-  let image = variable("APPDIR")
-    .filter(|mounted| cfg!(target_os = "linux") && running.starts_with(mounted))
-    .and_then(|_| variable("APPIMAGE"));
-  let path = image.unwrap_or(running).into_os_string();
-  path
-    .into_string()
-    .map_err(|path| format!("{} is not Unicode", path.display()))
 }
 
 #[cfg(windows)]

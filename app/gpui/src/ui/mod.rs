@@ -2,6 +2,7 @@
 
 pub mod app_icon;
 pub mod chart;
+pub mod clipboard;
 pub mod gauge;
 pub mod icon;
 pub mod label;

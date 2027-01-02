@@ -6,7 +6,7 @@ and the [transport](#transport) exist in
 [`app/mcp/`](../../app/mcp/README.md). The application answers them with
 its own readings once External Access is turned on, and is the MCP server with
 `--mcp`. Only development builds offer the switch until item 4 of the
-[work order](#work-order) has dealt with updates and the setup text is there.
+[work order](#work-order) has dealt with updates.
 
 Tracks [#3246](https://github.com/shm11C3/HardwareVisualizer/issues/3246), Phases 0
 to 2.
@@ -280,8 +280,10 @@ for scripts may follow. It has:
 - the last query time and the name the client gave itself, kept in memory only. No
   history of queries is stored. The name travels with each query, and any program
   can claim any name, so it is only shown;
-- setup text for supported clients with the correct path filled in, and a copy
-  button. The application does not edit other programs' configuration.
+- setup text with the correct path filled in, and a copy button: a command for
+  Claude Code, one for Codex, and the JSON that other clients read. It is offered
+  while the switch is on. The application does not edit other programs'
+  configuration.
 
 Turning the switch on for the first time opens a confirmation. The endpoint is
 created only after the user confirms; closing the dialog leaves External Access
