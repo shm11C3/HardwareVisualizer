@@ -187,6 +187,7 @@ impl Recording {
   pub(super) fn stop(self) -> Stopped {
     lock_unpoisoned(&self.shared).ended_at = Some(Instant::now());
     Stopped {
+      had_exited: self.recorder.has_exited(),
       loss: self.session.stop(),
       recording: self,
     }
@@ -194,6 +195,8 @@ impl Recording {
 }
 
 pub(super) struct Stopped {
+  /// The recorder ended before it was asked to, so later rows are missing.
+  had_exited: bool,
   loss: Option<EtwLoss>,
   recording: Recording,
 }
@@ -202,7 +205,7 @@ impl Stopped {
   /// Waits for the last rows. Returns how the capture ended, which is a failure
   /// when some of them were not written.
   pub(super) fn finish(self, end: CaptureEnd) -> CaptureEnd {
-    let is_complete = self.recording.recorder.finish();
+    let is_complete = self.recording.recorder.finish() && !self.had_exited;
     let _ = self.recording.reader.join();
 
     let (loss, end) = outcome(self.loss, is_complete, end);
