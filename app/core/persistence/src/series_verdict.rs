@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use crate::analysis_run::{AnalysisRun, ConditionValue, EnvironmentPart, RunCondition};
 use crate::run_comparison::{
-  Mismatch, MismatchReason, change_mismatch, mismatch, mismatches, stated,
+  ComparedPart, Mismatch, MismatchReason, change_mismatch, mismatch, mismatches, stated,
 };
 use crate::run_series::{ChangedPart, Comparison, Series, SeriesId, Side, side_at};
 use crate::run_verdict::{Confidence, Difference, Verdict, compare};
@@ -91,8 +91,11 @@ pub fn judge(
     ChangedPart::Condition(condition) => Some(condition),
     ChangedPart::Environment(_) => None,
   };
-  let mismatches =
+  let mut mismatches =
     mismatches(&comparison.result, &sides.baseline, &sides.changed, change);
+  // Every run has the result by now, so it is missing only on a side without runs. Those
+  // were deleted, which is a doubt and no contradiction.
+  mismatches.retain(|mismatch| mismatch.part != ComparedPart::Result);
   if !mismatches.is_empty() {
     return Some(SeriesVerdict::NotComparable(mismatches));
   }
@@ -224,7 +227,6 @@ mod tests {
     AnalysisGoal, AnalysisRunId, Recording, RecordingEnd, RunOutcome, RunResult,
     StatedCondition, ValueSource,
   };
-  use crate::run_comparison::ComparedPart;
   use crate::run_series::{RULES_VERSION, SeriesPlan, SeriesRun};
 
   const RESULT: &str = "Mean frame time";
@@ -441,16 +443,26 @@ mod tests {
     });
     assert!(saved.judge().is_confirmed());
 
-    saved.runs.remove(2);
+    // Without one run, without a whole side, and without any run.
+    let deletions: [fn(u32) -> bool; 3] = [
+      |place| place == 2,
+      |place| side_at(place) == Side::Baseline,
+      |_| true,
+    ];
+    for deleted in deletions {
+      let mut saved = Saved::new(SETTINGS, &[CLEAR]);
+      let mut places = 0..;
+      saved.runs.retain(|_| !deleted(places.next().unwrap()));
 
-    assert_eq!(
-      saved.judge(),
-      SeriesVerdict::Compared {
-        difference: None,
-        confidence: Confidence::Percent95,
-        doubts: vec![Doubt::DeletedRun],
-      }
-    );
+      assert_eq!(
+        saved.judge(),
+        SeriesVerdict::Compared {
+          difference: None,
+          confidence: Confidence::Percent95,
+          doubts: vec![Doubt::DeletedRun],
+        }
+      );
+    }
   }
 
   #[test]
