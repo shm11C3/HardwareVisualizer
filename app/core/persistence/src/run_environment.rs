@@ -75,15 +75,16 @@ fn describe(answers: Answers) -> BTreeMap<EnvironmentPart, String> {
   .collect()
 }
 
-/// With the clock, because an overclocking profile changes it.
+/// With the clock, because an overclocking profile changes it. Without the type, which the
+/// source can state as unknown and which no one changes on its own.
 fn memory(memory: MemoryInfo) -> Option<String> {
   let size = filled(&memory.size)?;
   if memory.clock == 0 || memory.memory_count == 0 {
     return None;
   }
   Some(format!(
-    "{size} ({}x), {}, {} {}",
-    memory.memory_count, memory.memory_type, memory.clock, memory.clock_unit
+    "{size} ({}x), {} {}",
+    memory.memory_count, memory.clock, memory.clock_unit
   ))
 }
 
@@ -162,7 +163,7 @@ mod tests {
       [
         (EnvironmentPart::Cpu, "Fixture CPU"),
         (EnvironmentPart::GraphicsCards, "Card A, Card B"),
-        (EnvironmentPart::Memory, "32.0 GB (2x), DDR5, 6000 MHz"),
+        (EnvironmentPart::Memory, "32.0 GB (2x), 6000 MHz"),
         (
           EnvironmentPart::Motherboard,
           "Fixture Inc. Board 1, BIOS 2.10",
