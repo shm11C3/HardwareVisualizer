@@ -12,8 +12,6 @@ pub enum ComparedPart {
   /// The executable. Two applications can have a workload of the same name.
   Application,
   Condition(RunCondition),
-  /// The result itself. It is unknown when a run has none of that name.
-  Result,
   Unit,
   /// Whether a higher or a lower value is better.
   Direction,
@@ -26,6 +24,8 @@ pub enum MismatchReason {
   Different,
   /// No two runs contradict each other, but at least one does not state its value.
   Unknown,
+  /// Both sides state the same value for the condition that the user changed.
+  Unchanged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,39 +34,44 @@ pub struct Mismatch {
   pub reason: MismatchReason,
 }
 
-/// Everything that keeps the result called `name` from being compared between these
-/// runs. It can be compared when this is empty.
+/// Everything that keeps the result called `name` from being compared between the two
+/// sides. It can be compared when this is empty.
 ///
-/// Takes the runs of both sides together, because repeated runs of one side have
-/// to match each other too. Text is compared as it was stated: a guess that two
-/// spellings mean the same could compare different workloads, while the user can
-/// correct an outcome.
-pub fn mismatches(name: &str, runs: &[&AnalysisRun]) -> Vec<Mismatch> {
-  let application = mismatch(runs.iter().map(|run| Some(&run.recording.process_name)));
+/// `change` is the condition that the user changed on purpose. It has to differ between
+/// the sides, and everything else has to be the same in all runs. `None` stands for a
+/// change that is none of the conditions, such as another graphics card.
+///
+/// A run without the result is left out, because it has nothing to compare. Text is
+/// compared as it was stated: a guess that two spellings mean the same could compare
+/// different workloads, while the user can correct an outcome.
+pub fn mismatches(
+  name: &str,
+  baseline: &[&AnalysisRun],
+  changed: &[&AnalysisRun],
+  change: Option<RunCondition>,
+) -> Vec<Mismatch> {
+  let baseline = with_result(name, baseline);
+  let changed = with_result(name, changed);
+  let all = || baseline.iter().chain(&changed);
+
+  let application = mismatch(all().map(|(run, _)| Some(&run.recording.process_name)));
   let conditions = RunCondition::ALL.map(|condition| {
-    let values = runs.iter().map(|run| stated(run, condition));
-    (ComparedPart::Condition(condition), mismatch(values))
+    let reason = if change == Some(condition) {
+      change_mismatch(condition, &baseline, &changed)
+    } else {
+      mismatch(all().map(|(run, _)| stated(run, condition)))
+    };
+    (ComparedPart::Condition(condition), reason)
   });
-  let results: Vec<_> = runs.iter().map(|run| result(name, run)).collect();
-  // A run without the result says nothing about its unit and direction.
-  let found = || results.iter().flatten();
+  let unit = mismatch(all().map(|(_, result)| Some(&result.unit)));
+  let direction = mismatch(all().map(|(_, result)| Some(result.higher_is_better)));
 
   [(ComparedPart::Application, application)]
     .into_iter()
     .chain(conditions)
     .chain([
-      (
-        ComparedPart::Result,
-        mismatch(results.iter().map(|result| result.map(|_| ()))),
-      ),
-      (
-        ComparedPart::Unit,
-        mismatch(found().map(|result| Some(&result.unit))),
-      ),
-      (
-        ComparedPart::Direction,
-        mismatch(found().map(|result| Some(result.higher_is_better))),
-      ),
+      (ComparedPart::Unit, unit),
+      (ComparedPart::Direction, direction),
     ])
     .filter_map(|(part, reason)| {
       Some(Mismatch {
@@ -77,18 +82,42 @@ pub fn mismatches(name: &str, runs: &[&AnalysisRun]) -> Vec<Mismatch> {
     .collect()
 }
 
+type RunWithResult<'a> = (&'a AnalysisRun, &'a RunResult);
+
+fn with_result<'a>(name: &str, runs: &[&'a AnalysisRun]) -> Vec<RunWithResult<'a>> {
+  runs
+    .iter()
+    .filter_map(|run| {
+      let results = &run.outcome.results;
+      Some((*run, results.iter().find(|result| result.name == name)?))
+    })
+    .collect()
+}
+
+/// Repeated runs of one side have to match each other, but not those of the other side.
+fn change_mismatch(
+  condition: RunCondition,
+  baseline: &[RunWithResult],
+  changed: &[RunWithResult],
+) -> Option<MismatchReason> {
+  let values =
+    |side: &[RunWithResult]| mismatch(side.iter().map(|(run, _)| stated(run, condition)));
+  let within = [values(baseline), values(changed)];
+  for reason in [MismatchReason::Different, MismatchReason::Unknown] {
+    if within.contains(&Some(reason)) {
+      return Some(reason);
+    }
+  }
+  let (before, _) = baseline.first()?;
+  let (after, _) = changed.first()?;
+  (stated(before, condition) == stated(after, condition))
+    .then_some(MismatchReason::Unchanged)
+}
+
 /// Who stated a value does not matter, so the source is left out.
 fn stated(run: &AnalysisRun, condition: RunCondition) -> Option<&ConditionValue> {
   let stated = run.outcome.conditions.get(&condition)?;
   Some(&stated.value)
-}
-
-fn result<'a>(name: &str, run: &'a AnalysisRun) -> Option<&'a RunResult> {
-  run
-    .outcome
-    .results
-    .iter()
-    .find(|result| result.name == name)
 }
 
 fn mismatch<T: PartialEq>(
@@ -111,7 +140,7 @@ fn mismatch<T: PartialEq>(
 
 #[cfg(test)]
 mod tests {
-  use super::MismatchReason::{Different, Unknown};
+  use super::MismatchReason::{Different, Unchanged, Unknown};
   use super::*;
   use crate::analysis_run::{
     AnalysisGoal, AnalysisRunId, Recording, RunOutcome, StatedCondition, ValueSource,
@@ -158,8 +187,17 @@ mod tests {
     run
   }
 
+  /// The first run is the baseline, and no condition was changed on purpose.
   fn found(runs: &[&AnalysisRun]) -> Vec<(ComparedPart, MismatchReason)> {
-    mismatches(SCORE, runs)
+    found_with(&runs[..1], &runs[1..], None)
+  }
+
+  fn found_with(
+    baseline: &[&AnalysisRun],
+    changed: &[&AnalysisRun],
+    change: Option<RunCondition>,
+  ) -> Vec<(ComparedPart, MismatchReason)> {
+    mismatches(SCORE, baseline, changed, change)
       .into_iter()
       .map(|mismatch| (mismatch.part, mismatch.reason))
       .collect()
@@ -234,12 +272,61 @@ mod tests {
   }
 
   #[test]
-  fn every_run_needs_the_result() {
-    let without = changed(|run| run.outcome.results.clear());
-    let expected = [(ComparedPart::Result, Unknown)];
+  fn a_run_without_the_result_does_not_block_the_others() {
+    let without = changed(|run| {
+      run.outcome.results.clear();
+      run.outcome.conditions.clear();
+    });
 
-    assert_eq!(found(&[&run(), &without]), expected);
-    assert_eq!(found(&[&without, &without]), expected);
+    assert_eq!(found(&[&run(), &without, &run()]), []);
+    assert_eq!(found(&[&without, &without]), []);
+  }
+
+  #[test]
+  fn the_condition_that_the_user_changed_has_to_differ_between_the_sides() {
+    let settings = |value: &str| {
+      changed(|run| {
+        run
+          .outcome
+          .conditions
+          .insert(RunCondition::Settings, text(value));
+      })
+    };
+    let (before, after, other) = (settings("4K"), settings("1440p"), settings("1080p"));
+    let unknown = changed(|run| {
+      run.outcome.conditions.remove(&RunCondition::Settings);
+    });
+    let part = ComparedPart::Condition(RunCondition::Settings);
+    let check = |baseline: &[&AnalysisRun], changed: &[&AnalysisRun]| {
+      found_with(baseline, changed, Some(RunCondition::Settings))
+    };
+
+    assert_eq!(check(&[&before, &before], &[&after, &after]), []);
+    assert_eq!(
+      check(&[&before], &[&after, &other]),
+      [(part, Different)],
+      "the runs of one side differ"
+    );
+    assert_eq!(check(&[&before], &[&before]), [(part, Unchanged)]);
+    assert_eq!(check(&[&before], &[&after, &unknown]), [(part, Unknown)]);
+    assert_eq!(check(&[&unknown], &[&after]), [(part, Unknown)]);
+    assert_eq!(check(&[&unknown], &[&after, &other]), [(part, Different)]);
+    // Nothing to compare yet.
+    assert_eq!(check(&[&before], &[]), []);
+  }
+
+  #[test]
+  fn nothing_else_may_change_together_with_the_named_condition() {
+    let both = changed(|run| {
+      for condition in [RunCondition::Settings, RunCondition::Version] {
+        run.outcome.conditions.insert(condition, text("other"));
+      }
+    });
+
+    assert_eq!(
+      found_with(&[&run()], &[&both], Some(RunCondition::Settings)),
+      [(ComparedPart::Condition(RunCondition::Version), Different)]
+    );
   }
 
   #[test]
