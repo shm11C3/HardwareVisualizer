@@ -8,7 +8,7 @@ use hardviz_persistence::database::{
     AmbientArchiveBucket, ArchiveBucketTimestamp, ArchiveSeriesPoint, DataArchiveColumn,
     GpuArchiveColumn,
   },
-  dispatch,
+  dispatch::{self, DispatchError},
   native_database::{
     AuthorityPaths, AuthorityRecovery, AuthorityState, MarkerFacts, NativeMetadataFacts,
     NativeState, create_empty_native_database, discard_interrupted_fresh_creation_work,
@@ -23,8 +23,11 @@ use hardviz_persistence::{
   baseline_period::load_period_baselines,
   cooling_covariate_comparison::load_cooling_covariate_comparison,
   cooling_rollup::{CpuLoadBand, DailyCoolingSummary},
+  cooling_verdict::CoolingVerdict,
   detected_hardware,
-  hardware_change::{self, HardwareChangeRejection, HardwareChangeWriteError},
+  hardware_change::{
+    self, HardwareChange, HardwareChangeRejection, HardwareChangeWriteError,
+  },
   hardware_change_comparison::load_hardware_change_comparisons,
   period_temperature::load_period_temperatures,
   process_usage::{self, AppProcessUsage},
@@ -496,22 +499,35 @@ pub async fn volume_capacity(days: u32) -> Result<VolumeCapacity, String> {
   Ok(VolumeCapacity::new(history, days, now))
 }
 
-pub async fn cooling() -> Result<Cooling, String> {
-  let verdict = hardviz_persistence::cooling_verdict::load_cooling_verdict()
-    .await
-    .map_err(|e| e.to_string())?;
-  let bands =
-    hardviz_persistence::cooling_band_comparison::load_cooling_band_comparison()
-      .await
-      .map_err(|e| e.to_string())?;
-  let summaries = hardviz_persistence::cooling_trend::load_cooling_trend(COOLING_DAYS)
-    .await
-    .map_err(|e| e.to_string())?;
+/// What the Cooling tab answers first. Other programs get the same.
+pub struct CoolingAnswer {
+  pub verdict: CoolingVerdict,
+  /// There are records, but none has a CPU temperature.
+  pub has_no_temperature: bool,
+  pub changes: Vec<HardwareChange>,
+}
 
+pub async fn cooling_answer() -> Result<CoolingAnswer, DispatchError> {
+  let verdict = hardviz_persistence::cooling_verdict::load_cooling_verdict().await?;
+  let summaries =
+    hardviz_persistence::cooling_trend::load_cooling_trend(COOLING_DAYS).await?;
   let has_temperature = |day: &DailyCoolingSummary| {
     let bands = [&day.idle, &day.low, &day.mid, &day.high];
     bands.iter().any(|band| band.avg.is_some())
   };
+  Ok(CoolingAnswer {
+    verdict,
+    has_no_temperature: !summaries.is_empty() && !summaries.iter().any(has_temperature),
+    changes: hardware_change::list().await?,
+  })
+}
+
+pub async fn cooling() -> Result<Cooling, String> {
+  let answer = cooling_answer().await.map_err(|e| e.to_string())?;
+  let bands =
+    hardviz_persistence::cooling_band_comparison::load_cooling_band_comparison()
+      .await
+      .map_err(|e| e.to_string())?;
   let covariates = load_cooling_covariate_comparison(CpuLoadBand::Idle);
   let covariates = covariates.await.map_err(|e| e.to_string())?;
   let comparisons = load_hardware_change_comparisons().await;
@@ -519,11 +535,11 @@ pub async fn cooling() -> Result<Cooling, String> {
   let temperatures = load_period_temperatures().await;
   let temperatures = temperatures.map_err(|e| e.to_string())?;
   let changes = HardwareChanges {
-    list: hardware_change::list().await.map_err(|e| e.to_string())?,
+    list: answer.changes,
     periods: load_period_baselines().await.map_err(|e| e.to_string())?,
   };
   Ok(Cooling {
-    verdict,
+    verdict: answer.verdict,
     bands,
     covariates,
     comparisons,
@@ -531,7 +547,7 @@ pub async fn cooling() -> Result<Cooling, String> {
     detected: detected_hardware::detected_changes()
       .await
       .map_err(|e| e.to_string())?,
-    has_no_temperature: !summaries.is_empty() && !summaries.iter().any(has_temperature),
+    has_no_temperature: answer.has_no_temperature,
     changes,
   })
 }

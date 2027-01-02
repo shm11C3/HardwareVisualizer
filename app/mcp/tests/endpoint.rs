@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hardviz_mcp::query::{
-  Capabilities, Current, CurrentQuery, History, HistoryQuery, Inventory, Metric, Name,
-  ProcessUsage, ProcessUsageQuery, QueryError, QueryService, WorkloadPeriods,
-  WorkloadPeriodsQuery,
+  Capabilities, CoolingInsight, Current, CurrentQuery, History, HistoryQuery, Inventory,
+  Metric, Name, ProcessUsage, ProcessUsageQuery, QueryError, QueryService,
+  WorkloadPeriods, WorkloadPeriodsQuery,
 };
 use hardviz_mcp::{Address, Client, Endpoint};
 use sample::Sample;
@@ -107,6 +107,10 @@ async fn the_client_gets_what_the_application_answers() {
     client.workload_periods(query.clone()).await.unwrap(),
     Sample.workload_periods(query).await.unwrap()
   );
+  assert_eq!(
+    client.cooling_insight().await.unwrap(),
+    Sample.cooling_insight().await.unwrap()
+  );
 }
 
 #[tokio::test]
@@ -158,6 +162,10 @@ impl QueryService for Askers {
     &self,
     _: WorkloadPeriodsQuery,
   ) -> Result<WorkloadPeriods, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
+
+  async fn cooling_insight(&self) -> Result<CoolingInsight, QueryError> {
     Err(QueryError::HistoryUnavailable)
   }
 }
@@ -213,6 +221,10 @@ impl QueryService for Broken {
     &self,
     _: WorkloadPeriodsQuery,
   ) -> Result<WorkloadPeriods, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
+
+  async fn cooling_insight(&self) -> Result<CoolingInsight, QueryError> {
     Err(QueryError::HistoryUnavailable)
   }
 }

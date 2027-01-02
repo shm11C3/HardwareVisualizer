@@ -19,9 +19,9 @@ use hardviz_core::{
 use hardviz_mcp::{
   Address, Endpoint,
   query::{
-    Capabilities, Current, CurrentQuery, History, HistoryQuery, Inventory, Name,
-    ProcessUsage, ProcessUsageQuery, QueryError, QueryService, WorkloadPeriods,
-    WorkloadPeriodsQuery,
+    Capabilities, CoolingInsight, Current, CurrentQuery, History, HistoryQuery,
+    Inventory, Name, ProcessUsage, ProcessUsageQuery, QueryError, QueryService,
+    WorkloadPeriods, WorkloadPeriodsQuery,
   },
 };
 use tokio::{
@@ -343,6 +343,10 @@ impl QueryService for Service {
       .await?;
     let now = crate::clock::now();
     self.archive.workload_periods(&query, processors, now).await
+  }
+
+  async fn cooling_insight(&self) -> Result<CoolingInsight, QueryError> {
+    self.archive.cooling_insight().await
   }
 }
 

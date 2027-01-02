@@ -6,7 +6,7 @@
   "accessContentTitle": "読み取れる内容",
   "accessHardware": "ハードウェア: CPU、メモリ、GPU、マザーボード、ドライブ（シリアル番号は含みません）",
   "accessReadings": "現在の測定値: 使用率、温度、電力、クロック、ファン",
-  "accessHistory": "記録した履歴（1分ごとの値の推移）",
+  "accessHistory": "記録した履歴（1分ごとの値の推移）と、冷却が悪化していないかの判定（最後のハードウェア変更の日付を含む）",
   "accessPrograms": "プログラム: どのプログラムをいつ使い、CPU・GPU・メモリをどれだけ使ったか（名前のみで、ファイルの場所は含みません）",
   "accessReadersTitle": "読み取れるプログラム",
   "accessReaders": "設定した AI クライアントだけでなく、この PC であなたのアカウントで動くすべてのプログラムです。",

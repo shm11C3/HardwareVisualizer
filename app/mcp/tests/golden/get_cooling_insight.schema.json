@@ -1,0 +1,241 @@
+{
+  "annotations": {
+    "openWorldHint": false,
+    "readOnlyHint": true
+  },
+  "description": "Returns whether the CPU cooling of this PC has become worse over weeks and months, for example because of dust or old thermal paste. It is the verdict that HardwareVisualizer shows itself, with what it compared. Repeat this verdict and its `limits`; do not derive another one from temperatures. It compares idle temperatures, so it does not say whether the PC is too hot under load, and it does not know the cause of a rise: a changed power plan, BIOS setting or background program looks the same. Without a verdict, `result` says what is missing.",
+  "inputSchema": {
+    "properties": {},
+    "type": "object"
+  },
+  "name": "get_cooling_insight",
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "hardware_changed_on": {
+        "description": "The last hardware change, such as new thermal paste, that the user recorded.\nNothing from before it is compared. Null when none is recorded.",
+        "format": "date",
+        "type": ["string", "null"]
+      },
+      "recording": {
+        "description": "False when the user turned recording off. Then nothing newer is recorded.",
+        "type": "boolean"
+      },
+      "result": {
+        "description": "Only `compared` has a verdict. The others say why there is none, and do not\nmean that the cooling is fine.",
+        "oneOf": [
+          {
+            "properties": {
+              "baseline": {
+                "description": "The first days with enough records, which the recent days are compared with.",
+                "properties": {
+                  "average_celsius": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "first_day": {
+                    "format": "date",
+                    "type": "string"
+                  },
+                  "last_day": {
+                    "format": "date",
+                    "type": "string"
+                  }
+                },
+                "required": ["first_day", "last_day", "average_celsius"],
+                "type": "object"
+              },
+              "days_above_baseline": {
+                "description": "How many recorded days in a row were above the baseline by what the\nverdict needs. Zero when it is `steady`.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "difference_celsius": {
+                "description": "How far `recent` is above `baseline`, in degrees Celsius. Negative when it\nis below.",
+                "format": "double",
+                "type": "number"
+              },
+              "kind": {
+                "const": "compared",
+                "type": "string"
+              },
+              "limits": {
+                "description": "What the verdict cannot rule out. Mention it together with the verdict.",
+                "items": {
+                  "oneOf": [
+                    {
+                      "const": "room_temperature_unknown",
+                      "description": "No room temperature was compared, so a warmer room can be the reason for a\nrise and a colder one can hide it. A large rise is never reported then.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "no_records_from_a_year_ago",
+                      "description": "There are no records from a year ago, so the season can be the reason.",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              "reading": {
+                "description": "What the temperatures here are.",
+                "oneOf": [
+                  {
+                    "const": "idle_temperature",
+                    "description": "The CPU temperature while the CPU is idle.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "idle_above_room",
+                    "description": "How far the idle CPU temperature is above the room temperature.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "recent": {
+                "description": "The mean over some days, both included, in the PC's time zone.",
+                "properties": {
+                  "average_celsius": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "first_day": {
+                    "format": "date",
+                    "type": "string"
+                  },
+                  "last_day": {
+                    "format": "date",
+                    "type": "string"
+                  }
+                },
+                "required": ["first_day", "last_day", "average_celsius"],
+                "type": "object"
+              },
+              "verdict": {
+                "oneOf": [
+                  {
+                    "const": "steady",
+                    "description": "Not above the baseline by 5 degrees for 3 recorded days in a row.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "seasonal",
+                    "description": "Above the baseline, but not above the same weeks a year ago.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "rise",
+                    "description": "At least 5 degrees above the baseline. The cooling may have become worse.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "large_rise",
+                    "description": "At least 10 degrees above the baseline, compared with the room. The cooling\nhas become much worse.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "year_ago": {
+                "description": "The same weeks a year ago. Null without records from then.",
+                "properties": {
+                  "average_celsius": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "first_day": {
+                    "format": "date",
+                    "type": "string"
+                  },
+                  "last_day": {
+                    "format": "date",
+                    "type": "string"
+                  }
+                },
+                "required": ["first_day", "last_day", "average_celsius"],
+                "type": ["object", "null"]
+              }
+            },
+            "required": [
+              "kind",
+              "verdict",
+              "reading",
+              "baseline",
+              "recent",
+              "difference_celsius",
+              "year_ago",
+              "days_above_baseline",
+              "limits"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "There is no baseline yet. It needs days with enough idle time.",
+            "properties": {
+              "kind": {
+                "const": "collecting_baseline",
+                "type": "string"
+              },
+              "qualifying_days": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "required_days": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": ["kind", "qualifying_days", "required_days"],
+            "type": "object"
+          },
+          {
+            "description": "There is a baseline, but too little idle time was recorded lately.",
+            "properties": {
+              "baseline": {
+                "description": "The mean over some days, both included, in the PC's time zone.",
+                "properties": {
+                  "average_celsius": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "first_day": {
+                    "format": "date",
+                    "type": "string"
+                  },
+                  "last_day": {
+                    "format": "date",
+                    "type": "string"
+                  }
+                },
+                "required": ["first_day", "last_day", "average_celsius"],
+                "type": "object"
+              },
+              "kind": {
+                "const": "too_little_recent_data",
+                "type": "string"
+              }
+            },
+            "required": ["kind", "baseline"],
+            "type": "object"
+          },
+          {
+            "description": "The records have no CPU temperature.",
+            "properties": {
+              "kind": {
+                "const": "no_cpu_temperature",
+                "type": "string"
+              }
+            },
+            "required": ["kind"],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "required": ["result", "recording", "hardware_changed_on"],
+    "type": "object"
+  },
+  "title": "Get Cooling Insight"
+}
