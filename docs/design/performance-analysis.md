@@ -283,7 +283,7 @@ arise.
 
 | Level             | When                                                                                                         |
 | ----------------- | ------------------------------------------------------------------------------------------------------------ |
-| **Confirmed**     | A comparison of runs shows that the change helped                                                            |
+| **Confirmed**     | A planned series of runs shows that the change helped                                                        |
 | **Likely**        | One hypothesis is supported, and those it is easily confused with are contradicted                           |
 | **Possible**      | At least one hypothesis is supported, but another supported or undecided one could explain the same evidence |
 | **Indeterminate** | No hypothesis is supported, or the run cannot be judged                                                      |
@@ -595,16 +595,12 @@ latency, is shown and compared, but not split.
 
 1. **Check that the runs can be compared.** The application, the benchmark, its version,
    the test, its settings, the selected device, the unit and whether higher is better must
-   be the same. If one differs or is unknown, say which, and do not compare the scores. A
-   condition that does not apply to either run counts as the same. This check does not
-   depend on the Analysis Goal.
-2. **Check the difference against the run variability.** This needs repeated runs of
-   both sides. Compare a typical score of each side, such as the median:
-   - There is a difference to explain only when it is larger than the usual difference
-     between runs of the same side, and the runs are enough to show that it is not chance.
-   - When the runs are enough to show that it is not larger, the answer is "no measurable
-     difference", and there is no cause to explain.
-   - Otherwise, the answer is indeterminate.
+   be the same, except for the one change that the user made. If another one differs or is
+   unknown, say which, and do not compare the scores. A condition that does not apply to
+   either run counts as the same. This check does not depend on the Analysis Goal.
+2. **Check the difference against the run variability**, as described in
+   [Comparing runs](#comparing-runs-proposed). Only a verdict of better or worse leaves a
+   difference to explain.
 3. **Split the difference** into the two values below.
 4. **Judge each hypothesis** and give the certainty level, as for the frame rate goal.
    "Confirmed" still needs repeated runs with one change that the user made.
@@ -713,10 +709,6 @@ The Cinebench GPU test was measured with a
 
 ### Open questions for benchmarks
 
-- How many repeated runs are enough, and which statistical method decides it. One [Cinebench CPU test](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8257901000) took
-  five minutes, so repeats cost the user real time
-- How to keep a slow drift, such as a warming PC, from looking like an
-  effect
 - How to rule out the easily confused causes, so that an answer can be "likely". This
   needs measurements that tell a thread waiting for a processor from a blocked one, and
   slower memory from a lower clock
@@ -728,6 +720,136 @@ The Cinebench GPU test was measured with a
 - Whether the split holds for other benchmarks, and on CPUs that mix fast and slow
   cores. Only 7-Zip and Cinebench on one CPU, and Cinebench on one GPU, have been measured
   with a known cause
+
+## Comparing runs (proposed)
+
+A Run Comparison answers one question: did the one thing that the user changed change the
+result? It serves every Analysis Goal. It does not explain the difference, which is the task
+of the analysis of each goal.
+
+There are two ways to get one. Both use the same check of the conditions and the same verdict:
+
+- **A planned series.** The user names the change, and the application says which side to
+  record next. Only this can confirm a difference.
+- **Saved runs.** The user chooses runs that exist already. The difference and its interval are
+  shown, but never as confirmed. From there, the user can plan a series for the same change.
+
+### What has to match
+
+| Part                                                  | When it differs between the runs                                                                                 |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Application, workload, unit, whether higher is better | The results are not compared. The answer names the part                                                          |
+| The change that the user made                         | It has to differ between the sides, and has to be the same in all runs of one side                               |
+| Version, settings, device                             | The results are not compared, unless this is the change                                                          |
+| Hardware, graphics driver, Windows version            | The results are compared and the difference is shown, but the answer is not confirmed, unless this is the change |
+
+- **An unknown value counts as a difference**, and the answer says that it is unknown.
+- **One change only.** When two parts differ, nothing can tell which of them had the effect.
+- **The change is named as a part and as text**, for example the settings and "rendering
+  resolution from 4K to 1440p". The application can check the part. It cannot check
+  whether the user also changed something else within the settings.
+- The [check that exists](../../app/core/persistence/src/run_comparison.rs) has no named
+  change yet. It takes the runs of both sides together, so a change of the settings itself
+  makes them incomparable.
+
+### One value for each run
+
+- **Runs are counted, not frames.** Frames of one run resemble each other, so thousands of
+  them are still one observation.
+- **One result decides.** It is chosen before the comparison: the mean frame time, the score
+  or the response time. A user who wants less stutter chooses the 99th percentile of the
+  frame time instead. Other results are shown without a verdict, because among
+  many results one differs by chance.
+  A planned series fixes it before the first run.
+- **Frame rates are compared as frame times**, and shown as both.
+- **A run that ended early, lost events or has no such result is shown, but not counted.** It
+  does not keep the other runs from being compared. In a planned series, the same side is
+  recorded again.
+
+### The verdict
+
+The difference between the means of the two sides is shown with its 95% confidence interval. The
+interval does not assume that both sides vary equally (Welch's method).
+
+| Interval                          | Verdict                        |
+| --------------------------------- | ------------------------------ |
+| Does not contain zero             | Better or worse, with the size |
+| Contains zero and lies within ±3% | No difference that matters     |
+| Anything else                     | Undecided                      |
+
+- The ±3% is provisional.
+- **Each side needs at least four counted runs.** With fewer, the values are shown without a
+  verdict.
+- Percentages are left out when the mean of the first side is zero.
+- Whether the target is reached is a separate statement. A change can help and still miss the
+  target.
+
+### When a difference is confirmed
+
+"Confirmed" needs a planned series with a verdict of better or worse, and all of these:
+
+- **The sides alternated.** In the order of recording, every two counted runs contain one of
+  each side. A PC that warms up otherwise looks like an effect.
+- **The number of runs was fixed before the first one.** Adding runs until there is a verdict
+  finds more differences that do not exist.
+- **A repeated series counts the earlier ones.** When a series ends undecided, the user can
+  record another one for the same comparison. The verdict then uses the runs of all of them
+  and a 99% interval. Otherwise, repeating until there is a difference would find one.
+- **It is at most the third series.** The error rate below holds for up to three.
+- **Hardware, driver and Windows version are known and the same**, unless one of them is the
+  change.
+
+Without them the difference is still shown, with the reason why it is not confirmed.
+
+**Saved runs are never confirmed**, because the application cannot check how they came about.
+The user may have seen the results before choosing the runs or the deciding result, or may have
+recorded more runs until a difference appeared.
+
+### How often the rules are wrong
+
+[Calculated](https://github.com/shm11C3/HardwareVisualizer/issues/3221#issuecomment-8307090022), not measured. The simulated runs vary by 1% (standard deviation of a normal
+distribution), or by 1% and 2% where there are two values. Each value is the share of 20,000
+comparisons in which the rules found a difference, although there was none. The repeated
+series were calculated with 2% and 4%.
+
+| Case                                                                          | Found a difference |
+| ----------------------------------------------------------------------------- | ------------------ |
+| Four runs a side, alternating                                                 | 4%                 |
+| The same while the PC becomes 3% slower during the series                     | 0.4%               |
+| The same, but all runs of one side first                                      | 37%                |
+| Runs added after four, six and eight until there is a verdict                 | 5% to 9%           |
+| Up to three series of four runs a side, each judged alone                     | 11% to 12%         |
+| Up to three series, judged as described above                                 | 5%                 |
+| The four best of six runs chosen on one side, and the four worst on the other | 32%                |
+
+How much the runs vary decides what four runs a side can show:
+
+| Runs of one side vary by | True change of 3% is found | True change of 5% is found |
+| ------------------------ | -------------------------- | -------------------------- |
+| 1%                       | 91%                        | 100%                       |
+| 2%                       | 38%                        | 79%                        |
+
+With up to three series, a true change of 3% is found in 82% of the cases when the runs vary
+by 2%.
+
+So "undecided" is a common and correct answer for a workload that varies. The application
+then says how much the runs varied, and that a steadier scene helps more than one more run.
+
+### What a run must save for this
+
+- The change that the user made, as a part and as text, and the side that the run belongs to
+- The planned series, its number of runs and the place of this run in it
+- The hardware, graphics driver and Windows version at the start
+- How the recording ended, and the lost events
+- The version of the rules
+
+### Open questions for comparisons
+
+- Whether ±3% is right for every goal. Response times may vary more than scores
+- How much real workloads vary from run to run, which decides whether four runs a side are
+  usually enough
+- How to shorten a series for long benchmarks. Eight runs of a test of five minutes take 40
+  minutes
 
 ## Windows capture (proposed)
 
