@@ -1,6 +1,6 @@
 //! The tables of saved Analysis Runs. The rules are on [`crate::analysis_run`].
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -10,7 +10,8 @@ use super::NativeDatabaseError;
 use super::runtime::{NativeCancellation, NativeDatabase, NativeTransactionContext};
 use crate::analysis_run::{
   AnalysisGoal, AnalysisRun, AnalysisRunId, AnalysisRunRejection, ConditionValue,
-  Recording, RunCondition, RunOutcome, RunResult, StatedCondition, ValueSource,
+  EnvironmentPart, Recording, RecordingEnd, RunCondition, RunOutcome, RunResult,
+  StatedCondition, ValueSource,
 };
 use crate::database::archive_queries::format_datetime;
 
@@ -24,10 +25,11 @@ fn unreadable(column: usize, what: &str) -> duckdb::Error {
   )
 }
 
-/// A run without its outcome, which [`list`] adds.
+/// A run without its environment and its outcome, which [`list`] adds.
 fn decode(row: &Row<'_>) -> duckdb::Result<AnalysisRun> {
   let goal: String = row.get(1)?;
   let started_at: String = row.get(3)?;
+  let end: String = row.get(5)?;
   Ok(AnalysisRun {
     id: AnalysisRunId(row.get(0)?),
     recording: Recording {
@@ -37,9 +39,19 @@ fn decode(row: &Row<'_>) -> duckdb::Result<AnalysisRun> {
         .parse::<DateTime<Utc>>()
         .map_err(|_| unreadable(3, "start"))?,
       duration: Duration::from_millis(row.get(4)?),
+      end: RecordingEnd::from_key(&end).ok_or_else(|| unreadable(5, "end"))?,
+      lost: row.get(6)?,
+      environment: BTreeMap::new(),
     },
     outcome: RunOutcome::default(),
   })
+}
+
+fn decode_environment(row: &Row<'_>) -> duckdb::Result<(i64, (EnvironmentPart, String))> {
+  let part: String = row.get(1)?;
+  let part =
+    EnvironmentPart::from_key(&part).ok_or_else(|| unreadable(1, "environment part"))?;
+  Ok((row.get(0)?, (part, row.get(2)?)))
 }
 
 fn decode_source(row: &Row<'_>, column: usize) -> duckdb::Result<ValueSource> {
@@ -92,15 +104,15 @@ pub async fn list(
 ) -> Result<Vec<AnalysisRun>, NativeDatabaseError> {
   database
     .request_read(cancellation, |context| {
-      // One transaction, so a run and its outcome come from the same committed
+      // One transaction, so a run and what belongs to it come from the same committed
       // state. Otherwise a write in between could pair new results with the
       // conditions of the old ones.
       context.with_transaction(|transaction| {
         let connection = transaction.connection();
         let mut runs = query(
           connection,
-          "SELECT id, goal, process_name, started_at, duration_ms FROM analysis_runs \
-         ORDER BY started_at DESC, id DESC",
+          "SELECT id, goal, process_name, started_at, duration_ms, recording_end, lost \
+         FROM analysis_runs ORDER BY started_at DESC, id DESC",
           decode,
         )?;
         let conditions = query(
@@ -115,6 +127,16 @@ pub async fn list(
           decode_result,
         )?;
 
+        let parts = query(
+          connection,
+          "SELECT run_id, part, value FROM analysis_run_environment",
+          decode_environment,
+        )?;
+
+        let mut environments: HashMap<i64, BTreeMap<_, _>> = HashMap::new();
+        for (run, (part, value)) in parts {
+          environments.entry(run).or_default().insert(part, value);
+        }
         let mut outcomes: HashMap<i64, RunOutcome> = HashMap::new();
         for (run, (condition, stated)) in conditions {
           let outcome = outcomes.entry(run).or_default();
@@ -125,6 +147,7 @@ pub async fn list(
         }
         for run in &mut runs {
           run.outcome = outcomes.remove(&run.id.0).unwrap_or_default();
+          run.recording.environment = environments.remove(&run.id.0).unwrap_or_default();
         }
         Ok(runs)
       })
@@ -138,24 +161,40 @@ pub async fn save(
   recording: Recording,
 ) -> Result<AnalysisRunId, NativeDatabaseError> {
   let duration_ms = i64::try_from(recording.duration.as_millis()).unwrap_or(i64::MAX);
+  let lost = recording
+    .lost
+    .map(|lost| i64::try_from(lost).unwrap_or(i64::MAX));
   database
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
         let id = transaction.next_id(RUNS)?;
-        transaction
-          .connection()
+        let failed = |error| NativeDatabaseError::duckdb("save an analysis run", error);
+        let connection = transaction.connection();
+        connection
           .execute(
             "INSERT INTO analysis_runs \
-             (id, goal, process_name, started_at, duration_ms) VALUES (?, ?, ?, ?, ?)",
+             (id, goal, process_name, started_at, duration_ms, recording_end, lost) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
             params![
               id,
               recording.goal.key(),
               recording.process_name,
               format_datetime(&recording.started_at),
-              duration_ms
+              duration_ms,
+              recording.end.key(),
+              lost
             ],
           )
-          .map_err(|error| NativeDatabaseError::duckdb("save an analysis run", error))?;
+          .map_err(failed)?;
+        for (part, value) in &recording.environment {
+          connection
+            .execute(
+              "INSERT INTO analysis_run_environment (run_id, part, value) \
+               VALUES (?, ?, ?)",
+              params![id, part.key(), value],
+            )
+            .map_err(failed)?;
+        }
         Ok(AnalysisRunId(id))
       })
     })
@@ -257,9 +296,15 @@ pub async fn delete(
     .request_write(cancellation, move |context| {
       context.with_transaction(|transaction| {
         clear_outcome(transaction, id)?;
-        let runs = transaction
-          .connection()
-          .execute("DELETE FROM analysis_runs WHERE id = ?", params![id.0])
+        let connection = transaction.connection();
+        let runs = connection
+          .execute(
+            "DELETE FROM analysis_run_environment WHERE run_id = ?",
+            params![id.0],
+          )
+          .and_then(|_| {
+            connection.execute("DELETE FROM analysis_runs WHERE id = ?", params![id.0])
+          })
           .map_err(|error| {
             NativeDatabaseError::duckdb("delete an analysis run", error)
           })?;

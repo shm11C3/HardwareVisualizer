@@ -10,8 +10,8 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use hardviz_persistence::analysis_run::{
   self, AnalysisGoal, AnalysisRunId, AnalysisRunRejection, AnalysisRunWriteError,
-  ConditionValue, Recording, RunCondition, RunOutcome, RunResult, StatedCondition,
-  ValueSource,
+  ConditionValue, EnvironmentPart, Recording, RecordingEnd, RunCondition, RunOutcome,
+  RunResult, StatedCondition, ValueSource,
 };
 use hardviz_persistence::database::dispatch;
 use selected_database::SelectedDatabase;
@@ -22,6 +22,9 @@ fn recording(goal: AnalysisGoal, process_name: &str, started_at: &str) -> Record
     process_name: process_name.to_owned(),
     started_at: started_at.parse::<DateTime<Utc>>().unwrap(),
     duration: Duration::from_millis(297_700),
+    end: RecordingEnd::Stopped,
+    lost: Some(0),
+    environment: BTreeMap::new(),
   }
 }
 
@@ -79,8 +82,22 @@ async fn runs_are_saved_with_an_outcome_listed_and_deleted() {
     "Cinebench.exe",
     "2027-01-01T08:35:06.123Z",
   );
-  let game = recording(AnalysisGoal::FrameRate, "game.exe", "2027-01-01T09:00:00Z");
-  let app = recording(AnalysisGoal::Latency, "app.exe", "2026-12-31T09:00:00Z");
+  // Each run keeps its own environment, end and loss. An unknown loss stays unknown.
+  let part = |name: &str| format!("{name} 1");
+  let game = Recording {
+    end: RecordingEnd::SystemSuspended,
+    lost: None,
+    environment: EnvironmentPart::ALL
+      .map(|known| (known, part(&format!("{known:?}"))))
+      .into(),
+    ..recording(AnalysisGoal::FrameRate, "game.exe", "2027-01-01T09:00:00Z")
+  };
+  let app = Recording {
+    end: RecordingEnd::RecorderFailed,
+    lost: Some(3),
+    environment: BTreeMap::from([(EnvironmentPart::Cpu, part("another CPU"))]),
+    ..recording(AnalysisGoal::Latency, "app.exe", "2026-12-31T09:00:00Z")
+  };
   let benchmark_id = analysis_run::save(benchmark.clone()).await.unwrap();
   let game_id = analysis_run::save(game.clone()).await.unwrap();
   let app_id = analysis_run::save(app.clone()).await.unwrap();
