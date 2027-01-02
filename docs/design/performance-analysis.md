@@ -835,13 +835,44 @@ by 2%.
 So "undecided" is a common and correct answer for a workload that varies. The application
 then says how much the runs varied, and that a steadier scene helps more than one more run.
 
-### What a run must save for this
+### What is saved for this
 
-- The change that the user made, as a part and as text, and the side that the run belongs to
-- The planned series, its number of runs and the place of this run in it
-- The hardware, graphics driver and Windows version at the start
-- How the recording ended, and the lost events
+**With every run**, whether it belongs to a series or not:
+
+- **Its environment:** the CPU, the graphics cards, the memory, the motherboard, the graphics
+  driver and the Windows version, as the application read them at the start. A part that
+  could not be read is missing, and is never guessed. These are kept apart from the
+  [conditions](#what-has-to-match), because a difference in them does not prevent the comparison.
+- **How the recording ended, and the lost events.** An unknown loss stays unknown, and such a run does
+  not count.
+
+**With a planned series**, before its first run:
+
+- The application, the part that changes, and a name for each side, such as "4K" and "1440p"
+- The result that decides
+- The number of runs for each side
 - The version of the rules
+- The series that it repeats, if there is one
+
+None of this can be changed afterwards. Each run of the series also keeps its side and its place.
+
+Rules that follow from this:
+
+- **The application gives the order**, such as A B B A. The user does not choose the side of
+  the next run.
+- **The application finds repeated series itself.** An earlier undecided series of the same
+  comparison counts, whether or not the user says so.
+- **A series that was stopped halfway is continued**, not replaced by a new one. Until it is
+  complete, the values are shown without a verdict, so that nobody stops at a convenient
+  moment.
+- **A deleted run leaves its place empty.** The series can then no longer be confirmed.
+  Otherwise, deleting the runs that do not fit would confirm anything.
+- **Deleting a series keeps its runs** as ordinary saved runs.
+
+**Replacing a part is usually compared, but not confirmed.** Nobody swaps a graphics card
+back and forth eight times. The runs before and after it are saved runs: the answer
+shows the difference and its interval, and says that something else may have changed in
+between.
 
 ### Open questions for comparisons
 
