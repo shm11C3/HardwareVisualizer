@@ -16,9 +16,10 @@ use crate::analysis_run::{
   AnalysisGoal, AnalysisRunId, ConditionValue, EnvironmentPart, RunCondition, filled,
 };
 use crate::database::dispatch::{self, DispatchError};
+use crate::run_verdict::MIN_RUNS;
 
 /// Fewer runs on a side give no verdict.
-pub const MIN_RUNS_PER_SIDE: u32 = 4;
+pub const MIN_RUNS_PER_SIDE: u32 = MIN_RUNS as u32;
 
 /// The version of the rules that new series are planned with.
 pub const RULES_VERSION: u32 = 1;

@@ -46,10 +46,10 @@ pub struct Mismatch {
 /// A run without the result is left out, as long as its side has another one. Text is
 /// compared as it was stated: a guess that two spellings mean the same could compare
 /// different workloads, while the user can correct an outcome.
-pub fn mismatches(
+pub fn mismatches<'a>(
   name: &str,
-  baseline: &[&AnalysisRun],
-  changed: &[&AnalysisRun],
+  baseline: &[&'a AnalysisRun],
+  changed: &[&'a AnalysisRun],
   change: Option<RunCondition>,
 ) -> Vec<Mismatch> {
   let baseline = with_result(name, baseline);
@@ -59,7 +59,10 @@ pub fn mismatches(
   let application = mismatch(all().map(|(run, _)| Some(&run.recording.process_name)));
   let conditions = RunCondition::ALL.map(|condition| {
     let reason = if change == Some(condition) {
-      change_mismatch(condition, &baseline, &changed)
+      let side = |runs: &[RunWithResult<'a>]| -> Vec<_> {
+        runs.iter().map(|(run, _)| stated(run, condition)).collect()
+      };
+      change_mismatch(&side(&baseline), &side(&changed))
     } else {
       mismatch(all().map(|(run, _)| stated(run, condition)))
     };
@@ -100,32 +103,29 @@ fn with_result<'a>(name: &str, runs: &[&'a AnalysisRun]) -> Vec<RunWithResult<'a
 }
 
 /// Repeated runs of one side have to match each other, but not those of the other side.
-fn change_mismatch(
-  condition: RunCondition,
-  baseline: &[RunWithResult],
-  changed: &[RunWithResult],
+pub(crate) fn change_mismatch<T: PartialEq + Copy>(
+  baseline: &[Option<T>],
+  changed: &[Option<T>],
 ) -> Option<MismatchReason> {
-  let values =
-    |side: &[RunWithResult]| mismatch(side.iter().map(|(run, _)| stated(run, condition)));
-  let within = [values(baseline), values(changed)];
+  let within = [baseline, changed].map(|side| mismatch(side.iter().copied()));
   for reason in [MismatchReason::Different, MismatchReason::Unknown] {
     if within.contains(&Some(reason)) {
       return Some(reason);
     }
   }
-  let (before, _) = baseline.first()?;
-  let (after, _) = changed.first()?;
-  (stated(before, condition) == stated(after, condition))
-    .then_some(MismatchReason::Unchanged)
+  (baseline.first()? == changed.first()?).then_some(MismatchReason::Unchanged)
 }
 
 /// Who stated a value does not matter, so the source is left out.
-fn stated(run: &AnalysisRun, condition: RunCondition) -> Option<&ConditionValue> {
+pub(crate) fn stated(
+  run: &AnalysisRun,
+  condition: RunCondition,
+) -> Option<&ConditionValue> {
   let stated = run.outcome.conditions.get(&condition)?;
   Some(&stated.value)
 }
 
-fn mismatch<T: PartialEq>(
+pub(crate) fn mismatch<T: PartialEq>(
   values: impl Iterator<Item = Option<T>>,
 ) -> Option<MismatchReason> {
   let mut first = None;
