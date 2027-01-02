@@ -123,12 +123,15 @@ impl Recorder {
     let _ = unsafe { TerminateJobObject(HANDLE(self.job.as_raw_handle()), 1) };
   }
 
-  /// Lets the recorder exit by itself, and ends it if it does not.
-  pub(super) fn finish(&self) {
+  /// Lets the recorder exit by itself, and ends it if it does not. Returns whether
+  /// it has written all its rows.
+  pub(super) fn finish(&self) -> bool {
     if !self.wait(EXIT_TIMEOUT_MS) {
       self.terminate();
       self.wait(EXIT_TIMEOUT_MS);
+      return false;
     }
+    self.exit_code() == Some(0)
   }
 }
 
@@ -360,5 +363,21 @@ mod tests {
     assert!(verify(&mut b"abc ".as_slice(), pin).is_err());
     assert!(verify(&mut b"abc".as_slice(), "").is_err());
     assert!(verify(&mut b"abc".as_slice(), PIN).is_err());
+  }
+
+  #[test]
+  fn only_a_recorder_that_ended_without_an_error_has_written_all_rows() {
+    for (code, is_complete) in [("0", true), ("3", false)] {
+      let child = std::process::Command::new("cmd")
+        .args(["/c", "exit", code])
+        .spawn()
+        .unwrap();
+      let recorder = Recorder {
+        process: child.into(),
+        job: unsafe { single_process_job() }.unwrap(),
+        output: None,
+      };
+      assert_eq!(recorder.finish(), is_complete, "exit code {code}");
+    }
   }
 }
