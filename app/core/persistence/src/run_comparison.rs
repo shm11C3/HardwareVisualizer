@@ -12,6 +12,8 @@ pub enum ComparedPart {
   /// The executable. Two applications can have a workload of the same name.
   Application,
   Condition(RunCondition),
+  /// The result itself. It is unknown when a side has no run with one of that name.
+  Result,
   Unit,
   /// Whether a higher or a lower value is better.
   Direction,
@@ -41,7 +43,7 @@ pub struct Mismatch {
 /// the sides, and everything else has to be the same in all runs. `None` stands for a
 /// change that is none of the conditions, such as another graphics card.
 ///
-/// A run without the result is left out, because it has nothing to compare. Text is
+/// A run without the result is left out, as long as its side has another one. Text is
 /// compared as it was stated: a guess that two spellings mean the same could compare
 /// different workloads, while the user can correct an outcome.
 pub fn mismatches(
@@ -63,6 +65,8 @@ pub fn mismatches(
     };
     (ComparedPart::Condition(condition), reason)
   });
+  let has_both_sides = !baseline.is_empty() && !changed.is_empty();
+  let result = (!has_both_sides).then_some(MismatchReason::Unknown);
   let unit = mismatch(all().map(|(_, result)| Some(&result.unit)));
   let direction = mismatch(all().map(|(_, result)| Some(result.higher_is_better)));
 
@@ -70,6 +74,7 @@ pub fn mismatches(
     .into_iter()
     .chain(conditions)
     .chain([
+      (ComparedPart::Result, result),
       (ComparedPart::Unit, unit),
       (ComparedPart::Direction, direction),
     ])
@@ -279,7 +284,25 @@ mod tests {
     });
 
     assert_eq!(found(&[&run(), &without, &run()]), []);
-    assert_eq!(found(&[&without, &without]), []);
+  }
+
+  #[test]
+  fn each_side_needs_a_run_with_the_result() {
+    let without = changed(|run| run.outcome.results.clear());
+    let run = run();
+    let expected = [(ComparedPart::Result, Unknown)];
+
+    for (baseline, changed) in [
+      (&[&run][..], &[&without][..]),
+      (&[&without], &[&run]),
+      (&[&without], &[&without]),
+      (&[&run], &[]),
+      (&[], &[]),
+    ] {
+      assert_eq!(found_with(baseline, changed, None), expected);
+      let change = Some(RunCondition::Settings);
+      assert_eq!(found_with(baseline, changed, change), expected);
+    }
   }
 
   #[test]
@@ -311,8 +334,6 @@ mod tests {
     assert_eq!(check(&[&before], &[&after, &unknown]), [(part, Unknown)]);
     assert_eq!(check(&[&unknown], &[&after]), [(part, Unknown)]);
     assert_eq!(check(&[&unknown], &[&after, &other]), [(part, Different)]);
-    // Nothing to compare yet.
-    assert_eq!(check(&[&before], &[]), []);
   }
 
   #[test]
