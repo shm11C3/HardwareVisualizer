@@ -113,6 +113,7 @@ jobs:
               - 'app/core/src/models/**'
               - 'app/core/src/platform/linux/gpu_archive_name.rs'
               - 'app/core/src/platform/process_executable.rs'
+              - 'app/core/src/platform/traits.rs'
               - 'app/core/src/platform/windows/process_executable.rs'
               - 'app/core/src/settings/**'
               - 'app/core/src/storage_health.rs'

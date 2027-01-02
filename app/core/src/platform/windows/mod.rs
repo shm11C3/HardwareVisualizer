@@ -203,4 +203,8 @@ impl ProcessElevationPlatform for WindowsPlatform {
 }
 
 #[cfg(feature = "full")]
-impl Platform for WindowsPlatform {}
+impl Platform for WindowsPlatform {
+  fn os_build(&self) -> Option<String> {
+    crate::providers::windows::os_build::os_build()
+  }
+}

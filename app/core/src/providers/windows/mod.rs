@@ -10,6 +10,8 @@ pub mod nvapi_provider;
 pub(crate) mod nvml_provider;
 #[cfg(feature = "full")]
 pub mod nzxt_kraken_elite_hid;
+#[cfg(feature = "full")]
+pub(crate) mod os_build;
 pub mod pawn_io;
 #[cfg(feature = "full")]
 pub mod pdh_provider;

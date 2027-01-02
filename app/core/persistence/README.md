@@ -53,6 +53,7 @@ app/core/persistence/src/
 ├── cooling_*.rs           ← cooling rollup workers and Cooling Insight queries
 ├── process_usage.rs       ← use of each app and its processes over a period
 ├── run_comparison.rs      ← whether the results of Analysis Runs can be compared
+├── run_environment.rs     ← what the PC consists of when an Analysis Run starts
 ├── run_series.rs          ← planned series of Analysis Runs, which can confirm a difference
 ├── run_verdict.rs         ← whether two sides of a comparison differ
 ├── series_verdict.rs      ← what a complete series says, and what keeps it from being confirmed
