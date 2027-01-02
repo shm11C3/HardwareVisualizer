@@ -848,7 +848,9 @@ then says how much the runs varied, and that a steadier scene helps more than on
 
 **With a planned series**, before its first run:
 
-- The application, the part that changes, and a name for each side, such as "4K" and "1440p"
+- The application, and the [conditions](#what-has-to-match) of both sides, such as the
+  workload, the version and the settings. They differ only in the part that changes. When
+  that part is not a condition, such as the graphics driver, its value on both sides is saved as well
 - The result that decides
 - The number of runs for each side
 - The version of the rules
@@ -860,14 +862,21 @@ Rules that follow from this:
 
 - **The application gives the order**, such as A B B A. The user does not choose the side of
   the next run.
-- **The application finds repeated series itself.** An earlier undecided series of the same
-  comparison counts, whether or not the user says so.
+- **The application finds repeated series itself.** An earlier undecided series counts when its
+  application, the conditions of both sides and the deciding result are the same. Text is
+  compared as it was stated, so the application offers the values of earlier series to
+  choose from.
 - **A series that was stopped halfway is continued**, not replaced by a new one. Until it is
   complete, the values are shown without a verdict, so that nobody stops at a convenient
   moment.
-- **A deleted run leaves its place empty.** The series can then no longer be confirmed.
-  Otherwise, deleting the runs that do not fit would confirm anything.
+- **A deleted run leaves its place empty.** The series then lacks a run that was planned, so it can
+  no longer be confirmed.
 - **Deleting a series keeps its runs** as ordinary saved runs.
+
+**These rules prevent honest mistakes, not deliberate ones.** A user who deletes an undecided
+series and plans it again gets a first series, and the error rate above no longer holds. The
+application keeps no record of what was deleted, but says this before it deletes a series.
+The results are the user's own, so nobody else is misled.
 
 **Replacing a part is usually compared, but not confirmed.** Nobody swaps a graphics card
 back and forth eight times. The runs before and after it are saved runs: the answer
