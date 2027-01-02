@@ -757,7 +757,9 @@ the decisions. The measurements behind them are in
   has no use for them.
 - The service matches a row with the call that ended when the row ends, for the same process
   and swap chain, and returns the thread with the frame. A row is held back until the thread
-  history has reached its end, because either of the two can arrive first.
+  history has reached its end, because either of the two can arrive first. When the
+  capture has ended, no more events follow, so the rows still held are returned. One without
+  a match has an unknown thread.
 - **Without exactly one match, the thread is unknown.** The service does not choose the
   nearest one. How far the two times can differ is measured first, in a real game.
 - These events exist only for programs that present through DXGI, such as Direct3D 11 and 12.
