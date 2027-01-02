@@ -228,6 +228,9 @@ pub enum PresentMode {
 #[serde(from = "FrameTuple", into = "FrameTuple")]
 pub struct FrameSample {
   pub process_id: u32,
+  /// The thread that presented the frame. `None` when it is not certain, when the
+  /// program does not present through DXGI, and in a capture without threads.
+  pub thread_id: Option<u32>,
   pub swap_chain: u64,
   /// When the CPU started the frame, in performance counter ticks.
   pub start_qpc: i64,
@@ -248,7 +251,8 @@ pub struct FrameSample {
 
 /// Frames travel as arrays: field names would take most of a reply.
 type FrameTuple = (
-  u32,
+  // Serde has no tuples of more than 16 parts.
+  (u32, Option<u32>),
   u64,
   i64,
   GraphicsRuntime,
@@ -269,7 +273,7 @@ type FrameTuple = (
 impl From<FrameSample> for FrameTuple {
   fn from(f: FrameSample) -> Self {
     (
-      f.process_id,
+      (f.process_id, f.thread_id),
       f.swap_chain,
       f.start_qpc,
       f.runtime,
@@ -292,7 +296,8 @@ impl From<FrameSample> for FrameTuple {
 impl From<FrameTuple> for FrameSample {
   fn from(f: FrameTuple) -> Self {
     Self {
-      process_id: f.0,
+      process_id: f.0.0,
+      thread_id: f.0.1,
       swap_chain: f.1,
       start_qpc: f.2,
       runtime: f.3,
@@ -338,7 +343,8 @@ pub struct FrameBatch {
   /// their swap chain ended. Rows are missing or repeated there, which the loss
   /// counters do not always report.
   pub breaks: Vec<usize>,
-  /// Frames already recorded that did not fit this reply.
+  /// Frames that can be read now and did not fit this reply. The newest ones are
+  /// not counted while their thread is not known yet.
   pub remaining: usize,
   /// `None` while the loss is unknown, which is not the same as no loss.
   pub loss: Option<FrameLoss>,
@@ -728,6 +734,7 @@ mod tests {
     let widest = Some(-1.234_567_9e-30_f32);
     let frame = FrameSample {
       process_id: u32::MAX,
+      thread_id: Some(u32::MAX),
       swap_chain: u64::MAX,
       start_qpc: i64::MIN,
       runtime: GraphicsRuntime::Other,

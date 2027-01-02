@@ -12,6 +12,7 @@ use super::session::{EtwLoss, TraceSession};
 use super::target::Verdict;
 use super::{Failure, SharedSelector};
 use crate::sensor_service::frame_rows::{Line, OutputReader};
+use crate::sensor_service::present_calls::PresentCalls;
 use crate::sensor_service::protocol::*;
 use crate::utils::sync::lock_unpoisoned;
 
@@ -59,19 +60,38 @@ impl Shared {
       self.unread += 1;
       return;
     }
-    let ticks = |seconds: f64| (seconds * self.qpc_frequency as f64).round() as i64;
-    let end = frame
-      .frame_ms
-      .map(|ms| frame.start_qpc + ticks(f64::from(ms) / 1e3));
+    let end = self.row_end(&frame);
+    let tolerance = self.ticks(ROW_JOIN_TOLERANCE.as_secs_f64()) as u64;
     let previous = self
       .row_ends
       .insert((frame.process_id, frame.swap_chain), end);
-    let is_break = previous.is_some_and(|end| {
-      end.is_none_or(|end| {
-        frame.start_qpc.abs_diff(end) > ticks(ROW_JOIN_TOLERANCE.as_secs_f64()) as u64
-      })
-    });
+    let is_break = previous
+      .is_some_and(|end| end.is_none_or(|end| frame.start_qpc.abs_diff(end) > tolerance));
     self.frames.push_back((frame, is_break));
+  }
+
+  fn ticks(&self, seconds: f64) -> i64 {
+    (seconds * self.qpc_frequency as f64).round() as i64
+  }
+
+  fn row_end(&self, frame: &FrameSample) -> Option<i64> {
+    let length = self.ticks(f64::from(frame.frame_ms?) / 1e3);
+    Some(frame.start_qpc.saturating_add(length))
+  }
+
+  /// How many rows can be handed over. While the capture runs, a row waits for
+  /// the `Present` call that it ended with.
+  fn ready(&self, state: CaptureState, calls: Option<&PresentCalls>) -> usize {
+    match calls {
+      Some(calls) if state == CaptureState::Recording => self
+        .frames
+        .iter()
+        .take_while(|(frame, _)| {
+          calls.has_reached(self.row_end(frame).unwrap_or(frame.start_qpc))
+        })
+        .count(),
+      _ => self.frames.len(),
+    }
   }
 
   fn loss(&self) -> Option<FrameLoss> {
@@ -89,9 +109,22 @@ impl Shared {
     })
   }
 
-  pub(super) fn batch(&mut self, state: CaptureState) -> FrameBatch {
-    let count = self.frames.len().min(MAX_BATCH_FRAMES);
-    let (frames, is_break): (Vec<_>, Vec<_>) = self.frames.drain(..count).unzip();
+  /// Takes the next frames, with their threads when `calls` were recorded too.
+  pub(super) fn batch(
+    &mut self,
+    state: CaptureState,
+    calls: Option<&PresentCalls>,
+  ) -> FrameBatch {
+    let ready = self.ready(state, calls);
+    let count = ready.min(MAX_BATCH_FRAMES);
+    let (mut frames, is_break): (Vec<_>, Vec<_>) = self.frames.drain(..count).unzip();
+    if let Some(calls) = calls {
+      for frame in &mut frames {
+        frame.thread_id = self
+          .row_end(frame)
+          .and_then(|end| calls.thread(frame.process_id, frame.swap_chain, end));
+      }
+    }
     let breaks = is_break
       .iter()
       .enumerate()
@@ -102,7 +135,7 @@ impl Shared {
       qpc_frequency: self.qpc_frequency,
       frames,
       breaks,
-      remaining: self.frames.len(),
+      remaining: ready - count,
       loss: self.loss(),
       unidentified_rows: self.unidentified,
       malformed_rows: self.malformed,
@@ -207,10 +240,12 @@ fn read_rows(mut output: File, selector: &SharedSelector, shared: &Mutex<Shared>
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::sensor_service::present_calls::{PresentEvent, PresentEventKind};
 
   fn frame(start_qpc: i64) -> FrameSample {
     FrameSample {
       process_id: 1,
+      thread_id: None,
       swap_chain: 1,
       start_qpc,
       runtime: GraphicsRuntime::Dxgi,
@@ -243,7 +278,7 @@ mod tests {
 
     let mut read = Vec::new();
     loop {
-      let batch = shared.batch(CaptureState::Recording);
+      let batch = shared.batch(CaptureState::Recording, None);
       assert_eq!(batch.loss.unwrap().unread_frames, 3);
       read.extend(batch.frames.iter().map(|f| f.start_qpc));
       if batch.remaining == 0 {
@@ -268,7 +303,7 @@ mod tests {
     for row in rows {
       shared.push(*row);
     }
-    shared.batch(CaptureState::Recording).breaks
+    shared.batch(CaptureState::Recording, None).breaks
   }
 
   #[test]
@@ -322,10 +357,10 @@ mod tests {
       shared.push(row(1, start * 100_000, 10.0));
     }
     assert_eq!(
-      shared.batch(CaptureState::Recording).breaks,
+      shared.batch(CaptureState::Recording, None).breaks,
       Vec::<usize>::new()
     );
-    assert_eq!(shared.batch(CaptureState::Recording).breaks, [2]);
+    assert_eq!(shared.batch(CaptureState::Recording, None).breaks, [2]);
   }
 
   #[test]
@@ -334,23 +369,61 @@ mod tests {
     for i in 0..MAX_QUEUED_FRAMES as i64 + 1 {
       shared.push(row(1, i * 100_000, 10.0));
     }
-    while shared.batch(CaptureState::Recording).remaining > 0 {}
+    while shared.batch(CaptureState::Recording, None).remaining > 0 {}
     shared.push(row(1, (MAX_QUEUED_FRAMES as i64 + 1) * 100_000, 10.0));
-    assert_eq!(shared.batch(CaptureState::Recording).breaks, [0]);
+    assert_eq!(shared.batch(CaptureState::Recording, None).breaks, [0]);
+  }
+
+  #[test]
+  fn a_row_waits_for_its_thread_until_the_capture_has_ended() {
+    let present = |calls: &mut PresentCalls, time, kind| {
+      calls.add(PresentEvent {
+        time,
+        process: 1,
+        thread: 7,
+        kind,
+      });
+    };
+    let mut calls = PresentCalls::new(10_000_000);
+    let mut shared = Shared::new(10_000_000);
+    for i in 0..3 {
+      shared.push(row(1, i * 100_000, 10.0));
+    }
+    present(
+      &mut calls,
+      90_000,
+      PresentEventKind::Start { swap_chain: 1 },
+    );
+    present(&mut calls, 100_010, PresentEventKind::End);
+
+    let batch = shared.batch(CaptureState::Recording, Some(&calls));
+    assert_eq!((batch.frames.len(), batch.remaining), (0, 0));
+
+    // The second row had no call, and the third one may still get one.
+    calls.reach(250_000);
+    let batch = shared.batch(CaptureState::Recording, Some(&calls));
+    let threads = batch.frames.iter().map(|f| f.thread_id);
+    assert_eq!(threads.collect::<Vec<_>>(), [Some(7), None]);
+    assert_eq!(batch.remaining, 0);
+
+    let ended = CaptureState::Ended(CaptureEnd::Stopped);
+    let batch = shared.batch(ended, Some(&calls));
+    assert_eq!(batch.frames.len(), 1);
+    assert_eq!(batch.frames[0].thread_id, None);
   }
 
   #[test]
   fn loss_is_unknown_until_both_sources_reported_it() {
     let mut shared = Shared::new(10_000_000);
-    assert_eq!(shared.batch(CaptureState::Recording).loss, None);
+    assert_eq!(shared.batch(CaptureState::Recording, None).loss, None);
     shared.etw = Some(EtwLoss {
       events: 2,
       buffers: 1,
     });
-    assert_eq!(shared.batch(CaptureState::Recording).loss, None);
+    assert_eq!(shared.batch(CaptureState::Recording, None).loss, None);
     shared.overflowed = Some((4, Instant::now()));
     assert_eq!(
-      shared.batch(CaptureState::Recording).loss,
+      shared.batch(CaptureState::Recording, None).loss,
       Some(FrameLoss {
         etw_events: 2,
         etw_buffers: 1,

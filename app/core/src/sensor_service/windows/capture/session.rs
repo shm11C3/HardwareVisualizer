@@ -1,12 +1,15 @@
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS};
 use windows::Win32::System::Diagnostics::Etw::{
-  CONTROLTRACE_HANDLE, ControlTraceW, EVENT_TRACE_CONTROL, EVENT_TRACE_CONTROL_QUERY,
-  EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_FLAG_CSWITCH, EVENT_TRACE_FLAG_DISK_IO,
-  EVENT_TRACE_FLAG_DISPATCHER, EVENT_TRACE_FLAG_MEMORY_HARD_FAULTS,
-  EVENT_TRACE_FLAG_THREAD, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE,
-  EVENT_TRACE_SYSTEM_LOGGER_MODE, StartTraceW, WNODE_FLAG_TRACED_GUID,
+  CONTROLTRACE_HANDLE, ControlTraceW, ENABLE_TRACE_PARAMETERS,
+  ENABLE_TRACE_PARAMETERS_VERSION_2, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+  EVENT_FILTER_DESCRIPTOR, EVENT_FILTER_TYPE_EVENT_ID, EVENT_TRACE_CONTROL,
+  EVENT_TRACE_CONTROL_QUERY, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_FLAG_CSWITCH,
+  EVENT_TRACE_FLAG_DISK_IO, EVENT_TRACE_FLAG_DISPATCHER,
+  EVENT_TRACE_FLAG_MEMORY_HARD_FAULTS, EVENT_TRACE_FLAG_THREAD, EVENT_TRACE_PROPERTIES,
+  EVENT_TRACE_REAL_TIME_MODE, EVENT_TRACE_SYSTEM_LOGGER_MODE, EnableTraceEx2,
+  StartTraceW, WNODE_FLAG_TRACED_GUID,
 };
-use windows::core::PCWSTR;
+use windows::core::{GUID, PCWSTR};
 
 use super::Failure;
 use crate::sensor_service::protocol::CaptureRefusal;
@@ -18,6 +21,15 @@ const MAX_BUFFERS: u32 = 512;
 /// How late the events of a quiet processor can arrive.
 const FLUSH_SECONDS: u32 = 1;
 const PERFORMANCE_COUNTER_CLOCK: u32 = 1;
+
+/// Microsoft-Windows-DXGI.
+pub(super) const DXGI: GUID = GUID::from_u128(0xca11c036_0102_4a2d_a6ad_f03cfed5d3c9);
+pub(super) const PRESENT_START: u16 = 42;
+pub(super) const PRESENT_STOP: u16 = 43;
+pub(super) const PRESENT_MULTIPLANE_START: u16 = 55;
+pub(super) const PRESENT_MULTIPLANE_STOP: u16 = 56;
+/// The keyword of these events.
+const PRESENT_KEYWORD: u64 = 2;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct EtwLoss {
@@ -37,7 +49,7 @@ impl TraceSession {
   }
 
   /// Starts the session with the scheduler and read events of every process.
-  pub(super) fn start_scheduler_events(&self) -> Result<(), Failure> {
+  pub(super) fn start_scheduler_events(&self) -> Result<CONTROLTRACE_HANDLE, Failure> {
     let (name, mut properties) = properties(self.0);
     let trace = &mut properties.trace;
     trace.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
@@ -62,13 +74,55 @@ impl TraceSession {
       )
     };
     match result {
-      ERROR_SUCCESS => Ok(()),
+      ERROR_SUCCESS => Ok(handle),
       ERROR_ACCESS_DENIED => Err((CaptureRefusal::SessionDenied, "Access denied".into())),
       error => Err((
         CaptureRefusal::RecorderFailed,
         format!("The trace session did not start: {}", error.0),
       )),
     }
+  }
+
+  /// Adds the `Present` calls of every process to a started session.
+  pub(super) fn add_present_events(handle: CONTROLTRACE_HANDLE) -> Result<(), Failure> {
+    // An EVENT_FILTER_EVENT_ID: whether to include the events, their number, and
+    // their IDs.
+    let events = [
+      1u16,
+      4,
+      PRESENT_START,
+      PRESENT_STOP,
+      PRESENT_MULTIPLANE_START,
+      PRESENT_MULTIPLANE_STOP,
+    ];
+    let mut filter = EVENT_FILTER_DESCRIPTOR {
+      Ptr: events.as_ptr() as u64,
+      Size: size_of_val(&events) as u32,
+      Type: EVENT_FILTER_TYPE_EVENT_ID,
+    };
+    let parameters = ENABLE_TRACE_PARAMETERS {
+      Version: ENABLE_TRACE_PARAMETERS_VERSION_2,
+      EnableFilterDesc: &raw mut filter,
+      FilterDescCount: 1,
+      ..Default::default()
+    };
+    let result = unsafe {
+      EnableTraceEx2(
+        handle,
+        &DXGI,
+        EVENT_CONTROL_CODE_ENABLE_PROVIDER.0,
+        0,
+        PRESENT_KEYWORD,
+        0,
+        0,
+        Some(&parameters),
+      )
+    };
+    if result != ERROR_SUCCESS {
+      let reason = format!("The Present events were not enabled: {}", result.0);
+      return Err((CaptureRefusal::RecorderFailed, reason));
+    }
+    Ok(())
   }
 
   /// The loss so far, or `None` when there is no session.

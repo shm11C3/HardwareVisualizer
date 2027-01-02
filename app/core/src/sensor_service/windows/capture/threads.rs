@@ -21,9 +21,12 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::PWSTR;
 
-use super::session::{EtwLoss, TraceSession};
+use super::session::{self, EtwLoss, TraceSession};
 use super::target::{Selector, Verdict};
 use super::{Failure, SharedSelector};
+use crate::sensor_service::present_calls::{
+  PresentCalls, PresentEvent, PresentEventKind,
+};
 use crate::sensor_service::protocol::*;
 use crate::sensor_service::thread_history::{Event, EventKind, ReadKind, ThreadHistory};
 use crate::utils::sync::lock_unpoisoned;
@@ -102,29 +105,38 @@ pub(super) struct Recording {
 }
 
 impl Recording {
+  /// Also records the `Present` calls of the target into `calls`.
   pub(super) fn start(
     shared: &Arc<Mutex<Shared>>,
+    calls: Option<&Arc<Mutex<PresentCalls>>>,
     selector: &SharedSelector,
   ) -> Result<Self, Failure> {
     let failed =
       |error: std::io::Error| (CaptureRefusal::RecorderFailed, error.to_string());
     let session = TraceSession::claim(SESSION_NAME);
-    session.start_scheduler_events()?;
-    let (blocks, received) = mpsc::sync_channel::<Vec<Event>>(MAX_QUEUED_BLOCKS);
+    let trace = session.start_scheduler_events()?;
+    if calls.is_some() {
+      TraceSession::add_present_events(trace)?;
+    }
+    let (blocks, received) = mpsc::sync_channel::<Block>(MAX_QUEUED_BLOCKS);
 
     let (reduced, selector) = (Arc::clone(shared), Arc::clone(selector));
+    let calls = calls.map(Arc::clone);
     let reduce = thread::Builder::new()
       .name("capture-reduce".into())
       .spawn(move || {
         for block in received {
           let mut selector = lock_unpoisoned(&selector);
-          add(&mut lock_unpoisoned(&reduced), &mut selector, &block);
+          add(&mut lock_unpoisoned(&reduced), &mut selector, &block.events);
+          if let Some(calls) = &calls {
+            add_presents(&mut lock_unpoisoned(calls), &mut selector, &block);
+          }
         }
       })
       .map_err(failed)?;
 
     let receiver = Receiver {
-      block: Vec::with_capacity(BLOCK_EVENTS),
+      block: Block::new(),
       blocks: Some(blocks),
       dropped: Arc::clone(&lock_unpoisoned(shared).dropped),
     };
@@ -180,16 +192,56 @@ fn add(shared: &mut Shared, selector: &mut Selector, events: &[Event]) {
   }
 }
 
+fn add_presents(calls: &mut PresentCalls, selector: &mut Selector, block: &Block) {
+  for event in &block.presents {
+    if selector.check(event.process, event.time) == Verdict::Target {
+      calls.add(*event);
+    }
+  }
+  if let Some(event) = block.events.last() {
+    calls.reach(event.time);
+  }
+}
+
+/// Events in the order in which Windows delivered them.
+struct Block {
+  events: Vec<Event>,
+  /// Apart from the others, because they are rare and larger.
+  presents: Vec<PresentEvent>,
+}
+
+impl Block {
+  fn new() -> Self {
+    Self {
+      events: Vec::with_capacity(BLOCK_EVENTS),
+      presents: Vec::new(),
+    }
+  }
+
+  fn len(&self) -> usize {
+    self.events.len() + self.presents.len()
+  }
+}
+
 struct Receiver {
-  block: Vec<Event>,
+  block: Block,
   /// `None` after the queue was full once.
-  blocks: Option<mpsc::SyncSender<Vec<Event>>>,
+  blocks: Option<mpsc::SyncSender<Block>>,
   dropped: Arc<AtomicU64>,
 }
 
 impl Receiver {
   fn push(&mut self, event: Event) {
-    self.block.push(event);
+    self.block.events.push(event);
+    self.flush_if_full();
+  }
+
+  fn push_present(&mut self, event: PresentEvent) {
+    self.block.presents.push(event);
+    self.flush_if_full();
+  }
+
+  fn flush_if_full(&mut self) {
     if self.block.len() >= BLOCK_EVENTS {
       self.flush();
     }
@@ -197,10 +249,10 @@ impl Receiver {
 
   /// Never waits. A wait here would make Windows lose events of every kind.
   fn flush(&mut self) {
-    if self.block.is_empty() {
+    if self.block.len() == 0 {
       return;
     }
-    let block = mem::replace(&mut self.block, Vec::with_capacity(BLOCK_EVENTS));
+    let block = mem::replace(&mut self.block, Block::new());
     let events = block.len() as u64;
     let blocks = self.blocks.take();
     if blocks.as_ref().is_some_and(|b| b.try_send(block).is_ok()) {
@@ -261,7 +313,17 @@ unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
     let header = &record.EventHeader;
     let cpu = record.BufferContext.Anonymous.ProcessorIndex;
     let provider = header.ProviderId.data1;
-    if let Some(kind) = decode(provider, header.EventDescriptor.Opcode, cpu, data) {
+    if provider == session::DXGI.data1 {
+      if let Some(kind) = decode_present(header.EventDescriptor.Id, data) {
+        receiver(record.UserContext).push_present(PresentEvent {
+          time: header.TimeStamp,
+          process: header.ProcessId,
+          thread: header.ThreadId,
+          kind,
+        });
+      }
+    } else if let Some(kind) = decode(provider, header.EventDescriptor.Opcode, cpu, data)
+    {
       receiver(record.UserContext).push(Event {
         time: header.TimeStamp,
         kind,
@@ -321,6 +383,17 @@ fn decode(provider: u32, opcode: u8, cpu: u16, data: &[u8]) -> Option<EventKind>
       thread: number(32)?,
       kind: ReadKind::Page,
     },
+    _ => return None,
+  })
+}
+
+fn decode_present(id: u16, data: &[u8]) -> Option<PresentEventKind> {
+  Some(match id {
+    session::PRESENT_START | session::PRESENT_MULTIPLANE_START => {
+      let swap_chain = data.first_chunk().copied().map(u64::from_le_bytes)?;
+      PresentEventKind::Start { swap_chain }
+    }
+    session::PRESENT_STOP | session::PRESENT_MULTIPLANE_STOP => PresentEventKind::End,
     _ => return None,
   })
 }
@@ -416,7 +489,7 @@ mod tests {
       ..Shared::new(1)
     };
     let mut receiver = Receiver {
-      block: Vec::new(),
+      block: Block::new(),
       blocks: Some(blocks),
       dropped: Arc::clone(&shared.dropped),
     };
@@ -427,17 +500,68 @@ mod tests {
       receiver.flush();
     };
     push(BLOCK_EVENTS as i64 * 2);
-    assert_eq!(received.try_recv().unwrap().len(), BLOCK_EVENTS);
+    assert_eq!(received.try_recv().ok().unwrap().len(), BLOCK_EVENTS);
     // There is room again, but a lost event may have been a new owner.
     push(3);
 
     // This also ends the thread that reduces the events, and so the recording.
     assert_eq!(
-      received.try_recv().unwrap_err(),
+      received.try_recv().err().unwrap(),
       mpsc::TryRecvError::Disconnected
     );
     let loss = shared.report(CaptureState::Recording).loss.unwrap();
     assert_eq!(loss.dropped_events, BLOCK_EVENTS as u64 + 3);
+  }
+
+  #[test]
+  fn the_swap_chain_is_read_from_the_start_of_a_present_call() {
+    // The first event of a probe on Windows 11 build 26300 had 24 bytes, and the
+    // first eight were the swap chain that PresentMon reported.
+    let mut data = vec![0; 24];
+    data[..8].copy_from_slice(&0x213_C3FE_9650_u64.to_le_bytes());
+    for id in [42, 55] {
+      assert_eq!(
+        decode_present(id, &data),
+        Some(PresentEventKind::Start {
+          swap_chain: 0x213_C3FE_9650
+        })
+      );
+      assert_eq!(decode_present(id, &data[..7]), None);
+    }
+    for id in [43, 56] {
+      assert_eq!(decode_present(id, &data[..4]), Some(PresentEventKind::End));
+    }
+    assert_eq!(decode_present(44, &data), None);
+  }
+
+  #[test]
+  fn only_present_calls_of_the_callers_program_are_kept() {
+    let own = std::env::current_exe().unwrap();
+    let own = own.file_name().unwrap().to_str().unwrap().to_string();
+    let process = std::process::id();
+    let now = target::qpc();
+    let present = |time, kind| PresentEvent {
+      time,
+      process,
+      thread: 7,
+      kind,
+    };
+
+    for (executable, thread) in [(own.as_str(), Some(7)), ("other.exe", None)] {
+      let caller = current_process_identity().unwrap();
+      let mut selector = Selector::new(caller, executable);
+      let mut calls = PresentCalls::new(qpc_frequency());
+      let block = Block {
+        events: vec![event(now + qpc_frequency(), run(0, 1, 2))],
+        presents: vec![
+          present(now, PresentEventKind::Start { swap_chain: 5 }),
+          present(now + 10, PresentEventKind::End),
+        ],
+      };
+      add_presents(&mut calls, &mut selector, &block);
+      assert!(calls.has_reached(now + 10));
+      assert_eq!(calls.thread(process, 5, now + 10), thread);
+    }
   }
 
   #[test]
