@@ -402,11 +402,11 @@ no share of blame between devices, and no advice to buy hardware.
 - Running, ready and waiting intervals of the render thread and of the threads
   that wake it. In [controlled loads](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113475032),
   these separated every CPU-side cause except CPU work and a cap that busy-waits
-- How the render thread was found. PresentMon does not report it. The thread that
-  runs both at the start of each frame and at its `Present` call was the right one
-  in those loads. Look at the whole recording, because a second thread can match for a
-  while. When two threads match every frame, the render thread is unknown. This
-  happened in one of five recordings of a real game
+- The render thread. For DXGI it is the thread that
+  [called `Present`](#windows-capture-proposed). Otherwise it is unknown for now. A guess from
+  the threads that run both at the start of each frame and at its `Present` call was right in
+  those loads, but two threads matched every frame in one of five recordings of a real game.
+  A guessed thread therefore supports no hypothesis
 - GPU running time of each process, from the Windows `GPU Engine` counters. They
   [separate programs that share the GPU](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113256238),
   but only over about 100 ms. One slow frame cannot be matched to another
@@ -733,8 +733,13 @@ The Cinebench GPU test was measured with a
 
 These details implement
 [ADR 0036](../adr/0036-performance-capture-in-the-sensor-service.md), which owns
-the decisions. Nothing here is implemented. The measurements behind them are in
+the decisions. The measurements behind them are in
 [#3215](https://github.com/shm11C3/HardwareVisualizer/issues/3215).
+
+| Part                                    | State                                                                                                                                                                                                                                |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Recording threads                       | Merged ([#3604](https://github.com/shm11C3/HardwareVisualizer/pull/3604), [#3610](https://github.com/shm11C3/HardwareVisualizer/pull/3610), [#3623](https://github.com/shm11C3/HardwareVisualizer/pull/3623)). No screen uses it yet |
+| Recording frames, the presenting thread | Designed here. A prototype recorded frames in the service. The presenting thread was recorded only by a separate test tool                                                                                                           |
 
 **One capture for frames and threads**
 
@@ -748,15 +753,42 @@ the decisions. Nothing here is implemented. The measurements behind them are in
 
 **Running PresentMon**
 
-- The service checks the pinned executable's hash, then starts it from the
-  protected application directory with a LocalService token from which every
-  unneeded privilege is removed. Ordinary users cannot write to that directory,
+- PresentMon stays the source of frames. In
+  [Cities: Skylines II](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8276210935) it had no clear cost of its own, so
+  replacing it would save nothing that we can measure.
+- The MSI installs the console executable of one pinned version, now 2.6.1, next to the
+  service, with its MIT license text. The build downloads it from PresentMon's release and
+  stops when the hash differs. The service and the build read the expected hash from the same
+  file. Intel has signed the executable, and we do not sign it again, because that would
+  change the hash.
+- The service checks the hash, and holds the file open until the process has started. It
+  starts it from the protected application directory with a LocalService token from which
+  every unneeded privilege is removed. Ordinary users cannot write to that directory,
   so they cannot swap the file between the check and the start.
-- PresentMon is in a job object from the start, so it ends with the service. It
-  inherits only its output pipes.
-- The service stops it by stopping its trace session by name. A trace session
+- PresentMon is in a job object from the start, so it ends with the service. The job
+  allows one process. It inherits only its output pipes.
+- **Options are fixed in the service.** Input events are off, because no goal uses them.
+  GPU and display events stay on: the rules need GPU busy time, and dropped frames are only
+  visible with display events.
+- A capture has started when PresentMon's trace session exists. If it does not within 5
+  seconds, the request is refused, and the reason says whether Windows denied the session,
+  the executable is missing or is not the pinned one, or the start failed.
+- The service stops it by stopping its trace session by name. PresentMon then writes its
+  last rows and exits. After 3 seconds, the service ends it. A trace session
   can outlive both processes, so on start the service removes one left under its
   own fixed name.
+
+**Reading PresentMon's output**
+
+- Every program that draws puts text into this output, because a row starts with the
+  unquoted name of its executable. The name can contain commas, so columns are counted
+  from the end of the row. A row has a maximum length.
+- The header decides where the columns are. If a needed column is missing or appears
+  twice, the capture ends as failed. A row that cannot be read is dropped and counted.
+- PresentMon writes zero, not "NA", when it saw no GPU work. The service returns that as
+  missing.
+- PresentMon can print its loss in the middle of a row. The reader puts the row together
+  again.
 
 **Selecting the target**
 
@@ -774,10 +806,62 @@ the decisions. Nothing here is implemented. The measurements behind them are in
   Its rows are discarded and counted, never attributed by name.
 - An executable name in a request must be a plain file name.
 
+**Finding the presenting thread**
+
+- The rules start at the thread that presents a frame, and PresentMon does not report it.
+  Guessing it from which threads ran left
+  [two candidates](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8275524303) in a real game.
+- The service therefore records the start and the end of each DXGI `Present` call. The
+  event itself names the thread, the process and the swap chain. A test tool named the
+  thread of [all 15,409 calls](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8276210935) this way in that game.
+- **These events go into the trace session of the threads**, not into a third one. One session
+  has one order of events, one loss count and one end. They are about 400 per second,
+  next to about 100,000 thread switches, and need no filter. This is the first thing to try in
+  the implementation. If Windows does not deliver both kinds in one session, they get their
+  own.
+- They are recorded only when a request asks for frames and threads. One without the other
+  has no use for them.
+- The service matches a row with the call that ended when the row ends, for the same process
+  and swap chain, and returns the thread with the frame. A row is held back until the thread
+  history has reached its end, because either of the two can arrive first. When the
+  capture has ended, no more events follow, so the rows still held are returned. One without
+  a match has an unknown thread.
+- **Without exactly one match, the thread is unknown.** The service does not choose the
+  nearest one. How far the two times can differ is measured first, in a real game.
+- These events exist only for programs that present through DXGI, such as Direct3D 11 and 12.
+  For Direct3D 9, OpenGL and Vulkan, the thread stays unknown for now. Frame times and GPU
+  work are still reported there. The CPU work, processor and storage hypotheses need this
+  thread, so they cannot be supported. As [without scheduler evidence](#hypotheses), they are
+  contradicted when the GPU was clearly not free, and undecided otherwise.
+- With frame generation, the thread that presents may belong to the graphics driver and not
+  be the one that the game waits in. This has not been tested, so the thread counts as unknown
+  when generated frames cannot be told apart.
+
+**Handing over frames**
+
+- The application reads frames in replies of at most 250, which fits the size limit of the
+  pipe. Each frame is returned once, in order. What was not read yet is kept for at most
+  16,384 frames, and a frame that does not fit counts as loss.
+- A reply also contains the state of the capture, the loss, the breaks between rows, and how
+  many rows could not be read or assigned to a program.
+- After the end of a capture, the remaining frames can still be read until the connection
+  closes.
+- **Not every frame can be explained.** A connection carries about four requests per second,
+  and one request explains at most 50 intervals. Reading frames comes first, because unread
+  ones are lost in the end. The application reads until no frame remains, and uses the
+  other requests for questions. Up to 250 fps, one read per second is enough, and about 150
+  frames per second can be explained. At 500 fps it is about 100, and near 1,000 fps none.
+  A question cannot wait for long, because the history is gone after about 10 seconds.
+- The application therefore asks about the slow frames and about as many ordinary ones, each
+  spread evenly over time. When there are too many slow frames, it asks about an even
+  selection of them too. It never selects by the result, and the answer says how many frames
+  were explained.
+
 **Recording threads**
 
 A [prototype](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272518411) of this part ran in a temporary
-service on one PC and explained 79 of 80 imposed delays as expected.
+service on one PC and explained 79 of 80 imposed delays as expected. The merged code
+[passed a shorter test](https://github.com/shm11C3/HardwareVisualizer/pull/3623#issuecomment-8282021775) in a real service.
 
 - The service reads the scheduler, drive read and page read events itself, in its own
   trace session. PresentMon is not involved.
@@ -790,19 +874,18 @@ service on one PC and explained 79 of 80 imposed delays as expected.
     also says how often those threads paused themselves and, for ready parts, how much
     processor time other programs used.
   - Which threads of the target were active in an interval.
-  - Which threads of the target were running at given times. The application needs this to
-    [find the render thread](#evidence-that-a-run-must-keep), which can stay unknown.
 - **The answer contains facts only.** Several possible reasons, the certainty level and
   the wording belong to the application.
-- A question contains times and, when it is about one thread, that thread. Nothing else
-  can be asked for. Time that the history does not
+- A question contains at most 50 intervals and, when it is about one thread, that thread.
+  Nothing else can be asked for. Time that the history does not
   cover is answered as "not recorded", never as waiting.
 - Only threads of the target are explained. Another program appears in an answer only when
   the target waited for it, or when it used the processors while the target was ready.
-- Another program is named if it has the same user and Windows session as the caller. All
-  others are one total without a name.
-- The prototype does not name other programs yet, and does not return the processor time
-  that they used.
+- Another program is identified if it has the same user and Windows session as the caller. All
+  others are one total. The service returns the process ID, and the application finds the name.
+- **When the service cannot keep up with the events, the recording ends.** A lost event may have
+  given a thread ID to another program, so nothing after it would be reliable. The answers
+  up to then stay valid.
 - Events arrive up to about a second late. Questions therefore follow the frames or the
   delay by a second or two, while the recording runs. The application keeps the
   answers, because the service cannot give them again later.
@@ -883,14 +966,45 @@ They are not limits that the product promises.
 | Memory of Windows for the trace buffers of the thread session                                          | Configured for 32 MB, up to 128 MB                                                                           |
 | Lost thread events                                                                                     | None up to about 1.2 million thread switches per second. Cities: Skylines II causes about 0.1 million        |
 
+**Measuring the cost again**
+
+The product code is measured in the service once it records frames and threads together. The
+proposed limit is 2% of the frame time.
+
+- **Conditions:** nothing, nothing again, threads, frames, both. They follow each other in a
+  changing order in every round. The second "nothing" shows how large a difference can be by
+  chance.
+- **Reference:** a small recorder of `Present` calls runs all the time and gives the frame times.
+  The earlier test used a second PresentMon for this, which may have hidden a part of the cost.
+- **Rounds:** about 30. Twelve rounds left an uncertainty of about 1.5% of the frame time. The
+  result has to be clearly below or above 2%.
+- **Scene:** Cities: Skylines II, paused, as before, and one game or benchmark with a much higher
+  frame rate.
+- **Starts under full load:** at least 30, with the time of each step, to find the one that
+  did not start within 10 seconds.
+- If the cost stays above the limit, the maintainer decides from the result. Runs that are
+  compared with each other carry the same cost, but a single run shows a frame rate that is
+  too low by it.
+
+**Order of work**
+
+1. Read PresentMon's output. No process is started yet.
+2. Run PresentMon, and install it with the MSI.
+3. Frames in a capture: the request, the replies and the client.
+4. The presenting thread.
+5. Test in a real service, then measure the cost.
+
 **Open questions for capture**
 
-- How to lower the cost of recording. In Cities: Skylines II it was above the proposed limit of 2%,
-  and recording frames cost more than recording threads
+- How to lower the cost of recording, if the new measurement confirms it. In Cities: Skylines
+  II it was 4.9%, and recording frames cost more than recording threads
 - What recording costs while a game's simulation runs. Its frame times varied too much to
   measure it
 - How to start a recording when no processor is free. One of 25 recordings did not start within
   10 seconds
+- How to find the thread to start from in games that use Direct3D 9, OpenGL or Vulkan, and how
+  many of the supported games need it
+- How much memory PresentMon needs, and which limit its job object should set
 - What else uses memory in the service under an extreme load. The history alone explains
   only a part of the 494 MB in the table
 - Whether smaller trace buffers are enough
