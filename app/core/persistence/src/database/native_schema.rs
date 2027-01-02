@@ -12,7 +12,7 @@ use super::native_database::{
   NativeIdentity, NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 15;
+pub const NATIVE_SCHEMA_VERSION: u32 = 16;
 
 /// The tables of the version 1 baseline, ordered so a table is created after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -77,6 +77,11 @@ const IDENTITIES: &[NativeIdentity] = &[
     column: "id",
     mode: NativeIdentityMode::NativeOnly,
   },
+  NativeIdentity {
+    table: "run_series",
+    column: "id",
+    mode: NativeIdentityMode::NativeOnly,
+  },
 ];
 
 /// Tables that version 1 did not have (ADR 0030). Each one arrives with its
@@ -99,6 +104,9 @@ const NATIVE_ONLY_TABLES: &[&str] = &[
   "analysis_run_conditions",
   "analysis_run_results",
   "analysis_run_environment",
+  "run_series",
+  "run_series_conditions",
+  "run_series_runs",
 ];
 
 /// Version 2 (#2720): per-process GPU usage beside `PROCESS_STATS`.
@@ -198,6 +206,11 @@ const UPGRADES: &[NativeSchemaUpgrade] = &[
     from: 14,
     to: 15,
     sql: RUN_ENVIRONMENT_SQL,
+  },
+  NativeSchemaUpgrade {
+    from: 15,
+    to: 16,
+    sql: RUN_SERIES_SQL,
   },
 ];
 
@@ -461,6 +474,43 @@ CREATE TABLE analysis_run_environment (
   part VARCHAR NOT NULL,
   value VARCHAR NOT NULL,
   PRIMARY KEY (run_id, part)
+);
+";
+
+/// Version 16 (#3221): planned series of runs.
+///
+/// `goal`, `changed_part` and `condition` are the keys in `crate::analysis_run`.
+/// `planned_at` and `round_planned_at` are UTC text to the millisecond. A condition without
+/// a value does not apply. `place` counts from zero through all rounds and decides the side.
+///
+/// The row of a deleted run stays, so that its series knows that one is missing. A run
+/// belongs to one series at most.
+const RUN_SERIES_SQL: &str = "
+CREATE TABLE run_series (
+  id BIGINT PRIMARY KEY,
+  goal VARCHAR NOT NULL,
+  process_name VARCHAR NOT NULL,
+  changed_part VARCHAR NOT NULL,
+  baseline VARCHAR NOT NULL,
+  changed VARCHAR NOT NULL,
+  result VARCHAR NOT NULL,
+  runs_per_side UINTEGER NOT NULL,
+  rules_version UINTEGER NOT NULL,
+  planned_at VARCHAR NOT NULL,
+  rounds UINTEGER NOT NULL,
+  round_planned_at VARCHAR NOT NULL
+);
+CREATE TABLE run_series_conditions (
+  series_id BIGINT NOT NULL,
+  condition VARCHAR NOT NULL,
+  value VARCHAR,
+  PRIMARY KEY (series_id, condition)
+);
+CREATE TABLE run_series_runs (
+  run_id BIGINT PRIMARY KEY,
+  series_id BIGINT NOT NULL,
+  place UINTEGER NOT NULL,
+  usable BOOLEAN NOT NULL
 );
 ";
 
@@ -813,7 +863,7 @@ mod tests {
 
   #[test]
   fn every_identity_names_a_declared_table() {
-    assert_eq!(IDENTITIES.len(), 8);
+    assert_eq!(IDENTITIES.len(), 9);
     for identity in IDENTITIES {
       assert!(
         TABLES.contains(&identity.table) || NATIVE_ONLY_TABLES.contains(&identity.table),

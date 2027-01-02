@@ -32,6 +32,7 @@ pub mod process_gpu_stats;
 pub mod process_stats;
 pub mod process_usage;
 pub(crate) mod publish;
+pub mod run_series;
 mod runtime;
 mod schema;
 mod selection;

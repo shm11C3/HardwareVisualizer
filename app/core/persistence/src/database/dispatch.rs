@@ -1181,6 +1181,50 @@ pub mod analysis_run {
   }
 }
 
+/// Planned series of runs (#3221). The rules live in [`crate::run_series`].
+pub mod run_series {
+  use super::super::native_database::{NativeCancellation, run_series as native};
+  use super::*;
+  use crate::analysis_run::AnalysisRunId;
+  use crate::run_series::{Series, SeriesId, SeriesPlan, SeriesRejection};
+
+  pub async fn list() -> Result<Vec<Series>, DispatchError> {
+    let database = super::boundary::native().await?;
+    Ok(native::list(&database, NativeCancellation::new()).await?)
+  }
+
+  pub async fn plan(
+    plan: SeriesPlan,
+    planned_at: DateTime<Utc>,
+  ) -> Result<Result<SeriesId, SeriesRejection>, DispatchError> {
+    let database = super::boundary::native().await?;
+    Ok(native::plan(&database, NativeCancellation::new(), plan, planned_at).await?)
+  }
+
+  pub async fn repeat(
+    id: SeriesId,
+    planned_at: DateTime<Utc>,
+  ) -> Result<Result<u32, SeriesRejection>, DispatchError> {
+    let database = super::boundary::native().await?;
+    Ok(native::repeat(&database, NativeCancellation::new(), id, planned_at).await?)
+  }
+
+  pub async fn add_run(
+    id: SeriesId,
+    run: AnalysisRunId,
+  ) -> Result<Result<u32, SeriesRejection>, DispatchError> {
+    let database = super::boundary::native().await?;
+    Ok(native::add_run(&database, NativeCancellation::new(), id, run).await?)
+  }
+
+  pub async fn delete(
+    id: SeriesId,
+  ) -> Result<Result<(), SeriesRejection>, DispatchError> {
+    let database = super::boundary::native().await?;
+    Ok(native::delete(&database, NativeCancellation::new(), id).await?)
+  }
+}
+
 /// Hardware Change records (#2543). The rules live in
 /// [`crate::hardware_change`].
 pub mod hardware_change {
