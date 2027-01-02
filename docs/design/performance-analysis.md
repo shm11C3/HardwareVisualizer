@@ -866,12 +866,16 @@ Rules that follow from this:
   application, the part that changes with its value on both sides, all other conditions and the
   deciding result are the same. So driver A against B is not repeated by driver B against C.
   Text is compared as it was stated, so the application offers the values of earlier series to
-  choose from.
+  choose from. When the user enters another text instead, such as 2560x1440 after 1440p, it
+  shows the earlier values and asks whether the new one really means something else.
+- **A repeated series keeps the sides.** B against A asks the same question as A against B, so
+  the application plans it in the direction of the earlier series.
 - **A series that was stopped halfway is continued**, not replaced by a new one. Until it is
   complete, the values are shown without a verdict, so that nobody stops at a convenient
   moment.
 - **A deleted run leaves its place empty.** The series then lacks a run that was planned, so it can
-  no longer be confirmed.
+  no longer be confirmed. Neither can a later series of the same comparison, because it uses the
+  runs of this one.
 - **Deleting a series keeps its runs** as ordinary saved runs.
 
 **These rules prevent honest mistakes, not deliberate ones.** A user who deletes an undecided
