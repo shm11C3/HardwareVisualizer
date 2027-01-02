@@ -59,15 +59,17 @@ fn compared(
   level: CoolingVerdict,
   verdict: &cooling_verdict::CoolingVerdict,
 ) -> Option<CoolingResult> {
-  let (reading, room) = match verdict.reading {
-    Reading::Idle => (
-      CoolingReading::IdleTemperature,
-      Some(CoolingLimit::RoomTemperatureUnknown),
-    ),
-    Reading::IdleAboveRoom => (CoolingReading::IdleAboveRoom, None),
+  let (reading, limits) = match verdict.reading {
+    Reading::Idle => {
+      let mut limits = vec![CoolingLimit::RoomTemperatureUnknown];
+      if verdict.year_ago.is_none() {
+        limits.push(CoolingLimit::NoRecordsFromAYearAgo);
+      }
+      (CoolingReading::IdleTemperature, limits)
+    }
+    // The room temperature has the season in it.
+    Reading::IdleAboveRoom => (CoolingReading::IdleAboveRoom, Vec::new()),
   };
-  let season = verdict.year_ago.is_none();
-  let season = season.then_some(CoolingLimit::NoRecordsFromAYearAgo);
   Some(CoolingResult::Compared(CoolingComparison {
     verdict: level,
     reading,
@@ -76,7 +78,7 @@ fn compared(
     difference_celsius: rounded(verdict.difference()?.into()),
     year_ago: verdict.year_ago.map(window),
     days_above_baseline: verdict.days,
-    limits: room.into_iter().chain(season).collect(),
+    limits,
   }))
 }
 
@@ -135,13 +137,13 @@ pub mod tests {
     );
 
     let mut large = answer(Level::LargeRise, Reading::IdleAboveRoom);
-    large.verdict.year_ago = large.verdict.baseline;
+    large.verdict.year_ago = None;
     let Ok(CoolingResult::Compared(compared)) = result(&large) else {
       panic!("it is a verdict");
     };
     assert_eq!(compared.verdict, CoolingVerdict::LargeRise);
     assert_eq!(compared.reading, CoolingReading::IdleAboveRoom);
-    assert!(compared.year_ago.is_some() && compared.limits.is_empty());
+    assert_eq!(compared.limits, []);
   }
 
   #[test]

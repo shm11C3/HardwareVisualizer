@@ -88,7 +88,8 @@ pub enum CoolingLimit {
   /// No room temperature was compared, so a warmer room can be the reason for a
   /// rise and a colder one can hide it. A large rise is never reported then.
   RoomTemperatureUnknown,
-  /// There are no records from a year ago, so the season can be the reason.
+  /// Neither a room temperature nor records from a year ago were there to
+  /// compare with, so the season can be the reason.
   NoRecordsFromAYearAgo,
 }
 

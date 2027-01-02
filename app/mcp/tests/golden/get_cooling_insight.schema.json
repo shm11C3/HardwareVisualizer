@@ -71,7 +71,7 @@
                     },
                     {
                       "const": "no_records_from_a_year_ago",
-                      "description": "There are no records from a year ago, so the season can be the reason.",
+                      "description": "Neither a room temperature nor records from a year ago were there to\ncompare with, so the season can be the reason.",
                       "type": "string"
                     }
                   ]
