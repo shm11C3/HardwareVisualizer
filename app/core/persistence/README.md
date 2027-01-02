@@ -54,6 +54,8 @@ app/core/persistence/src/
 ├── process_usage.rs       ← use of each app and its processes over a period
 ├── run_comparison.rs      ← whether the results of Analysis Runs can be compared
 ├── run_series.rs          ← planned series of Analysis Runs, which can confirm a difference
+├── run_verdict.rs         ← whether two sides of a comparison differ
+├── series_verdict.rs      ← what a complete series says, and what keeps it from being confirmed
 ├── storage_health.rs      ← daily Storage Health Record worker
 └── database/              ← dispatch boundary and DuckDB access
     ├── dispatch.rs          opens the database once for every consumer
