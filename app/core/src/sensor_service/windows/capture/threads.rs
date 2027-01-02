@@ -12,8 +12,8 @@ use std::thread::{self, JoinHandle};
 
 use tokio::sync::oneshot;
 use windows::Win32::System::Diagnostics::Etw::{
-  CloseTrace, EVENT_RECORD, EVENT_TRACE_LOGFILEW, OpenTraceW,
-  PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_RAW_TIMESTAMP,
+  CloseTrace, EVENT_HEADER_FLAG_32_BIT_HEADER, EVENT_RECORD, EVENT_TRACE_LOGFILEW,
+  OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_RAW_TIMESTAMP,
   PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, ProcessTrace,
 };
 use windows::Win32::System::Threading::{
@@ -314,7 +314,8 @@ unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
     let cpu = record.BufferContext.Anonymous.ProcessorIndex;
     let provider = header.ProviderId.data1;
     if provider == session::DXGI.data1 {
-      if let Some(kind) = decode_present(header.EventDescriptor.Id, data) {
+      let is_32_bit = u32::from(header.Flags) & EVENT_HEADER_FLAG_32_BIT_HEADER != 0;
+      if let Some(kind) = decode_present(header.EventDescriptor.Id, is_32_bit, data) {
         receiver(record.UserContext).push_present(PresentEvent {
           time: header.TimeStamp,
           process: header.ProcessId,
@@ -387,10 +388,14 @@ fn decode(provider: u32, opcode: u8, cpu: u16, data: &[u8]) -> Option<EventKind>
   })
 }
 
-fn decode_present(id: u16, data: &[u8]) -> Option<PresentEventKind> {
+fn decode_present(id: u16, is_32_bit: bool, data: &[u8]) -> Option<PresentEventKind> {
   Some(match id {
     session::PRESENT_START | session::PRESENT_MULTIPLANE_START => {
-      let swap_chain = data.first_chunk().copied().map(u64::from_le_bytes)?;
+      let swap_chain = if is_32_bit {
+        u32::from_le_bytes(*data.first_chunk()?).into()
+      } else {
+        u64::from_le_bytes(*data.first_chunk()?)
+      };
       PresentEventKind::Start { swap_chain }
     }
     session::PRESENT_STOP | session::PRESENT_MULTIPLANE_STOP => PresentEventKind::End,
@@ -521,17 +526,37 @@ mod tests {
     data[..8].copy_from_slice(&0x213_C3FE_9650_u64.to_le_bytes());
     for id in [42, 55] {
       assert_eq!(
-        decode_present(id, &data),
+        decode_present(id, false, &data),
         Some(PresentEventKind::Start {
           swap_chain: 0x213_C3FE_9650
         })
       );
-      assert_eq!(decode_present(id, &data[..7]), None);
+      assert_eq!(decode_present(id, false, &data[..7]), None);
     }
     for id in [43, 56] {
-      assert_eq!(decode_present(id, &data[..4]), Some(PresentEventKind::End));
+      assert_eq!(
+        decode_present(id, false, &data[..4]),
+        Some(PresentEventKind::End)
+      );
     }
-    assert_eq!(decode_present(44, &data), None);
+    assert_eq!(decode_present(44, false, &data), None);
+  }
+
+  /// Synthetic data. In a 32-bit program the address has 4 bytes, and the flags
+  /// of the call follow it.
+  #[test]
+  fn the_swap_chain_of_a_32_bit_program_is_read_without_the_flags() {
+    const ALLOW_TEARING: u32 = 0x200;
+    let data = data(12, &[(0, 0x8123_4560), (4, ALLOW_TEARING)]);
+    for id in [42, 55] {
+      assert_eq!(
+        decode_present(id, true, &data),
+        Some(PresentEventKind::Start {
+          swap_chain: 0x8123_4560
+        })
+      );
+      assert_eq!(decode_present(id, true, &data[..3]), None);
+    }
   }
 
   #[test]
