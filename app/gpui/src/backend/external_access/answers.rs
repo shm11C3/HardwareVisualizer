@@ -2,7 +2,7 @@
 //! one in Core stays private until somebody adds it.
 
 use std::{
-  collections::HashMap,
+  collections::{HashMap, HashSet},
   sync::Arc,
   time::{Duration, Instant},
 };
@@ -65,6 +65,8 @@ impl Latest {
 const GPU_USE_IS_RECENT: Duration = Duration::from_secs(30);
 
 /// The programs that run now. `gpu` is the last snapshot with their GPU use.
+/// `processes` also has the threads of Linux processes, each with the memory of the
+/// whole process. The snapshot has none, so only what it knows counts.
 pub fn process_usage(
   latest: &Latest,
   gpu: Option<&Latest>,
@@ -80,7 +82,12 @@ pub fn process_usage(
     Some(rounded(percents.fold(0., |sum, percent| sum + percent)))
   };
   let mut by_name: HashMap<String, (u32, f64, f64)> = HashMap::new();
+  let known = latest.snapshot.processes.iter().map(|process| process.pid);
+  let known: HashSet<u32> = known.collect();
   for process in processes {
+    if !known.contains(&process.pid.cast_unsigned()) {
+      continue;
+    }
     let (count, cpu, mebibytes) = by_name.entry(process.name).or_default();
     *count += 1;
     *cpu += f64::from(process.cpu_usage);
@@ -504,6 +511,8 @@ pub mod tests {
         process(1, "browser", 2.),
         process(2, "java", 5.),
         process(3, "browser", 4.5),
+        // A thread.
+        process(4, "browser", 4.5),
       ]
     };
     let mut measured = snapshot();
@@ -514,7 +523,15 @@ pub mod tests {
       covered_seconds: 10.,
     });
     let measured = Latest::new(Arc::new(measured));
-    let latest = Latest::new(Arc::new(snapshot()));
+    let mut running = snapshot();
+    let sample = running.processes[0].clone();
+    running.processes = [1, 2, 3]
+      .map(|pid| ProcessSample {
+        pid,
+        ..sample.clone()
+      })
+      .into();
+    let latest = Latest::new(Arc::new(running));
     let ask = |gpu, order_by| {
       let query = ProcessUsageQuery {
         order_by,
