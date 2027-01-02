@@ -763,8 +763,9 @@ the decisions. The measurements behind them are in
   nearest one. How far the two times can differ is measured first, in a real game.
 - These events exist only for programs that present through DXGI, such as Direct3D 11 and 12.
   For Direct3D 9, OpenGL and Vulkan, the thread stays unknown for now. Frame times and GPU
-  work are still reported there. The CPU work, processor and storage hypotheses stay
-  undecided, because they need this thread.
+  work are still reported there. The CPU work, processor and storage hypotheses need this
+  thread, so they cannot be supported. As [without scheduler evidence](#hypotheses), they are
+  contradicted when the GPU was clearly not free, and undecided otherwise.
 - With frame generation, the thread that presents may belong to the graphics driver and not
   be the one that the game waits in. This has not been tested, so the thread counts as unknown
   when generated frames cannot be told apart.
@@ -779,8 +780,11 @@ the decisions. The measurements behind them are in
 - After the end of a capture, the remaining frames can still be read until the connection
   closes.
 - **Not every frame can be explained.** A connection carries about four requests per second,
-  and one request explains at most 50 intervals. With one of the four used to read frames, about
-  150 frames per second remain, and the history is gone after about 10 seconds.
+  and one request explains at most 50 intervals. Reading frames comes first, because unread
+  ones are lost in the end. The application reads until no frame remains, and uses the
+  other requests for questions. Up to 250 fps, one read per second is enough, and about 150
+  frames per second can be explained. At 500 fps it is about 100, and near 1,000 fps none.
+  A question cannot wait for long, because the history is gone after about 10 seconds.
 - The application therefore asks about the slow frames and about as many ordinary ones, each
   spread evenly over time. When there are too many slow frames, it asks about an even
   selection of them too. It never selects by the result, and the answer says how many frames
