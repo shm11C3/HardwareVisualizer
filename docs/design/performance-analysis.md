@@ -353,12 +353,11 @@ advice to buy hardware.
 - Running, ready and waiting intervals of the render thread and of the threads
   that wake it. In [controlled loads](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113475032),
   these separated every CPU-side cause except CPU work and a cap that busy-waits
-- How the render thread was found. For DXGI it is the thread that
-  [called `Present`](#windows-capture-proposed). Otherwise it can only be guessed: the
-  thread that runs both at the start of each frame and at its `Present` call was the right
-  one in those loads. Look at the whole recording, because a second thread can match for a
-  while. When two threads match every frame, the render thread is unknown. This
-  happened in one of five recordings of a real game
+- The render thread. For DXGI it is the thread that
+  [called `Present`](#windows-capture-proposed). Otherwise it is unknown for now. A guess from
+  the threads that run both at the start of each frame and at its `Present` call was right in
+  those loads, but two threads matched every frame in one of five recordings of a real game.
+  A guessed thread therefore supports no hypothesis
 - GPU running time of each process, from the Windows `GPU Engine` counters. They
   [separate programs that share the GPU](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113256238),
   but only over about 100 ms. One slow frame cannot be matched to another
