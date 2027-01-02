@@ -56,6 +56,26 @@ try {
   $destination = Join-Path $destinationDir 'hardware-visualizer-sensors.exe'
   Copy-Item -LiteralPath $source -Destination $destination -Force
 
+  # The service will start PresentMon only with the hash in this file. So its bytes stay as
+  # released, with the signature of Intel, and it is not signed below.
+  $pin = Get-Content -LiteralPath (Join-Path $repoRoot 'app/core/src/sensor_service/presentmon.sha256') -Raw
+  if ($pin -notmatch '^([0-9a-f]{64})  (PresentMon-([0-9.]+)-x64\.exe)\s*$') {
+    throw 'presentmon.sha256 must name one release of PresentMon'
+  }
+  $expectedHash, $presentMonFile, $presentMonVersion = $Matches[1..3]
+  $presentMon = Join-Path $destinationDir 'PresentMon.exe'
+
+  if (-not (Test-Path -LiteralPath $presentMon) -or (Get-FileHash -LiteralPath $presentMon).Hash -ne $expectedHash) {
+    $download = "$presentMon.download"
+    Invoke-WebRequest -Uri "https://github.com/GameTechDev/PresentMon/releases/download/v$presentMonVersion/$presentMonFile" -OutFile $download -MaximumRetryCount 5 -RetryIntervalSec 6
+    $actualHash = (Get-FileHash -LiteralPath $download).Hash
+    if ($actualHash -ne $expectedHash) {
+      Remove-Item -LiteralPath $download
+      throw "$presentMonFile has the hash $actualHash instead of $expectedHash"
+    }
+    Move-Item -LiteralPath $download -Destination $presentMon -Force
+  }
+
   # Sign the bytes used by both the MSI File and embedded validator before
   # bundling. Signing only the MSI or the app would leave this executable unsigned.
   if ($env:ENABLE_WINDOWS_SIGNING -eq 'true') {

@@ -36,8 +36,12 @@ $component = $service[0][4]
 $owner = Get-MsiRow "SELECT ``KeyPath``, ``Condition`` FROM ``Component`` WHERE ``Component`` = '$component'" 2
 Assert ($owner.Count -eq 1 -and $owner[0][0] -eq 'WindowsSensorServiceExe') "Service must own its executable"
 Assert ($owner[0][1] -match 'ProgramFiles64Folder' -and $owner[0][1] -match 'ProgramFilesFolder' -and $owner[0][1] -match 'NOT') "The component must enforce the protected install location independently of feature selection"
+$presentMonComponent = 'PresentMonComponent'
+$presentMonOwner = Get-MsiRow "SELECT ``KeyPath``, ``Condition`` FROM ``Component`` WHERE ``Component`` = '$presentMonComponent'" 2
+Assert ($presentMonOwner.Count -eq 1 -and $presentMonOwner[0][0] -eq 'PresentMonExe') "PresentMon must have its own component"
+Assert ($presentMonOwner[0][1] -ceq $owner[0][1]) "PresentMon must need the same protected install location as the service"
 $association = Get-MsiRow "SELECT ``Component_`` FROM ``FeatureComponents`` WHERE ``Feature_`` = 'WindowsSensorService'" 1
-Assert ($association.Count -eq 1 -and $association[0][0] -eq $component) "Feature must own exactly its service component"
+Assert ((($association | ForEach-Object { $_[0] } | Sort-Object) -join ',') -eq "$presentMonComponent,$component") "Feature must own exactly the service and PresentMon"
 
 $control = Get-MsiRow 'SELECT `Name`, `Event`, `Wait` FROM `ServiceControl` WHERE `ServiceControl` = ''ControlWindowsSensorService''' 3
 Assert ($control.Count -eq 1 -and $control[0][0] -eq 'HardwareVisualizerSensors') "Service lifecycle missing"
@@ -102,6 +106,7 @@ foreach ($case in @(
   $componentState = $session.ComponentRequestState($component)
   Assert ($featureState -eq 3) "$($case.name): bundled feature must follow the application parent (got $featureState)"
   Assert ($componentState -eq $case.expected) "$($case.name): unexpected requested service component state ($componentState)"
+  Assert ($session.ComponentRequestState($presentMonComponent) -eq $case.expected) "$($case.name): PresentMon must be installed exactly when the service is"
   Write-Output "MSI plan '$($case.name)': service component action $componentState"
   [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($session)
 }
@@ -121,6 +126,8 @@ Assert ($installer.ProductState($product) -eq -1) "MSI product is already instal
 $serviceName = $service[0][0]
 $installDir = Join-Path $env:ProgramFiles 'HardwareVisualizer'
 $serviceExe = Join-Path $installDir 'hardware-visualizer-sensors.exe'
+$presentMonExe = Join-Path $installDir 'PresentMon.exe'
+$presentMonHash = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../core/src/sensor_service/presentmon.sha256') -Raw).Substring(0, 64)
 $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName"
 Assert (-not (Test-Path -LiteralPath $serviceKey)) "An existing sensor service owns the test registration"
 Assert (-not (Test-Path -LiteralPath $installDir)) "MSI recovery test directory already exists"
@@ -144,6 +151,7 @@ function Assert-TestServiceRunning {
   $registration = Get-ItemProperty -LiteralPath $serviceKey
   Assert ($registration.ImagePath.Trim('"') -eq $serviceExe -and $registration.ObjectName -eq 'LocalSystem') "Unexpected recovery test service registration"
   Assert (Test-Path -LiteralPath $serviceExe -PathType Leaf) "Service executable is absent"
+  Assert ((Get-FileHash -LiteralPath $presentMonExe).Hash -eq $presentMonHash) "PresentMon is not the released file"
   (Get-Service -Name $serviceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(15))
 
   # SCM stores SERVICE_FAILURE_ACTIONS as five DWORDs (reset period, two
@@ -196,7 +204,7 @@ try {
   Assert-TestServiceRunning
 
   Stop-TestService
-  Remove-Item -LiteralPath $serviceExe
+  Remove-Item -LiteralPath $serviceExe, $presentMonExe
   Invoke-TestMsi $repair 'missing-executable'
   Assert-TestServiceRunning
 
@@ -213,4 +221,5 @@ finally {
 }
 
 Assert (-not (Test-Path -LiteralPath $serviceKey)) "Uninstall left the test service registered"
+Assert (-not (Test-Path -LiteralPath $presentMonExe)) "Uninstall left PresentMon"
 Write-Output 'SCM recovery restarted a crashed service twice and then left it stopped; standard MSI repair restored stopped, missing-executable and missing-registration cases with the recovery policy.'
