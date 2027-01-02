@@ -411,6 +411,7 @@ mod tests {
         function: 0,
         adapter_luid: Some((0, 2)),
         device_instance_id: Some(instance_id.into()),
+        driver_version: None,
       },
     )]);
     let live = live_adapter_info(adapters, &pnp, identify);

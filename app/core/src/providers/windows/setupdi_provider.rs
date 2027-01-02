@@ -16,7 +16,8 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
   SetupDiGetDeviceRegistryPropertyW,
 };
 use windows::Win32::Devices::Properties::{
-  DEVPROP_MASK_TYPE, DEVPROP_TYPE_UINT64, DEVPROPTYPE,
+  DEVPKEY_Device_DriverVersion, DEVPROP_MASK_TYPE, DEVPROP_TYPE_STRING,
+  DEVPROP_TYPE_UINT64, DEVPROPTYPE,
 };
 use windows::Win32::Foundation::{
   DEVPROPKEY, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, WIN32_ERROR,
@@ -82,6 +83,7 @@ pub struct DisplayAdapterBdf {
   pub adapter_luid: Option<(i32, u32)>,
   /// Reboot-stable identity for this installed adapter.
   pub device_instance_id: Option<String>,
+  pub driver_version: Option<String>,
 }
 
 /// Enumerate all *present* display adapters and return their device
@@ -151,6 +153,7 @@ pub fn enumerate_display_adapters() -> Vec<DisplayAdapterBdf> {
       function: function_num,
       adapter_luid: read_adapter_luid(dev_info.handle(), &dev_info_data),
       device_instance_id: read_device_instance_id(dev_info.handle(), &dev_info_data),
+      driver_version: read_driver_version(dev_info.handle(), &dev_info_data),
     });
   }
 
@@ -222,6 +225,39 @@ fn read_adapter_luid(
 
   let value = u64::from_le_bytes(bytes);
   Some(((value >> 32) as i32, value as u32))
+}
+
+fn read_driver_version(
+  dev_info: HDEVINFO,
+  dev_info_data: &SP_DEVINFO_DATA,
+) -> Option<String> {
+  let mut property_type = DEVPROPTYPE::default();
+  // Four numbers of up to five digits, with room to spare.
+  let mut bytes = [0u8; 64 * std::mem::size_of::<u16>()];
+  // SAFETY: `dev_info`, `dev_info_data`, and the property key are valid for the
+  // duration of this call, and `bytes` is a writable byte buffer.
+  unsafe {
+    SetupDiGetDevicePropertyW(
+      dev_info,
+      dev_info_data,
+      &DEVPKEY_Device_DriverVersion,
+      &mut property_type,
+      Some(&mut bytes),
+      None,
+      0,
+    )
+  }
+  .ok()?;
+  decode_string_property(property_type, &bytes)
+}
+
+/// The text of a device property. `None` for another type and for empty text.
+fn decode_string_property(property_type: DEVPROPTYPE, bytes: &[u8]) -> Option<String> {
+  if property_type != DEVPROP_TYPE_STRING {
+    return None;
+  }
+  let text = decode_utf16_le_bytes_nul_terminated(bytes);
+  (!text.is_empty()).then_some(text)
 }
 
 /// Read the PnP instance id used to persist an adapter across reboots.
@@ -349,6 +385,22 @@ mod tests {
 
     let bytes: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
     assert_eq!(decode_utf16_le_bytes_nul_terminated(&bytes), "AB");
+  }
+
+  #[test]
+  fn only_a_filled_text_property_is_a_version() {
+    let bytes: Vec<u8> = "32.0.16.2140\0"
+      .encode_utf16()
+      .flat_map(u16::to_le_bytes)
+      .collect();
+
+    let decode = decode_string_property;
+    assert_eq!(
+      decode(DEVPROP_TYPE_STRING, &bytes).as_deref(),
+      Some("32.0.16.2140")
+    );
+    assert_eq!(decode(DEVPROP_TYPE_STRING, &[0, 0]), None);
+    assert_eq!(decode(DEVPROP_TYPE_UINT64, &bytes), None);
   }
 
   #[test]

@@ -58,6 +58,15 @@ pub struct GraphicInfo {
   pub core_count: Option<String>,
 }
 
+/// The installed driver of one graphics card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphicsDriver {
+  pub adapter_name: String,
+  /// As the operating system states it. The number that the vendor shows to users can
+  /// look different.
+  pub version: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuMemoryUsage {
   pub in_use_bytes: Option<String>,

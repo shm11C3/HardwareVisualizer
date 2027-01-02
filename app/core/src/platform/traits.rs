@@ -48,6 +48,13 @@ pub trait GpuPlatform: Send + Sync {
     &self,
   ) -> Result<Vec<models::hardware::GraphicInfo>, PlatformError>;
 
+  /// Read the driver of every graphics card. A driver can be updated while the
+  /// application runs, so this is read each time. Platforms that do not read it report
+  /// none.
+  async fn graphics_drivers(&self) -> Vec<models::hardware::GraphicsDriver> {
+    Vec::new()
+  }
+
   /// Get realtime GPU memory usage (best-effort)
   async fn get_gpu_memory_usage(
     &self,

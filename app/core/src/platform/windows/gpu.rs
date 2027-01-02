@@ -1,5 +1,5 @@
 use crate::enums::error::PlatformError;
-use crate::models::hardware::GraphicInfo;
+use crate::models::hardware::{GraphicInfo, GraphicsDriver};
 use crate::models::{GpuClockLimits, GpuClocks, GpuPower, GpuSample};
 use crate::providers;
 use crate::providers::adl_provider::{AdlAdapterActivity, AdlAdapterMetric};
@@ -103,6 +103,24 @@ pub async fn get_gpu_info() -> Result<Vec<GraphicInfo>, PlatformError> {
     )
     .await,
   )
+}
+
+pub async fn graphics_drivers() -> Vec<GraphicsDriver> {
+  use providers::setupdi_provider::enumerate_display_adapters;
+
+  match tokio::task::spawn_blocking(enumerate_display_adapters).await {
+    Ok(adapters) => adapters
+      .into_iter()
+      .map(|adapter| GraphicsDriver {
+        adapter_name: adapter.description,
+        version: adapter.driver_version,
+      })
+      .collect(),
+    Err(error) => {
+      log_error!("join_error", "graphics_drivers", Some(error.to_string()));
+      Vec::new()
+    }
+  }
 }
 
 async fn collect_gpu_inventory(
