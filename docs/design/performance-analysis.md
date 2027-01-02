@@ -832,7 +832,7 @@ the decisions. The measurements behind them are in
   at most 5.2 µs, and the next call of the same swap chain was at least 244 µs away. This
   has not been measured in a real game.
 - PresentMon can write a row for which the program made no `Present` call. In a test in the
-  service, one to four such rows appeared per recording of a DXGI window. Their thread is
+  service, up to four such rows appeared per recording of a DXGI window. Their thread is
   unknown.
 - These events exist only for programs that present through DXGI, such as Direct3D 11 and 12.
   For Direct3D 9, OpenGL and Vulkan, the thread stays unknown for now. Frame times and GPU
