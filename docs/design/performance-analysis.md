@@ -283,7 +283,7 @@ arise.
 
 | Level             | When                                                                                                         |
 | ----------------- | ------------------------------------------------------------------------------------------------------------ |
-| **Confirmed**     | A comparison of runs shows that the change helped                                                            |
+| **Confirmed**     | A planned series of runs shows that the change helped                                                        |
 | **Likely**        | One hypothesis is supported, and those it is easily confused with are contradicted                           |
 | **Possible**      | At least one hypothesis is supported, but another supported or undecided one could explain the same evidence |
 | **Indeterminate** | No hypothesis is supported, or the run cannot be judged                                                      |
@@ -727,11 +727,12 @@ A Run Comparison answers one question: did the one thing that the user changed c
 result? It serves every Analysis Goal. It does not explain the difference, which is the task
 of the analysis of each goal.
 
-There are two ways to get one, and both use the same rules:
+There are two ways to get one. Both use the same check of the conditions and the same verdict:
 
 - **A planned series.** The user names the change, and the application says which side to
-  record next.
-- **Saved runs.** The user chooses runs that exist already.
+  record next. Only this can confirm a difference.
+- **Saved runs.** The user chooses runs that exist already. The difference and its interval are
+  shown, but never as confirmed. From there, the user can plan a series for the same change.
 
 ### What has to match
 
@@ -759,10 +760,7 @@ There are two ways to get one, and both use the same rules:
   or the response time. A user who wants less stutter chooses the 99th percentile of the
   frame time instead. Other results are shown without a verdict, because among
   many results one differs by chance.
-  - A planned series fixes this result before its first run.
-  - For saved runs, the user may have seen the values already. Only the main result of the
-    Analysis Goal can be confirmed there. The answer says that any other one was chosen
-    afterwards.
+  A planned series fixes it before the first run.
 - **Frame rates are compared as frame times**, and shown as both.
 - **A run that ended early, lost events or has no such result is shown, but not counted.** It
   does not keep the other runs from being compared. In a planned series, the same side is
@@ -788,23 +786,24 @@ interval does not assume that both sides vary equally (Welch's method).
 
 ### When a difference is confirmed
 
-"Confirmed" needs a verdict of better or worse and all of these:
+"Confirmed" needs a planned series with a verdict of better or worse, and all of these:
 
-- **The sides alternated.** In the order of recording, every two runs contain one of each
-  side. A PC that warms up otherwise looks like an effect.
-- **No matching run was left out.** When the user chose saved runs, the application looks
-  through all saved runs, also those before and after the chosen ones. Every run that matches one of the
-  sides and would count, but was not chosen, is named and prevents "confirmed".
-- **The number of runs of a planned series was fixed before the first one.** Adding runs until
-  there is a verdict finds more differences that do not exist. Saved runs cannot be checked
-  for this, so the answer says that they were chosen afterwards.
+- **The sides alternated.** In the order of recording, every two counted runs contain one of
+  each side. A PC that warms up otherwise looks like an effect.
+- **The number of runs was fixed before the first one.** Adding runs until there is a verdict
+  finds more differences that do not exist.
 - **A repeated series counts the earlier ones.** When a series ends undecided, the user can
   record another one for the same comparison. The verdict then uses the runs of all of them
   and a 99% interval. Otherwise, repeating until there is a difference would find one.
+- **It is at most the third series.** The error rate below holds for up to three.
 - **Hardware, driver and Windows version are known and the same**, unless one of them is the
   change.
 
 Without them the difference is still shown, with the reason why it is not confirmed.
+
+**Saved runs are never confirmed**, because the application cannot check how they came about.
+The user may have seen the results before choosing the runs or the deciding result, or may have
+recorded more runs until a difference appeared.
 
 ### How often the rules are wrong
 
