@@ -1,30 +1,23 @@
 //! What a planned series of Analysis Runs says about its change (#3221).
 //!
-//! Only a complete series gets a difference, so that nobody stops at a convenient
-//! moment. A difference is confirmed when nothing else could have caused it, as far as
-//! the application can know. Otherwise it is still shown, with every [`Doubt`].
+//! Only complete rounds get a difference, so that nobody stops at a convenient moment.
+//! A difference is confirmed when nothing else could have caused it, as far as the
+//! application can know. Otherwise it is still shown, with every [`Doubt`].
 
 use std::collections::HashMap;
 
-use crate::analysis_run::{
-  AnalysisRun, AnalysisRunId, ConditionValue, EnvironmentPart, RunCondition,
-};
+use crate::analysis_run::{AnalysisRun, ConditionValue, EnvironmentPart, RunCondition};
 use crate::run_comparison::{
   ComparedPart, Mismatch, MismatchReason, change_mismatch, mismatch, mismatches, stated,
 };
-use crate::run_series::{ChangedPart, Comparison, Series, SeriesId, Side, side_at};
+use crate::run_series::{ChangedPart, Comparison, Series, SeriesRun, Side, side_at};
 use crate::run_verdict::{Confidence, Difference, Verdict, compare};
-
-/// The rate of wrong differences was calculated for up to this many series.
-const MAX_SERIES: usize = 3;
 
 /// Why a difference is not confirmed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Doubt {
   /// A run of the series was deleted.
   DeletedRun,
-  /// The comparison was repeated too often.
-  TooManySeries,
   /// The runs do not state the value that was planned.
   NotAsPlanned(RunCondition),
   Environment {
@@ -35,7 +28,7 @@ pub enum Doubt {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SeriesVerdict {
-  /// A place has no usable run, or a run has no value for the deciding result yet.
+  /// No round is complete, or a run has no value for the deciding result yet.
   Incomplete,
   /// The results cannot be compared at all.
   NotComparable(Vec<Mismatch>),
@@ -62,37 +55,23 @@ impl SeriesVerdict {
   }
 }
 
-/// Judges the series `id`, with every earlier series of the same comparison.
+/// Judges every complete round of the series together.
 ///
-/// The earlier ones count whatever they showed. Each of them was a chance to find a
-/// difference that does not exist. `None` when there is no such series.
-pub fn judge(
-  id: SeriesId,
-  all_series: &[Series],
-  runs: &[AnalysisRun],
-) -> Option<SeriesVerdict> {
-  let series = all_series.iter().find(|series| series.id == id)?;
+/// The earlier rounds count whatever they showed. Each of them was a chance to find a
+/// difference that does not exist.
+pub fn judge(series: &Series, runs: &[AnalysisRun]) -> SeriesVerdict {
   let comparison = &series.plan.comparison;
-  let runs: HashMap<_, _> = runs.iter().map(|run| (run.id, run)).collect();
-  // Ids grow with the time of planning.
-  let pooled: Vec<_> = all_series
-    .iter()
-    .filter(|other| other.id.0 <= id.0)
-    .filter_map(|other| Some((other, repetition(series, other, &runs)?)))
-    .collect();
-  if pooled
-    .iter()
-    .any(|(series, _)| series.next_place().is_some())
-  {
-    return Some(SeriesVerdict::Incomplete);
+  let rounds = series.complete_rounds();
+  if rounds == 0 {
+    return SeriesVerdict::Incomplete;
   }
 
-  let sides = Sides::of(&pooled, &runs);
+  let sides = Sides::of(series, rounds, runs);
   let (Some(baseline), Some(changed)) = (
     values(&comparison.result, &sides.baseline),
     values(&comparison.result, &sides.changed),
   ) else {
-    return Some(SeriesVerdict::Incomplete);
+    return SeriesVerdict::Incomplete;
   };
   let change = match comparison.changed_part {
     ChangedPart::Condition(condition) => Some(condition),
@@ -104,10 +83,10 @@ pub fn judge(
   // were deleted, which is a doubt and no contradiction.
   mismatches.retain(|mismatch| mismatch.part != ComparedPart::Result);
   if !mismatches.is_empty() {
-    return Some(SeriesVerdict::NotComparable(mismatches));
+    return SeriesVerdict::NotComparable(mismatches);
   }
 
-  let confidence = if pooled.len() == 1 {
+  let confidence = if rounds == 1 {
     Confidence::Percent95
   } else {
     Confidence::Percent99
@@ -118,71 +97,18 @@ pub fn judge(
     .flat_map(|run| &run.outcome.results)
     .find(|result| result.name == comparison.result)
     .is_some_and(|result| result.higher_is_better);
-  let doubts = [
-    sides.deleted.then_some(Doubt::DeletedRun),
-    (pooled.len() > MAX_SERIES).then_some(Doubt::TooManySeries),
-  ]
-  .into_iter()
-  .flatten()
-  .chain(not_as_planned(comparison, &sides))
-  .chain(environment_doubts(comparison.changed_part, &sides))
-  .collect();
-  Some(SeriesVerdict::Compared {
+  let doubts = sides
+    .deleted
+    .then_some(Doubt::DeletedRun)
+    .into_iter()
+    .chain(not_as_planned(comparison, &sides))
+    .chain(environment_doubts(comparison.changed_part, &sides))
+    .collect();
+  SeriesVerdict::Compared {
     difference: compare(&baseline, &changed, higher_is_better, confidence),
     confidence,
     doubts,
-  })
-}
-
-type Runs<'a> = HashMap<AnalysisRunId, &'a AnalysisRun>;
-
-/// How the sides of an earlier series relate to those of the judged one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Direction {
-  Same,
-  Swapped,
-}
-
-/// Whether `other` asks the same question as `series`.
-///
-/// Another part of the PC is known by what the application read, because users can name
-/// the same driver differently. Their text decides only where nothing was read, and for
-/// conditions, which the application cannot read. A plan never swaps the text.
-fn repetition(series: &Series, other: &Series, runs: &Runs) -> Option<Direction> {
-  let (asked, asked_before) = (&series.plan.comparison, &other.plan.comparison);
-  if let ChangedPart::Environment(part) = asked.changed_part
-    && let (Some([from, to]), Some(before)) = (
-      values_read(series, part, runs),
-      values_read(other, part, runs),
-    )
-  {
-    let renamed = Comparison {
-      baseline: asked.baseline.clone(),
-      changed: asked.changed.clone(),
-      ..asked_before.clone()
-    };
-    return match before {
-      _ if renamed != *asked => None,
-      before if before == [from, to] => Some(Direction::Same),
-      before if before == [to, from] => Some(Direction::Swapped),
-      _ => None,
-    };
   }
-  (asked == asked_before).then_some(Direction::Same)
-}
-
-/// What the application read for `part` on each side. Runs that contradict each other
-/// are found later, so the first one of a side is enough.
-fn values_read<'a>(
-  series: &Series,
-  part: EnvironmentPart,
-  runs: &Runs<'a>,
-) -> Option<[&'a String; 2]> {
-  let read = |side| {
-    let mut of_side = series.runs.iter().filter(|run| side_at(run.place) == side);
-    of_side.find_map(|run| runs.get(&run.run)?.recording.environment.get(&part))
-  };
-  Some([read(Side::Baseline)?, read(Side::Changed)?])
 }
 
 struct Sides<'a> {
@@ -193,24 +119,20 @@ struct Sides<'a> {
 }
 
 impl<'a> Sides<'a> {
-  fn of(pooled: &[(&Series, Direction)], runs: &Runs<'a>) -> Self {
+  fn of(series: &Series, rounds: u32, runs: &'a [AnalysisRun]) -> Self {
+    let runs: HashMap<_, _> = runs.iter().map(|run| (run.id, run)).collect();
+    let places = series.places_per_round().saturating_mul(rounds);
+    let counted = |run: &&SeriesRun| run.usable && run.place < places;
     let mut sides = Self {
       baseline: Vec::new(),
       changed: Vec::new(),
       deleted: false,
     };
-    for (series, direction) in pooled {
-      for planned in series.runs.iter().filter(|run| run.usable) {
-        let Some(run) = runs.get(&planned.run) else {
-          sides.deleted = true;
-          continue;
-        };
-        match (side_at(planned.place), direction) {
-          (Side::Baseline, Direction::Same) | (Side::Changed, Direction::Swapped) => {
-            sides.baseline.push(run);
-          }
-          _ => sides.changed.push(run),
-        }
+    for planned in series.runs.iter().filter(counted) {
+      match (runs.get(&planned.run), side_at(planned.place)) {
+        (Some(run), Side::Baseline) => sides.baseline.push(run),
+        (Some(run), Side::Changed) => sides.changed.push(run),
+        (None, _) => sides.deleted = true,
       }
     }
     sides
@@ -287,10 +209,10 @@ mod tests {
 
   use super::*;
   use crate::analysis_run::{
-    AnalysisGoal, Recording, RecordingEnd, RunOutcome, RunResult, StatedCondition,
-    ValueSource,
+    AnalysisGoal, AnalysisRunId, Recording, RecordingEnd, RunOutcome, RunResult,
+    StatedCondition, ValueSource,
   };
-  use crate::run_series::{RULES_VERSION, SeriesPlan, SeriesRun};
+  use crate::run_series::{RULES_VERSION, SeriesId, SeriesPlan};
 
   const RESULT: &str = "Mean frame time";
   const SETTINGS: ChangedPart = ChangedPart::Condition(RunCondition::Settings);
@@ -303,70 +225,64 @@ mod tests {
     ConditionValue::Text(text.to_owned())
   }
 
-  /// Series of one comparison with all their runs, as they would be saved.
+  /// A series with all its runs, as they would be saved.
   struct Saved {
-    series: Vec<Series>,
+    series: Series,
     runs: Vec<AnalysisRun>,
   }
 
   impl Saved {
-    fn new(changed_part: ChangedPart, all_values: &[[[f64; 4]; 2]]) -> Self {
-      let mut saved = Self {
-        series: Vec::new(),
-        runs: Vec::new(),
-      };
-      for values in all_values {
-        saved.add(changed_part, *values);
-      }
-      saved
-    }
-
-    fn add(&mut self, changed_part: ChangedPart, values: [[f64; 4]; 2]) {
+    fn new(changed_part: ChangedPart, rounds: &[[[f64; 4]; 2]]) -> Self {
       let conditions = RunCondition::ALL
         .into_iter()
         .filter(|condition| changed_part != ChangedPart::Condition(*condition))
         .map(|condition| (condition, text("same")))
         .collect();
-      let [mut baseline, mut changed] = values.map(IntoIterator::into_iter);
-      let runs = (0..8)
-        .map(|place| {
+      let mut saved = Self {
+        series: Series {
+          id: SeriesId(1),
+          plan: SeriesPlan {
+            comparison: Comparison {
+              goal: AnalysisGoal::FrameRate,
+              process_name: "game.exe".to_owned(),
+              conditions,
+              changed_part,
+              baseline: "before".to_owned(),
+              changed: "after".to_owned(),
+              result: RESULT.to_owned(),
+            },
+            runs_per_side: 4,
+          },
+          rules_version: RULES_VERSION,
+          planned_at: DateTime::UNIX_EPOCH,
+          rounds: u32::try_from(rounds.len()).unwrap(),
+          round_planned_at: DateTime::UNIX_EPOCH,
+          runs: Vec::new(),
+        },
+        runs: Vec::new(),
+      };
+      let mut places = 0..;
+      for values in rounds {
+        let [mut baseline, mut changed] = values.map(IntoIterator::into_iter);
+        for place in places.by_ref().take(8) {
           let (value, side) = match side_at(place) {
             Side::Baseline => (baseline.next(), "before"),
             Side::Changed => (changed.next(), "after"),
           };
-          let id = AnalysisRunId(i64::try_from(self.runs.len()).unwrap());
-          self.runs.push(run(id, changed_part, side, value.unwrap()));
-          SeriesRun {
+          let id = AnalysisRunId(place.into());
+          saved.runs.push(run(id, changed_part, side, value.unwrap()));
+          saved.series.runs.push(SeriesRun {
             place,
             run: id,
             usable: true,
-          }
-        })
-        .collect();
-      self.series.push(Series {
-        id: SeriesId(i64::try_from(self.series.len()).unwrap()),
-        plan: SeriesPlan {
-          comparison: Comparison {
-            goal: AnalysisGoal::FrameRate,
-            process_name: "game.exe".to_owned(),
-            conditions,
-            changed_part,
-            baseline: "before".to_owned(),
-            changed: "after".to_owned(),
-            result: RESULT.to_owned(),
-          },
-          runs_per_side: 4,
-        },
-        rules_version: RULES_VERSION,
-        planned_at: DateTime::UNIX_EPOCH,
-        runs,
-      });
+          });
+        }
+      }
+      saved
     }
 
-    /// The verdict about the latest series.
     fn judge(&self) -> SeriesVerdict {
-      let latest = self.series.last().unwrap().id;
-      judge(latest, &self.series, &self.runs).unwrap()
+      judge(&self.series, &self.runs)
     }
 
     fn doubts(&self) -> Vec<Doubt> {
@@ -451,7 +367,7 @@ mod tests {
   #[test]
   fn there_is_no_verdict_before_every_place_has_a_value() {
     let mut without_run = Saved::new(SETTINGS, &[CLEAR]);
-    without_run.series[0].runs.pop();
+    without_run.series.runs.pop();
     assert_eq!(without_run.judge(), SeriesVerdict::Incomplete);
 
     let mut without_value = Saved::new(SETTINGS, &[CLEAR]);
@@ -460,7 +376,7 @@ mod tests {
   }
 
   #[test]
-  fn earlier_series_of_the_same_comparison_count() {
+  fn every_complete_round_counts() {
     let mut saved = Saved::new(SETTINGS, &[NOISY, CLEAR]);
     let verdict = saved.judge();
     let SeriesVerdict::Compared {
@@ -475,89 +391,16 @@ mod tests {
     // The mean of all eight baseline runs: (42 + 40) / 8.
     assert!((difference.baseline_mean - 10.25).abs() < 1e-9);
 
-    // A later series does not change what an earlier one says.
-    assert_eq!(
-      judge(saved.series[0].id, &saved.series, &saved.runs),
-      Some(Saved::new(SETTINGS, &[NOISY]).judge())
-    );
-
-    // Another change is another comparison.
-    saved.series[0].plan.comparison.changed = "other".to_owned();
-    assert!(saved.judge().is_confirmed());
-  }
-
-  #[test]
-  fn another_part_of_the_pc_is_known_by_what_was_read_and_not_by_its_name() {
-    let confidence = |saved: &Saved| match saved.judge() {
-      SeriesVerdict::Compared { confidence, .. } => confidence,
-      other => panic!("{other:?}"),
-    };
-    let rename = |saved: &mut Saved, baseline: &str, changed: &str| {
-      let comparison = &mut saved.series[0].plan.comparison;
-      comparison.baseline = baseline.to_owned();
-      comparison.changed = changed.to_owned();
-    };
-
-    // The same two drivers under other names.
-    let mut renamed = Saved::new(DRIVER, &[NOISY, CLEAR]);
-    rename(&mut renamed, "old", "new");
-    assert_eq!(confidence(&renamed), Confidence::Percent99);
-
-    // The same two drivers with swapped sides: each run joins the side of its driver.
-    let mut swapped = Saved::new(DRIVER, &[CLEAR, CLEAR]);
-    rename(&mut swapped, "new", "old");
-    for run in &mut swapped.runs[..8] {
-      let driver = run
-        .recording
-        .environment
-        .get_mut(&EnvironmentPart::GraphicsDriver)
-        .unwrap();
-      *driver = if driver == "before" {
-        "after"
-      } else {
-        "before"
-      }
-      .to_owned();
-      let value = &mut run.outcome.results[0].value;
-      *value = 18.0 - *value;
-    }
-    assert_eq!(confidence(&swapped), Confidence::Percent99);
-    assert!(swapped.judge().is_confirmed());
-
-    // Another driver under the same names.
-    let mut other = Saved::new(DRIVER, &[NOISY, CLEAR]);
-    for run in &mut other.runs[..8] {
-      let environment = &mut run.recording.environment;
-      let driver = environment
-        .get_mut(&EnvironmentPart::GraphicsDriver)
-        .unwrap();
-      driver.push_str(" 2");
-    }
-    assert!(other.judge().is_confirmed());
-
-    // Nothing was read, so only the names are left.
-    let mut unread = Saved::new(DRIVER, &[NOISY, CLEAR]);
-    for run in &mut unread.runs {
-      let environment = &mut run.recording.environment;
-      environment.remove(&EnvironmentPart::GraphicsDriver);
-    }
-    assert_eq!(confidence(&unread), Confidence::Percent99);
-  }
-
-  #[test]
-  fn the_fourth_series_confirms_nothing() {
-    assert!(Saved::new(SETTINGS, &[CLEAR; 3]).judge().is_confirmed());
-
-    let fourth = Saved::new(SETTINGS, &[CLEAR; 4]);
-    assert_eq!(fourth.doubts(), [Doubt::TooManySeries]);
-    assert!(!fourth.judge().is_confirmed());
+    // An unfinished repetition does not change what the first round says.
+    saved.series.runs.pop();
+    assert_eq!(saved.judge(), Saved::new(SETTINGS, &[NOISY]).judge());
   }
 
   #[test]
   fn a_deleted_run_leaves_a_doubt() {
     let mut saved = Saved::new(SETTINGS, &[CLEAR]);
     // An unusable run never counted, so nobody misses it.
-    saved.series[0].runs.push(SeriesRun {
+    saved.series.runs.push(SeriesRun {
       place: 0,
       run: AnalysisRunId(99),
       usable: false,
@@ -589,7 +432,7 @@ mod tests {
   #[test]
   fn runs_with_other_conditions_than_planned_confirm_nothing() {
     let mut saved = Saved::new(SETTINGS, &[CLEAR]);
-    let comparison = &mut saved.series[0].plan.comparison;
+    let comparison = &mut saved.series.plan.comparison;
     let conditions = &mut comparison.conditions;
     conditions.insert(RunCondition::Workload, text("another scene"));
     std::mem::swap(&mut comparison.baseline, &mut comparison.changed);
@@ -649,10 +492,5 @@ mod tests {
         reason: MismatchReason::Unchanged,
       }]
     );
-  }
-
-  #[test]
-  fn an_unknown_series_has_no_verdict() {
-    assert_eq!(judge(SeriesId(1), &[], &[]), None);
   }
 }
