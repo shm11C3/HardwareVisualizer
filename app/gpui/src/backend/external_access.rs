@@ -20,7 +20,8 @@ use hardviz_mcp::{
   Address, Endpoint,
   query::{
     Capabilities, Current, CurrentQuery, History, HistoryQuery, Inventory, Name,
-    QueryError, QueryService,
+    ProcessUsage, ProcessUsageQuery, QueryError, QueryService, WorkloadPeriods,
+    WorkloadPeriodsQuery,
   },
 };
 use tokio::{
@@ -175,6 +176,7 @@ async fn run(
     let service = Service {
       history: Arc::clone(&history),
       latest: Mutex::default(),
+      latest_process_gpu: Mutex::default(),
       gpu_ids: Arc::clone(&gpu_ids),
       parts: tokio::sync::Mutex::default(),
       archive: Arc::clone(&archive),
@@ -229,6 +231,8 @@ async fn serve(identifier: &str, service: Service, bus: &EventBus) -> io::Error 
 struct Service {
   history: Arc<HistoryStore>,
   latest: Mutex<Option<answers::Latest>>,
+  /// The last one that has the GPU use of programs. Most have not.
+  latest_process_gpu: Mutex<Option<answers::Latest>>,
   gpu_ids: Arc<Mutex<Vec<String>>>,
   /// Held while they are read, so that a second query waits for the first.
   parts: tokio::sync::Mutex<answers::Parts>,
@@ -238,7 +242,23 @@ struct Service {
 
 impl Service {
   fn keep(&self, latest: answers::Latest) {
+    if latest.snapshot.process_gpu_collected_seconds > 0. {
+      *lock_unpoisoned(&self.latest_process_gpu) = Some(latest.clone());
+    }
     *lock_unpoisoned(&self.latest) = Some(latest);
+  }
+
+  /// The collector may hold its lock for seconds under load.
+  async fn ask_collector<T: Send + 'static>(
+    &self,
+    ask: impl FnOnce(&HistoryStore) -> T + Send + 'static,
+  ) -> Result<T, QueryError> {
+    let history = Arc::clone(&self.history);
+    let answer = machine::blocking(move || Ok(ask(&history))).await;
+    answer.map_err(|error| {
+      tracing::error!(%error, "the collector could not be asked");
+      QueryError::Internal
+    })
   }
 
   fn latest(&self) -> Result<answers::Latest, QueryError> {
@@ -296,6 +316,33 @@ impl QueryService for Service {
 
   async fn metric_history(&self, query: HistoryQuery) -> Result<History, QueryError> {
     self.archive.history(&query, crate::clock::now()).await
+  }
+
+  async fn process_usage(
+    &self,
+    query: ProcessUsageQuery,
+  ) -> Result<ProcessUsage, QueryError> {
+    if let Some(range) = query.range() {
+      let now = crate::clock::now();
+      return self.archive.process_usage(&query, range, now).await;
+    }
+    let processes = self.ask_collector(|history| history.process_list()).await?;
+    let latest = self.latest()?;
+    let gpu = lock_unpoisoned(&self.latest_process_gpu).clone();
+    let gpu = gpu.filter(|_| self.archive.is_recording());
+    let answer = answers::process_usage(&latest, gpu.as_ref(), processes, &query);
+    Ok(answer)
+  }
+
+  async fn workload_periods(
+    &self,
+    query: WorkloadPeriodsQuery,
+  ) -> Result<WorkloadPeriods, QueryError> {
+    let processors = self
+      .ask_collector(|history| history.logical_processor_count())
+      .await?;
+    let now = crate::clock::now();
+    self.archive.workload_periods(&query, processors, now).await
   }
 }
 

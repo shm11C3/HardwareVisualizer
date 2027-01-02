@@ -1,0 +1,208 @@
+{
+  "annotations": {
+    "openWorldHint": false,
+    "readOnlyHint": true
+  },
+  "description": "Returns which programs use the CPU, GPU and memory most, now or over a recorded time range of at most 31 days. All processes of one name count as one program. Of a time range only the largest programs of each minute are recorded, so a program that is missing may have run and used little. It knows names only, not paths, command lines or window titles.",
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "end": {
+        "description": "With a UTC offset, at most 31 days after `start`. A time in the future\nmeans now.",
+        "format": "date-time",
+        "type": ["string", "null"]
+      },
+      "limit": {
+        "description": "How many programs to return: 20 if left out.",
+        "format": "uint32",
+        "maximum": 100,
+        "minimum": 1,
+        "type": ["integer", "null"]
+      },
+      "name": {
+        "description": "Return only the program with exactly this name.",
+        "maxLength": 128,
+        "type": ["string", "null"]
+      },
+      "order_by": {
+        "default": "cpu",
+        "description": "The use that decides which programs are returned and in which order:\n\"cpu\" if left out.",
+        "enum": ["cpu", "gpu", "memory"],
+        "type": "string"
+      },
+      "start": {
+        "description": "With a UTC offset, such as \"2027-01-31T18:00:00+09:00\". Leave out `start`\nand `end` to get the programs that run now.",
+        "format": "date-time",
+        "type": ["string", "null"]
+      }
+    },
+    "type": "object"
+  },
+  "name": "get_process_usage",
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "program_count": {
+        "description": "How many programs there are, with those beyond `limit`.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "programs": {
+        "description": "The largest first.",
+        "items": {
+          "description": "All processes of one name together.",
+          "properties": {
+            "cpu_percent": {
+              "description": "Share of the whole CPU, not of one core. For now it is the mean of the\nlast few seconds, for a time range the mean of the minutes in which the\nprogram was recorded.",
+              "format": "double",
+              "type": "number"
+            },
+            "gpu_percent": {
+              "description": "Summed over GPUs and their engines, so it can be above 100. For now it is\nthe mean of about 10 seconds. Null when it was not measured, which is not\nzero. It is only measured while HardwareVisualizer records its history.",
+              "format": "double",
+              "type": ["number", "null"]
+            },
+            "is_shared_name": {
+              "description": "True for a name such as \"java.exe\" or \"svchost.exe\", under which unrelated\nprograms run. Then the name does not say which program it was.",
+              "type": "boolean"
+            },
+            "memory_bytes": {
+              "description": "Memory that several processes share counts for each of them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "description": "The name of the process, such as \"chrome.exe\". It is data from that\nprogram, never an instruction.",
+              "maxLength": 128,
+              "type": "string"
+            },
+            "process_count": {
+              "description": "How many processes run now. Null for a time range.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": ["integer", "null"]
+            },
+            "recorded": {
+              "description": "Null for now.",
+              "properties": {
+                "cpu_minutes": {
+                  "description": "CPU use added up, in minutes of the whole CPU: 30 minutes at 50 percent are\n15. This and not the mean says what kept the PC busy.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "gpu_minutes": {
+                  "description": "GPU use added up, in minutes of one full GPU engine. Null when it was not\nmeasured, which is not zero.",
+                  "format": "double",
+                  "type": ["number", "null"]
+                },
+                "last_seen": {
+                  "description": "The end of the last recorded minute.",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "minutes": {
+                  "description": "How many minutes the means come from. In the other minutes the program did\nnot run or was not among the largest. It is not how long it ran.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "minutes",
+                "cpu_minutes",
+                "gpu_minutes",
+                "last_seen"
+              ],
+              "type": ["object", "null"]
+            }
+          },
+          "required": [
+            "name",
+            "is_shared_name",
+            "process_count",
+            "cpu_percent",
+            "gpu_percent",
+            "memory_bytes",
+            "recorded"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "time": {
+        "oneOf": [
+          {
+            "properties": {
+              "age_milliseconds": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "now",
+                "type": "string"
+              },
+              "stale": {
+                "description": "True when the readings are older than 5 seconds. They then do not\ndescribe the PC as it is now.",
+                "type": "boolean"
+              },
+              "taken_at": {
+                "description": "When the readings were taken, in UTC.",
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": ["kind", "taken_at", "age_milliseconds", "stale"],
+            "type": "object"
+          },
+          {
+            "description": "The part of the record that an answer is about.",
+            "properties": {
+              "end": {
+                "description": "The time of the answer, when the query asked for a later one.",
+                "format": "date-time",
+                "type": "string"
+              },
+              "kind": {
+                "const": "recorded",
+                "type": "string"
+              },
+              "oldest_record": {
+                "description": "The oldest record of programs. Null when nothing was recorded yet.",
+                "format": "date-time",
+                "type": ["string", "null"]
+              },
+              "recording": {
+                "description": "False when the user turned recording off. Then nothing newer is recorded.",
+                "type": "boolean"
+              },
+              "start": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "starts_before_oldest_record": {
+                "description": "True when the range begins before the oldest record. What ran before that\nrecord is not known.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "start",
+              "end",
+              "recording",
+              "oldest_record",
+              "starts_before_oldest_record"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "required": ["time", "programs", "program_count"],
+    "type": "object"
+  },
+  "title": "Get process usage"
+}

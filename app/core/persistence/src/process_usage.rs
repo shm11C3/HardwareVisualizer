@@ -65,6 +65,18 @@ pub struct AppProcessUsage {
   pub usage: PeriodUsage,
 }
 
+/// The end of the oldest recorded minute that is kept, `None` without any.
+pub async fn oldest_record() -> Result<Option<DateTime<Utc>>, DispatchError> {
+  let recorded = dispatch::archive_export::recorded_stamps(
+    ArchiveExportKind::Process,
+    String::new(),
+    // Compared as text, so this is after every stored stamp.
+    "9999".to_owned(),
+  )
+  .await?;
+  Ok(recorded.map(|recorded| recorded.first_at))
+}
+
 /// Every app recorded from `start` up to, but not including, `end`, the largest
 /// CPU use over the period first. To cancel, drop the future.
 pub async fn app_usage(

@@ -105,7 +105,8 @@ measurement before release.
 | History queries running at once       | 1, further ones wait within their 10 seconds |
 | Points per series                     | 120 by default, 1,000 at most                |
 | Series per query                      | 8                                            |
-| Processes or periods per answer       | 20 by default, 100 at most                   |
+| Programs or periods per answer        | 20 by default, 100 at most                   |
+| Time range for programs and periods   | 31 days at most                              |
 
 ## Queries and results
 
@@ -132,7 +133,7 @@ an ignored filter would return a wrong answer that looks right.
 | `current`          | Latest value of the chosen metrics                                                                | 1     |
 | `metric_history`   | Series for chosen metrics over an explicit time range                                             | 2     |
 | `cooling_insight`  | The Cooling Insight verdict with its baseline, comparison dates and limits                        | 2     |
-| `process_usage`    | Top processes, now or over a time range                                                           | 2     |
+| `process_usage`    | Top programs, now or over a time range                                                            | 2     |
 | `workload_periods` | Workload Periods in a time range                                                                  | 2     |
 
 ### Metrics
@@ -205,8 +206,23 @@ as unsupported until Core can say so.
   record, and when the history is unavailable. None of these is an empty series.
 - Minute data cannot show short stalls or frame times. The tool description says
   so, because an AI client would otherwise try.
-- A Workload Period is an observation at minute resolution, not the time a
-  program ran.
+
+### Programs
+
+- All processes of one name are one program. Core's list of names that host
+  unrelated programs, such as `java.exe`, marks those names in the answer.
+- The archive keeps only the top programs of each minute, so a use over a time range
+  is at least what the answer says. CPU and GPU use are added up over the range, and
+  that sum decides the order, not the average.
+- For now, CPU and memory come from the collector. The GPU use of programs is the last
+  one measured for the archive, at most 30 seconds old. It is null while recording is
+  off, because a query starts no measurement.
+- A Workload Period is an observation at minute resolution, not the time a program
+  ran. The latest come first. The answer leaves out the readings of the whole PC in a
+  period: `metric_history` has them for the same start and end.
+- On generated data, a year of minutes with 40 processes each, 31 days took about 1.0
+  second for the programs and 1.4 seconds for the periods in a cloud container. The
+  limit of 31 days leaves a slower PC room within the 10 seconds.
 
 ### Device identity
 

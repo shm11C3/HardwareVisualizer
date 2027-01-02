@@ -105,6 +105,14 @@ async fn answer<S: QueryService>(service: &S, query: Query) -> Vec<u8> {
       Ok(()) => service.metric_history(query).await,
       Err(error) => Err(error),
     }),
+    Query::ProcessUsage(query) => encode(match query.validate() {
+      Ok(()) => service.process_usage(query).await,
+      Err(error) => Err(error),
+    }),
+    Query::WorkloadPeriods(query) => encode(match query.validate() {
+      Ok(()) => service.workload_periods(query).await,
+      Err(error) => Err(error),
+    }),
   }
 }
 
@@ -139,7 +147,8 @@ mod tests {
   use super::*;
   use crate::query::{
     Capabilities, Current, CurrentQuery, History, HistoryQuery, HistorySubject,
-    Inventory, Metric, Name, Point, Series, Unit,
+    Inventory, Metric, Name, Point, ProcessUsage, ProcessUsageQuery, Series, Unit,
+    WorkloadPeriods, WorkloadPeriodsQuery,
   };
 
   /// Answers `inventory`, never finishes `current`.
@@ -159,6 +168,20 @@ mod tests {
     }
 
     async fn metric_history(&self, _: HistoryQuery) -> Result<History, QueryError> {
+      pending().await
+    }
+
+    async fn process_usage(
+      &self,
+      _: ProcessUsageQuery,
+    ) -> Result<ProcessUsage, QueryError> {
+      pending().await
+    }
+
+    async fn workload_periods(
+      &self,
+      _: WorkloadPeriodsQuery,
+    ) -> Result<WorkloadPeriods, QueryError> {
       pending().await
     }
   }

@@ -7,7 +7,7 @@
   "accessHardware": "Hardware: CPU, memory, GPUs, motherboard and drives, without serial numbers",
   "accessReadings": "Current readings: usage, temperature, power, clocks and fans",
   "accessHistory": "Recorded history: how the readings developed, minute by minute",
-  "accessPrograms": "Which programs were used, and when (this version does not return it yet)",
+  "accessPrograms": "Programs: which ones were used and when, and how much of the CPU, GPU and memory they took. Only their names, no file paths",
   "accessReadersTitle": "Who can read it",
   "accessReaders": "Every program that runs under your account on this PC, not only the AI client you set up.",
   "accessDestinationTitle": "Where it can go",

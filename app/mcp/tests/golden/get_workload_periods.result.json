@@ -1,0 +1,26 @@
+{
+  "period_count": 1,
+  "periods": [
+    {
+      "busy_minutes": 36,
+      "cpu_percent": {
+        "average": 30.0,
+        "maximum": 55.5
+      },
+      "end": "2026-12-31T23:30:00Z",
+      "gpu_fully_measured": false,
+      "gpu_percent": null,
+      "is_shared_name": false,
+      "name": "sample-game.exe",
+      "overlaps_with": ["java.exe"],
+      "start": "2026-12-31T22:50:00Z"
+    }
+  ],
+  "range": {
+    "end": "2026-12-31T23:30:00Z",
+    "oldest_record": "2026-12-31T23:00:00Z",
+    "recording": true,
+    "start": "2026-12-31T22:30:00Z",
+    "starts_before_oldest_record": true
+  }
+}

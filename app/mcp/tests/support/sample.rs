@@ -5,8 +5,10 @@ use chrono::{DateTime, TimeDelta, Utc};
 use hardviz_mcp::query::{
   Capabilities, ClockLimitReason, Cpu, Current, CurrentQuery, Drive, DriveKind, Gpu,
   History, HistoryCapability, HistoryQuery, HistorySubject, Inventory, Memory, Metric,
-  MetricCapability, MetricReading, Motherboard, Name, Platform, Point, QueryError,
-  QueryService, Reading, Series, Subject, Support, Value,
+  MetricCapability, MetricReading, Motherboard, Name, Platform, Point, ProcessUsage,
+  ProcessUsageQuery, ProgramUsage, QueryError, QueryService, Reading, RecordedRange,
+  RecordedUsage, Series, Subject, Support, UsageSummary, UsageTime, Value,
+  WorkloadPeriod, WorkloadPeriods, WorkloadPeriodsQuery,
 };
 
 pub struct Sample;
@@ -65,6 +67,16 @@ fn subject(metric: Metric) -> Subject {
       name: Name::new("System 1"),
     },
     _ => Subject::Machine,
+  }
+}
+
+fn recorded(start: DateTime<Utc>, end: DateTime<Utc>) -> RecordedRange {
+  RecordedRange {
+    start,
+    end,
+    recording: true,
+    oldest_record: Some(OLDEST_RECORD),
+    starts_before_oldest_record: start < OLDEST_RECORD,
   }
 }
 
@@ -182,6 +194,64 @@ impl QueryService for Sample {
       starts_before_oldest_record: start < OLDEST_RECORD,
       series: series.collect(),
       metrics_without_records: without,
+    })
+  }
+  /// The second program is one whose GPU use is unknown.
+  async fn process_usage(
+    &self,
+    query: ProcessUsageQuery,
+  ) -> Result<ProcessUsage, QueryError> {
+    let range = query.range();
+    let program =
+      |name: &str, is_shared_name, cpu_percent, gpu_percent: Option<f64>| ProgramUsage {
+        name: Name::new(name),
+        is_shared_name,
+        process_count: range.is_none().then_some(3),
+        cpu_percent,
+        gpu_percent,
+        memory_bytes: 2_147_483_648,
+        recorded: range.map(|(_, end)| RecordedUsage {
+          minutes: 30,
+          cpu_minutes: cpu_percent * 30. / 100.,
+          gpu_minutes: gpu_percent.map(|percent| percent * 30. / 100.),
+          last_seen: end,
+        }),
+      };
+    Ok(ProcessUsage {
+      time: match range {
+        Some((start, end)) => UsageTime::Recorded(recorded(start, end)),
+        None => UsageTime::now(TAKEN_AT, 400),
+      },
+      programs: vec![
+        program("sample-game.exe", false, 30., Some(90.)),
+        program("java.exe", true, 5., None),
+      ],
+      program_count: 12,
+    })
+  }
+
+  async fn workload_periods(
+    &self,
+    query: WorkloadPeriodsQuery,
+  ) -> Result<WorkloadPeriods, QueryError> {
+    let range = recorded(query.start.to_utc(), query.end.to_utc());
+    Ok(WorkloadPeriods {
+      periods: vec![WorkloadPeriod {
+        name: Name::new("sample-game.exe"),
+        is_shared_name: false,
+        start: range.end - TimeDelta::minutes(40),
+        end: range.end,
+        busy_minutes: 36,
+        cpu_percent: Some(UsageSummary {
+          average: 30.,
+          maximum: 55.5,
+        }),
+        gpu_percent: None,
+        gpu_fully_measured: false,
+        overlaps_with: vec![Name::new("java.exe")],
+      }],
+      period_count: 1,
+      range,
     })
   }
 }

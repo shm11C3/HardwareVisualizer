@@ -1,5 +1,7 @@
 //! The recorded history, as other programs get it.
 
+pub mod processes;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Utc};
@@ -47,7 +49,7 @@ impl Archive {
     self.is_recording.store(is_recording, Ordering::Relaxed);
   }
 
-  fn is_recording(&self) -> bool {
+  pub fn is_recording(&self) -> bool {
     self.is_recording.load(Ordering::Relaxed)
   }
 
@@ -253,6 +255,27 @@ struct Recorded {
   others: Vec<Name>,
 }
 
+/// Nothing is recorded later than `now`.
+fn until_now(
+  start: DateTime<Utc>,
+  end: DateTime<Utc>,
+  now: DateTime<Utc>,
+) -> Result<(DateTime<Utc>, DateTime<Utc>), QueryError> {
+  let invalid = |detail: &str| {
+    Err(QueryError::InvalidQuery {
+      detail: detail.to_owned(),
+    })
+  };
+  let end = end.min(now);
+  if start >= end {
+    return invalid("`start` is in the future.");
+  }
+  if start < DateTime::UNIX_EPOCH {
+    return invalid("`start` is before 1970.");
+  }
+  Ok((start, end))
+}
+
 struct Window {
   start: DateTime<Utc>,
   end: DateTime<Utc>,
@@ -261,18 +284,7 @@ struct Window {
 
 impl Window {
   fn new(query: &HistoryQuery, now: DateTime<Utc>) -> Result<Self, QueryError> {
-    let invalid = |detail: &str| {
-      Err(QueryError::InvalidQuery {
-        detail: detail.to_owned(),
-      })
-    };
-    let (start, end) = (query.start.to_utc(), query.end.to_utc().min(now));
-    if start >= end {
-      return invalid("`start` is in the future.");
-    }
-    if start < DateTime::UNIX_EPOCH {
-      return invalid("`start` is before 1970.");
-    }
+    let (start, end) = until_now(query.start.to_utc(), query.end.to_utc(), now)?;
     // Like the database, which rounds each end down to a millisecond.
     let length = (end.timestamp_millis() - start.timestamp_millis()) as u64;
     let minutes = length.div_ceil(u64::from(query.points()) * MINUTE_MS as u64);
@@ -660,6 +672,8 @@ mod tests {
       panic!("nine fans are too many: {too_many:?}");
     };
     assert!(detail.contains("\"Fan 8\""), "{detail}");
+
+    processes::tests::what_was_recorded_is_answered(&archive, now()).await;
 
     dispatch::shutdown().await.unwrap();
     let closed = ask(&query(&metrics, 60, 6)).await;
