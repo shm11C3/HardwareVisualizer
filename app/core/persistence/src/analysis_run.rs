@@ -198,6 +198,77 @@ fn filled(text: &str) -> Option<String> {
   (!text.is_empty()).then(|| text.to_owned())
 }
 
+/// A part of the PC that can change a result without being a condition of the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EnvironmentPart {
+  Cpu,
+  /// Every graphics card, because the one that did the work is not always known.
+  GraphicsCards,
+  Memory,
+  Motherboard,
+  GraphicsDriver,
+  OperatingSystem,
+}
+
+impl EnvironmentPart {
+  pub const ALL: [Self; 6] = [
+    Self::Cpu,
+    Self::GraphicsCards,
+    Self::Memory,
+    Self::Motherboard,
+    Self::GraphicsDriver,
+    Self::OperatingSystem,
+  ];
+
+  /// The stored spelling. Stable: it is written into the native database.
+  pub(crate) const fn key(self) -> &'static str {
+    match self {
+      Self::Cpu => "cpu",
+      Self::GraphicsCards => "graphics_cards",
+      Self::Memory => "memory",
+      Self::Motherboard => "motherboard",
+      Self::GraphicsDriver => "graphics_driver",
+      Self::OperatingSystem => "operating_system",
+    }
+  }
+
+  pub(crate) fn from_key(key: &str) -> Option<Self> {
+    Self::ALL.into_iter().find(|part| part.key() == key)
+  }
+}
+
+/// Why a recording ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordingEnd {
+  Stopped,
+  TimeLimit,
+  SystemSuspended,
+  RecorderFailed,
+}
+
+impl RecordingEnd {
+  const ALL: [Self; 4] = [
+    Self::Stopped,
+    Self::TimeLimit,
+    Self::SystemSuspended,
+    Self::RecorderFailed,
+  ];
+
+  /// The stored spelling. Stable: it is written into the native database.
+  pub(crate) const fn key(self) -> &'static str {
+    match self {
+      Self::Stopped => "stopped",
+      Self::TimeLimit => "time_limit",
+      Self::SystemSuspended => "system_suspended",
+      Self::RecorderFailed => "recorder_failed",
+    }
+  }
+
+  pub(crate) fn from_key(key: &str) -> Option<Self> {
+    Self::ALL.into_iter().find(|end| end.key() == key)
+  }
+}
+
 /// A recording that has ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recording {
@@ -210,15 +281,32 @@ pub struct Recording {
   /// Kept to the millisecond. Not an end time, because the clock of the PC can be
   /// set while a recording runs.
   pub duration: Duration,
+  pub end: RecordingEnd,
+  /// What the recorders lost, whatever they count. `None` when that is not known,
+  /// which is not the same as no loss.
+  pub lost: Option<u64>,
+  /// As the application read it at the start. A part that could not be read is
+  /// missing here and never a guess.
+  pub environment: BTreeMap<EnvironmentPart, String>,
 }
 
 impl Recording {
-  fn check(&self) -> Result<(), AnalysisRunRejection> {
+  /// The recording without surrounding spaces in its environment, and with a blank
+  /// part as one that could not be read.
+  fn checked(self) -> Result<Self, AnalysisRunRejection> {
     let name = &self.process_name;
     if name.trim().is_empty() || name.contains(['/', '\\']) {
       return Err(AnalysisRunRejection::NotAnExecutableName);
     }
-    Ok(())
+    let environment = self
+      .environment
+      .into_iter()
+      .filter_map(|(part, text)| Some((part, filled(&text)?)))
+      .collect();
+    Ok(Self {
+      environment,
+      ..self
+    })
   }
 }
 
@@ -267,7 +355,7 @@ pub async fn list() -> Result<Vec<AnalysisRun>, DispatchError> {
 
 /// Save a recording that has ended.
 pub async fn save(recording: Recording) -> Result<AnalysisRunId, AnalysisRunWriteError> {
-  recording.check()?;
+  let recording = recording.checked()?;
   Ok(dispatch::analysis_run::save(recording).await?)
 }
 
@@ -380,17 +468,48 @@ mod tests {
     }
   }
 
+  fn recording(process_name: &str) -> Recording {
+    Recording {
+      goal: AnalysisGoal::Latency,
+      process_name: process_name.to_owned(),
+      started_at: DateTime::UNIX_EPOCH,
+      duration: Duration::ZERO,
+      end: RecordingEnd::Stopped,
+      lost: Some(0),
+      environment: BTreeMap::new(),
+    }
+  }
+
+  #[test]
+  fn a_blank_part_of_the_environment_is_unknown() {
+    let text = |part, text: &str| (part, text.to_owned());
+    let recording = Recording {
+      environment: BTreeMap::from([
+        text(EnvironmentPart::Cpu, " Fixture CPU "),
+        text(EnvironmentPart::GraphicsDriver, " "),
+      ]),
+      ..recording("game.exe")
+    };
+
+    assert_eq!(
+      recording.checked().unwrap().environment,
+      BTreeMap::from([text(EnvironmentPart::Cpu, "Fixture CPU")])
+    );
+  }
+
+  #[test]
+  fn stored_keys_are_read_back() {
+    for part in EnvironmentPart::ALL {
+      assert_eq!(EnvironmentPart::from_key(part.key()), Some(part));
+    }
+    for end in RecordingEnd::ALL {
+      assert_eq!(RecordingEnd::from_key(end.key()), Some(end));
+    }
+  }
+
   #[test]
   fn the_application_is_a_name_and_not_a_path() {
-    let check = |name: &str| {
-      Recording {
-        goal: AnalysisGoal::Latency,
-        process_name: name.to_owned(),
-        started_at: DateTime::UNIX_EPOCH,
-        duration: Duration::ZERO,
-      }
-      .check()
-    };
+    let check = |name: &str| recording(name).checked().map(|_| ());
 
     assert_eq!(check("My Game.exe"), Ok(()));
     for name in ["", " ", r"C:\Users\me\game.exe", "/home/me/game"] {
