@@ -148,9 +148,11 @@ mod tests {
   use super::MismatchReason::{Different, Unchanged, Unknown};
   use super::*;
   use crate::analysis_run::{
-    AnalysisGoal, AnalysisRunId, Recording, RunOutcome, StatedCondition, ValueSource,
+    AnalysisGoal, AnalysisRunId, Recording, RecordingEnd, RunOutcome, StatedCondition,
+    ValueSource,
   };
   use chrono::DateTime;
+  use std::collections::BTreeMap;
   use std::time::Duration;
 
   const SCORE: &str = "CPU (Multiple Threads)";
@@ -170,6 +172,9 @@ mod tests {
         process_name: "Cinebench.exe".to_owned(),
         started_at: DateTime::UNIX_EPOCH,
         duration: Duration::from_secs(600),
+        end: RecordingEnd::Stopped,
+        lost: Some(0),
+        environment: BTreeMap::new(),
       },
       outcome: RunOutcome {
         conditions: RunCondition::ALL

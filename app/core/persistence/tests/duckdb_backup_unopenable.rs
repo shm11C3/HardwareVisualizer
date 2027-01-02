@@ -36,10 +36,10 @@ fn names(folder: &Path) -> Vec<String> {
 }
 
 /// A part of the newest upgrade step, and the SQL that takes the step back.
-const NEWEST_STEP: &str = "CREATE TABLE analysis_run_results";
-const UNDO_NEWEST_STEP: &str = "DROP TABLE analysis_run_conditions; \
-  DROP TABLE analysis_run_results; \
-  CREATE TABLE analysis_benchmark_results (run_id BIGINT PRIMARY KEY)";
+const NEWEST_STEP: &str = "CREATE TABLE analysis_run_environment";
+const UNDO_NEWEST_STEP: &str = "DROP TABLE analysis_run_environment; \
+  ALTER TABLE analysis_runs DROP COLUMN lost; \
+  ALTER TABLE analysis_runs DROP COLUMN recording_end";
 
 /// Without the shared dispatch boundary, so it can run beside the other test.
 #[tokio::test]

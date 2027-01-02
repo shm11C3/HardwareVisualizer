@@ -231,15 +231,15 @@ async fn a_backup_brings_the_history_back() {
     &backup,
     "older.hvbackup",
     &format!(
-      "DROP TABLE analysis_run_conditions; \
-       DROP TABLE analysis_run_results; \
-       CREATE TABLE analysis_benchmark_results (run_id BIGINT PRIMARY KEY); \
+      "DROP TABLE analysis_run_environment; \
+       ALTER TABLE analysis_runs DROP COLUMN lost; \
+       ALTER TABLE analysis_runs DROP COLUMN recording_end; \
        UPDATE __hv_native_metadata SET schema_version = {}, \
          source_schema_sha256 = 'another PC', source_rows = 5",
       last.from
     ),
   );
-  assert!(last.sql.contains("CREATE TABLE analysis_run_results"));
+  assert!(last.sql.contains("CREATE TABLE analysis_run_environment"));
   let mut permissions = std::fs::metadata(&older).unwrap().permissions();
   permissions.set_readonly(true);
   std::fs::set_permissions(&older, permissions).unwrap();
@@ -273,17 +273,24 @@ async fn a_backup_brings_the_history_back() {
   let truncated = elsewhere.path().join("truncated.hvbackup");
   let bytes = std::fs::read(&backup).unwrap();
   std::fs::write(&truncated, &bytes[..bytes.len() / 2]).unwrap();
-  // One changed byte in a recorded name, which only reading the row finds.
+  // One changed byte in a recorded name, which only reading the row finds. The name is
+  // also in parts of the file that opening it reads, and the layout decides where.
   let damaged = elsewhere.path().join("damaged.hvbackup");
-  let mut changed = bytes.clone();
-  let name = bytes
+  let mut opens = false;
+  for (name, _) in bytes
     .windows(6)
-    .rposition(|part| part == b"second")
-    .unwrap();
-  changed[name] = b'S';
-  std::fs::write(&damaged, changed).unwrap();
-  let read = read_backup(&damaged).await;
-  assert!(read.is_ok(), "{read:?}");
+    .enumerate()
+    .filter(|(_, part)| part == b"second")
+  {
+    let mut changed = bytes.clone();
+    changed[name] = b'S';
+    std::fs::write(&damaged, changed).unwrap();
+    opens = read_backup(&damaged).await.is_ok();
+    if opens {
+      break;
+    }
+  }
+  assert!(opens, "every changed name keeps the backup from opening");
   let now = || label("2026-12-07T00:00:00Z");
   for refused in [
     read_backup(&newer).await.map(|_| ()),

@@ -12,7 +12,7 @@ use super::native_database::{
   NativeIdentity, NativeIdentityMode, NativeSchemaDefinition, NativeSchemaUpgrade,
 };
 
-pub const NATIVE_SCHEMA_VERSION: u32 = 14;
+pub const NATIVE_SCHEMA_VERSION: u32 = 15;
 
 /// The tables of the version 1 baseline, ordered so a table is created after
 /// the tables its foreign keys reference (`storage_health_daily_records`
@@ -98,6 +98,7 @@ const NATIVE_ONLY_TABLES: &[&str] = &[
   "analysis_runs",
   "analysis_run_conditions",
   "analysis_run_results",
+  "analysis_run_environment",
 ];
 
 /// Version 2 (#2720): per-process GPU usage beside `PROCESS_STATS`.
@@ -192,6 +193,11 @@ const UPGRADES: &[NativeSchemaUpgrade] = &[
     from: 13,
     to: 14,
     sql: RUN_OUTCOMES_SQL,
+  },
+  NativeSchemaUpgrade {
+    from: 14,
+    to: 15,
+    sql: RUN_ENVIRONMENT_SQL,
   },
 ];
 
@@ -438,6 +444,23 @@ CREATE TABLE analysis_run_results (
   higher_is_better BOOLEAN NOT NULL,
   source VARCHAR NOT NULL,
   PRIMARY KEY (run_id, name)
+);
+";
+
+/// Version 15 (#3221): what decides whether a run counts in a comparison.
+///
+/// `recording_end` and `part` are the keys in `crate::analysis_run`. An unknown loss
+/// is `NULL`, and a part of the PC that could not be read has no row. DuckDB cannot add
+/// a `NOT NULL` column. Every run has a `recording_end`, because no build of the App saved a
+/// run before this version.
+const RUN_ENVIRONMENT_SQL: &str = "
+ALTER TABLE analysis_runs ADD COLUMN recording_end VARCHAR;
+ALTER TABLE analysis_runs ADD COLUMN lost BIGINT;
+CREATE TABLE analysis_run_environment (
+  run_id BIGINT NOT NULL,
+  part VARCHAR NOT NULL,
+  value VARCHAR NOT NULL,
+  PRIMARY KEY (run_id, part)
 );
 ";
 
