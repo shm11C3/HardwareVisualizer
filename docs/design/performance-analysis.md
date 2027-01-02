@@ -792,9 +792,10 @@ interval does not assume that both sides vary equally (Welch's method).
   each side. A PC that warms up otherwise looks like an effect.
 - **The number of runs was fixed before the first one.** Adding runs until there is a verdict
   finds more differences that do not exist.
-- **A repeated series counts the earlier ones.** When a series ends undecided, the user can
-  record another one for the same comparison. The verdict then uses the runs of all of them
-  and a 99% interval. Otherwise, repeating until there is a difference would find one.
+- **A repeated series counts the earlier ones.** The user can record another series for the same
+  comparison, for example after an undecided one. The verdict then uses the runs of all of them
+  and a 99% interval, whatever the earlier ones showed. Otherwise, repeating until there is a
+  difference would find one.
 - **It is at most the third series.** The error rate below holds for up to three.
 - **Hardware, driver and Windows version are known and the same**, unless one of them is the
   change.
@@ -835,13 +836,57 @@ by 2%.
 So "undecided" is a common and correct answer for a workload that varies. The application
 then says how much the runs varied, and that a steadier scene helps more than one more run.
 
-### What a run must save for this
+### What is saved for this
 
-- The change that the user made, as a part and as text, and the side that the run belongs to
-- The planned series, its number of runs and the place of this run in it
-- The hardware, graphics driver and Windows version at the start
-- How the recording ended, and the lost events
+**With every run**, whether it belongs to a series or not:
+
+- **Its environment:** the CPU, the graphics cards, the memory, the motherboard, the graphics
+  driver and the Windows version, as the application read them at the start. A part that
+  could not be read is missing, and is never guessed. These are kept apart from the
+  [conditions](#what-has-to-match), because a difference in them does not prevent the comparison.
+- **How the recording ended, and the lost events.** An unknown loss stays unknown, and such a run does
+  not count.
+
+**With a planned series**, before its first run:
+
+- The application, and the [conditions](#what-has-to-match) of both sides, such as the
+  workload, the version and the settings. They differ only in the part that changes. When
+  that part is not a condition, such as the graphics driver, its value on both sides is saved as well
+- The result that decides
+- The number of runs for each side
 - The version of the rules
+
+None of this can be changed afterwards. Each run of the series also keeps its side and its place.
+
+Rules that follow from this:
+
+- **The application gives the order**, such as A B B A. The user does not choose the side of
+  the next run.
+- **The application finds repeated series itself.** An earlier series counts when its
+  application, the part that changes with its value on both sides, all other conditions and the
+  deciding result are the same. So driver A against B is not repeated by driver B against C.
+  Text is compared as it was stated, so the application offers the values of earlier series to
+  choose from. When the user enters another text instead, such as 2560x1440 after 1440p, it
+  shows the earlier values and asks whether the new one really means something else.
+- **A repeated series keeps the sides.** B against A asks the same question as A against B, so
+  the application plans it in the direction of the earlier series.
+- **A series that was stopped halfway is continued**, not replaced by a new one. Until it is
+  complete, the values are shown without a verdict, so that nobody stops at a convenient
+  moment.
+- **A deleted run leaves its place empty.** The series then lacks a run that was planned, so it can
+  no longer be confirmed. Neither can a later series of the same comparison, because it uses the
+  runs of this one.
+- **Deleting a series keeps its runs** as ordinary saved runs.
+
+**These rules prevent honest mistakes, not deliberate ones.** A user who deletes an undecided
+series and plans it again gets a first series, and the error rate above no longer holds. The
+application keeps no record of what was deleted, but says this before it deletes a series.
+The results are the user's own, so nobody else is misled.
+
+**Replacing a part is usually compared, but not confirmed.** Nobody swaps a graphics card
+back and forth eight times. The runs before and after it are saved runs: the answer
+shows the difference and its interval, and says that something else may have changed in
+between.
 
 ### Open questions for comparisons
 
