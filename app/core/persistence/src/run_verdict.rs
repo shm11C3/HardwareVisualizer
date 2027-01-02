@@ -92,7 +92,9 @@ pub fn compare(
 /// The mean, and the square of its standard error.
 fn mean_and_squared_error(values: &[f64]) -> (f64, f64) {
   let count = values.len() as f64;
-  let mean = values.iter().sum::<f64>() / count;
+  // Adding up the distances from one value keeps the mean of equal values exact.
+  let first = values[0];
+  let mean = first + values.iter().map(|value| value - first).sum::<f64>() / count;
   let squares: f64 = values.iter().map(|value| (value - mean).powi(2)).sum();
   (mean, squares / (count - 1.0) / count)
 }
@@ -216,6 +218,15 @@ mod tests {
 
     assert_eq!(compare(9.0).verdict, Verdict::Better);
     assert_eq!(compare(10.0).verdict, Verdict::NoDifferenceThatMatters);
+  }
+
+  #[test]
+  fn rounding_does_not_make_equal_values_differ() {
+    // Ten times 0.1 adds up to slightly less than 1.
+    let found = super::compare(&[0.1; 4], &[0.1; 10], true, Percent95).unwrap();
+
+    assert_eq!((found.low, found.high), (0.0, 0.0));
+    assert_eq!(found.verdict, Verdict::NoDifferenceThatMatters);
   }
 
   #[test]
