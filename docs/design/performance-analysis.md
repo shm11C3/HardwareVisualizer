@@ -952,7 +952,8 @@ the decisions. The measurements behind them are in
 - A call matches when it ended within 50 µs of the row. PresentMon takes its time in another
   trace session. In the probe, with two test windows and 1,154 rows, the two times differed by
   at most 5.2 µs, and the next call of the same swap chain was at least 244 µs away. This
-  has not been measured in a real game.
+  was enough for all 18,968 frames recorded in
+  [one real game](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8306855070).
 - PresentMon can write a row for which the program made no `Present` call. In a test in the
   service, up to four such rows appeared per recording of a DXGI window. Their thread is
   unknown.
@@ -1077,7 +1078,7 @@ service on one PC and explained 79 of 80 imposed delays as expected. The merged 
 
 **Cost of recording**
 
-All values are from the prototype on one PC with 16 logical processors
+The values in this table are from the prototype on one PC with 16 logical processors
 ([service](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272518411),
 [application](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8272960114),
 [memory](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8273136069),
@@ -1094,25 +1095,25 @@ They are not limits that the product promises.
 | Memory of Windows for the trace buffers of the thread session                                          | Configured for 32 MB, up to 128 MB                                                                           |
 | Lost thread events                                                                                     | None up to about 1.2 million thread switches per second. Cities: Skylines II causes about 0.1 million        |
 
-**Measuring the cost again**
+**Cost of the product code**
 
-The product code is measured in the service once it records frames and threads together. The
-proposed limit is 2% of the frame time.
+The [measurement with the product code](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8306855070) used the service on the same PC. The proposed limit is 2%
+of the frame time. The values are the change of the mean frame time while threads and frames
+were recorded, with the 95% interval.
 
-- **Conditions:** nothing, nothing again, threads, frames, both. They follow each other in a
-  changing order in every round. The second "nothing" shows how large a difference can be by
-  chance.
-- **Reference:** a small recorder of `Present` calls runs all the time and gives the frame times.
-  The earlier test used a second PresentMon for this, which may have hidden a part of the cost.
-- **Rounds:** about 30. Twelve rounds left an uncertainty of about 1.5% of the frame time. The
-  result has to be clearly below or above 2%.
-- **Scene:** Cities: Skylines II, paused, as before, and one game or benchmark with a much higher
-  frame rate.
-- **Starts under full load:** at least 30, with the time of each step, to find the one that
-  did not start within 10 seconds.
-- If the cost stays above the limit, the maintainer decides from the result. Runs that are
-  compared with each other carry the same cost, but a single run shows a frame rate that is
-  too low by it.
+| Scene                                   | Frame rate | Limited by | Change                |
+| --------------------------------------- | ---------- | ---------- | --------------------- |
+| Cities: Skylines II, paused, 1280 x 720 | 54 fps     | CPU        | 0.33% (0.02 to 0.64)  |
+| Cities: Skylines II, paused, 4K         | 44 fps     | GPU        | 0.12% (0.08 to 0.17)  |
+| Test window with a game-like load       | 158 fps    | CPU        | 0.18% (-0.15 to 0.51) |
+
+- The cost is clearly below the limit in these scenes. Why the prototype cost 4.9% in the
+  first one was not examined.
+- Under full load, 30 of 30 recordings started, the slowest in 3.8 seconds.
+- **To repeat it:** compare nothing, nothing again, threads, frames, and both in a balanced
+  order. Take the frame times from a small recorder of `Present` calls that runs all the time.
+  Check that the GPU is not the limit, because a GPU limit hides work on the CPU. The
+  game has to stay in front at the same resolution.
 
 **Order of work**
 
@@ -1124,15 +1125,12 @@ proposed limit is 2% of the frame time.
 
 **Open questions for capture**
 
-- How to lower the cost of recording, if the new measurement confirms it. In Cities: Skylines
-  II it was 4.9%, and recording frames cost more than recording threads
+- What recording costs on a processor with fewer cores, and in a real game with a much higher
+  frame rate
 - What recording costs while a game's simulation runs. Its frame times varied too much to
   measure it
-- How to start a recording when no processor is free. One of 25 recordings did not start within
-  10 seconds
 - How to find the thread to start from in games that use Direct3D 9, OpenGL or Vulkan, and how
   many of the supported games need it
-- Whether 50 µs is enough to match rows with `Present` calls in a real game
 - Whether rows of a DXGI program without a `Present` call should be left out of the frame times
 - How much memory PresentMon needs, and which limit its job object should set
 - What else uses memory in the service under an extreme load. The history alone explains
