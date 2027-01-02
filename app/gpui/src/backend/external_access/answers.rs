@@ -77,11 +77,19 @@ pub fn process_usage(
   let gpu = gpu.filter(|gpu| gpu.age_milliseconds(now) < GPU_USE_IS_RECENT_MILLISECONDS);
   let known = latest.snapshot.processes.iter().map(|process| process.pid);
   let known: HashSet<u32> = known.collect();
+  let measured = processes.iter().filter(|process| {
+    // An id can be used again. The start is in seconds since 1970.
+    gpu.is_some_and(|gpu| process.start_time as i64 <= gpu.taken_at.timestamp())
+  });
+  let measured: HashSet<u32> = measured
+    .map(|process| process.pid.cast_unsigned())
+    .filter(|pid| known.contains(pid))
+    .collect();
   let gpu_percent = |name: &str| {
     let of_name = gpu?.snapshot.processes.iter();
     let of_name = of_name.filter(|process| process.name == name);
     let mut of_name = of_name
-      .filter(|process| known.contains(&process.pid))
+      .filter(|process| measured.contains(&process.pid))
       .peekable();
     // All of its processes started after the measurement.
     of_name.peek()?;
@@ -571,6 +579,13 @@ pub mod tests {
     restarted.processes[0].pid = 9;
     let restarted = Latest::new(Arc::new(restarted));
     assert_eq!(ask(Some(&restarted), UsageOrder::Cpu)[0].1, None);
+    // Nor does one whose id is used again.
+    let mut reused = processes();
+    for process in &mut reused {
+      process.start_time = measured.taken_at.timestamp() as u64 + 1;
+    }
+    let reused = process_usage(&latest, Some(&measured), reused, &Default::default());
+    assert_eq!(reused.programs[0].gpu_percent, None);
     // On some systems the monotonic clock stands still while the PC sleeps.
     let mut before_sleep = measured.clone();
     before_sleep.taken_at -= chrono::TimeDelta::seconds(31);
