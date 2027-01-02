@@ -6,8 +6,8 @@ use tokio::time::timeout;
 
 use crate::ipc::{Address, ConnectError, connect};
 use crate::query::{
-  Capabilities, Current, CurrentQuery, History, HistoryQuery, Inventory, Name,
-  ProcessUsage, ProcessUsageQuery, QueryError, QueryService, WorkloadPeriods,
+  Capabilities, CoolingInsight, Current, CurrentQuery, History, HistoryQuery, Inventory,
+  Name, ProcessUsage, ProcessUsageQuery, QueryError, QueryService, WorkloadPeriods,
   WorkloadPeriodsQuery,
 };
 use crate::wire::{self, MAX_ANSWER_BYTES, Query};
@@ -88,5 +88,9 @@ impl QueryService for Client {
     query: WorkloadPeriodsQuery,
   ) -> Result<WorkloadPeriods, QueryError> {
     self.ask(Query::WorkloadPeriods(query)).await
+  }
+
+  async fn cooling_insight(&self) -> Result<CoolingInsight, QueryError> {
+    self.ask(Query::CoolingInsight).await
   }
 }

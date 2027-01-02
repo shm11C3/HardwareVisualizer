@@ -1,0 +1,23 @@
+{
+  "hardware_changed_on": "2026-09-01",
+  "recording": true,
+  "result": {
+    "baseline": {
+      "average_celsius": 38.5,
+      "first_day": "2026-09-02",
+      "last_day": "2026-09-15"
+    },
+    "days_above_baseline": 5,
+    "difference_celsius": 6.25,
+    "kind": "compared",
+    "limits": ["room_temperature_unknown", "no_records_from_a_year_ago"],
+    "reading": "idle_temperature",
+    "recent": {
+      "average_celsius": 44.75,
+      "first_day": "2026-12-25",
+      "last_day": "2026-12-31"
+    },
+    "verdict": "rise",
+    "year_ago": null
+  }
+}

@@ -11,7 +11,7 @@ use crate::query::{
 
 /// Raise it with every change to a query, a result or this module. Both ends
 /// come from the same build, so nothing older has to be understood.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 pub const MAX_QUERY_BYTES: usize = 16 * 1024;
 pub const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
@@ -30,6 +30,7 @@ pub enum Query {
   MetricHistory(HistoryQuery),
   ProcessUsage(ProcessUsageQuery),
   WorkloadPeriods(WorkloadPeriodsQuery),
+  CoolingInsight,
 }
 
 /// The part every version can read, so a mismatch is recognized even when the
@@ -105,7 +106,7 @@ mod tests {
   use super::*;
   use crate::query::{Metric, UsageOrder};
 
-  fn queries() -> [Query; 7] {
+  fn queries() -> [Query; 8] {
     [
       Query::Capabilities,
       Query::Inventory,
@@ -131,6 +132,7 @@ mod tests {
         name: Some(Name::new("some.exe")),
         limit: None,
       }),
+      Query::CoolingInsight,
     ]
   }
 

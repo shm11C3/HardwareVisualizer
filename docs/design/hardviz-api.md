@@ -224,6 +224,17 @@ as unsupported until Core can say so.
   second for the programs and 1.4 seconds for the periods in a cloud container. The
   limit of 31 days leaves a slower PC room within the 10 seconds.
 
+### Cooling Insight
+
+- The answer is the verdict of the Cooling tab, from the same read: what was compared,
+  the baseline, the recent days, the same weeks a year ago, and the difference.
+- It has the limits of the verdict as codes: no room temperature was compared, and, only
+  then, there are no records from a year ago. A client is told to repeat them.
+- A baseline that is still being collected, too little recent idle time and a PC
+  without a CPU temperature are results of their own, never a verdict.
+- Of the last Hardware Change only the date is returned, because nothing before it is
+  compared. Its parts and its note are not.
+
 ### Device identity
 
 Live GPU ids and the archive use different keys

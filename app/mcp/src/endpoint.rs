@@ -113,6 +113,7 @@ async fn answer<S: QueryService>(service: &S, query: Query) -> Vec<u8> {
       Ok(()) => service.workload_periods(query).await,
       Err(error) => Err(error),
     }),
+    Query::CoolingInsight => encode(service.cooling_insight().await),
   }
 }
 
@@ -146,9 +147,9 @@ mod tests {
 
   use super::*;
   use crate::query::{
-    Capabilities, Current, CurrentQuery, History, HistoryQuery, HistorySubject,
-    Inventory, Metric, Name, Point, ProcessUsage, ProcessUsageQuery, Series, Unit,
-    WorkloadPeriods, WorkloadPeriodsQuery,
+    Capabilities, CoolingInsight, Current, CurrentQuery, History, HistoryQuery,
+    HistorySubject, Inventory, Metric, Name, Point, ProcessUsage, ProcessUsageQuery,
+    Series, Unit, WorkloadPeriods, WorkloadPeriodsQuery,
   };
 
   /// Answers `inventory`, never finishes `current`.
@@ -182,6 +183,10 @@ mod tests {
       &self,
       _: WorkloadPeriodsQuery,
     ) -> Result<WorkloadPeriods, QueryError> {
+      pending().await
+    }
+
+    async fn cooling_insight(&self) -> Result<CoolingInsight, QueryError> {
       pending().await
     }
   }

@@ -3,6 +3,7 @@
 //! Doc comments on fields become descriptions in the JSON Schema an AI client
 //! reads, so they are written for that reader.
 
+mod cooling;
 mod history;
 mod processes;
 
@@ -13,6 +14,10 @@ use chrono::{DateTime, Utc};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
+pub use cooling::{
+  CoolingComparison, CoolingInsight, CoolingLimit, CoolingReading, CoolingResult,
+  CoolingVerdict, CoolingWindow,
+};
 pub use history::{
   History, HistoryCapability, HistoryQuery, HistorySubject, Point, Series,
 };
@@ -53,6 +58,10 @@ pub trait QueryService: Send + Sync + 'static {
     &self,
     query: WorkloadPeriodsQuery,
   ) -> impl Future<Output = Result<WorkloadPeriods, QueryError>> + Send;
+
+  fn cooling_insight(
+    &self,
+  ) -> impl Future<Output = Result<CoolingInsight, QueryError>> + Send;
 }
 
 /// Why a query has no answer.

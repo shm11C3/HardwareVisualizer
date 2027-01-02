@@ -3,12 +3,14 @@
 
 use chrono::{DateTime, TimeDelta, Utc};
 use hardviz_mcp::query::{
-  Capabilities, ClockLimitReason, Cpu, Current, CurrentQuery, Drive, DriveKind, Gpu,
-  History, HistoryCapability, HistoryQuery, HistorySubject, Inventory, Memory, Metric,
-  MetricCapability, MetricReading, Motherboard, Name, Platform, Point, ProcessUsage,
-  ProcessUsageQuery, ProgramUsage, QueryError, QueryService, Reading, RecordedRange,
-  RecordedUsage, Series, Subject, Support, UsageSummary, UsageTime, Value,
-  WorkloadPeriod, WorkloadPeriods, WorkloadPeriodsQuery,
+  Capabilities, ClockLimitReason, CoolingComparison, CoolingInsight, CoolingLimit,
+  CoolingReading, CoolingResult, CoolingVerdict, CoolingWindow, Cpu, Current,
+  CurrentQuery, Drive, DriveKind, Gpu, History, HistoryCapability, HistoryQuery,
+  HistorySubject, Inventory, Memory, Metric, MetricCapability, MetricReading,
+  Motherboard, Name, Platform, Point, ProcessUsage, ProcessUsageQuery, ProgramUsage,
+  QueryError, QueryService, Reading, RecordedRange, RecordedUsage, Series, Subject,
+  Support, UsageSummary, UsageTime, Value, WorkloadPeriod, WorkloadPeriods,
+  WorkloadPeriodsQuery,
 };
 
 pub struct Sample;
@@ -252,6 +254,31 @@ impl QueryService for Sample {
       }],
       period_count: 1,
       range,
+    })
+  }
+
+  async fn cooling_insight(&self) -> Result<CoolingInsight, QueryError> {
+    let window = |first_day: &str, last_day: &str, average_celsius| CoolingWindow {
+      first_day: first_day.parse().unwrap(),
+      last_day: last_day.parse().unwrap(),
+      average_celsius,
+    };
+    Ok(CoolingInsight {
+      result: CoolingResult::Compared(CoolingComparison {
+        verdict: CoolingVerdict::Rise,
+        reading: CoolingReading::IdleTemperature,
+        baseline: window("2026-09-02", "2026-09-15", 38.5),
+        recent: window("2026-12-25", "2026-12-31", 44.75),
+        difference_celsius: 6.25,
+        year_ago: None,
+        days_above_baseline: 5,
+        limits: vec![
+          CoolingLimit::RoomTemperatureUnknown,
+          CoolingLimit::NoRecordsFromAYearAgo,
+        ],
+      }),
+      recording: true,
+      hardware_changed_on: Some("2026-09-01".parse().unwrap()),
     })
   }
 }

@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use hardviz_mcp::McpServer;
 use hardviz_mcp::query::{
-  Capabilities, Current, CurrentQuery, History, HistoryQuery, Inventory, Name,
-  ProcessUsage, ProcessUsageQuery, QueryError, QueryService, WorkloadPeriods,
+  Capabilities, CoolingInsight, Current, CurrentQuery, History, HistoryQuery, Inventory,
+  Name, ProcessUsage, ProcessUsageQuery, QueryError, QueryService, WorkloadPeriods,
   WorkloadPeriodsQuery,
 };
 use sample::Sample;
@@ -122,7 +122,7 @@ async fn the_tool_list_is_as_recorded() {
   let mut client = Client::with_handshake(Sample).await;
   let answer = client.request("tools/list", json!({})).await;
   let tools = answer["result"]["tools"].as_array().unwrap();
-  assert_eq!(tools.len(), 6);
+  assert_eq!(tools.len(), 7);
   for tool in tools {
     assert_eq!(tool["annotations"]["readOnlyHint"], true);
     assert_golden(&format!("{}.schema", tool["name"].as_str().unwrap()), tool);
@@ -152,6 +152,7 @@ async fn the_results_are_as_recorded() {
       "get_workload_periods",
       json!({ "start": "2027-01-01T07:30:00+09:00", "end": "2026-12-31T23:30:00Z" }),
     ),
+    ("get_cooling_insight", json!({})),
   ] {
     let answer = client.call(tool, arguments).await;
     let result = &answer["result"];
@@ -230,6 +231,7 @@ async fn wrong_arguments_are_a_tool_error_the_model_can_read() {
       "metric",
     ),
     ("get_hardware_info", json!({ "gpu": 1 }), "gpu"),
+    ("get_cooling_insight", json!({ "days": 90 }), "days"),
     (
       "get_metric_history",
       json!({
@@ -303,13 +305,17 @@ impl QueryService for Closed {
   ) -> Result<WorkloadPeriods, QueryError> {
     Err(QueryError::HistoryUnavailable)
   }
+
+  async fn cooling_insight(&self) -> Result<CoolingInsight, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
 }
 
 #[tokio::test]
 async fn the_tools_are_listed_and_explain_themselves_while_the_app_is_closed() {
   let mut client = Client::with_handshake(Closed).await;
   let list = client.request("tools/list", json!({})).await;
-  assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
+  assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7);
 
   let closed = error_of(&client.call("get_capabilities", json!({})).await);
   assert_eq!(closed["code"], "app_unavailable");
@@ -363,6 +369,10 @@ impl QueryService for Askers {
     &self,
     _: WorkloadPeriodsQuery,
   ) -> Result<WorkloadPeriods, QueryError> {
+    Err(QueryError::HistoryUnavailable)
+  }
+
+  async fn cooling_insight(&self) -> Result<CoolingInsight, QueryError> {
     Err(QueryError::HistoryUnavailable)
   }
 }

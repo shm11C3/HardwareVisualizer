@@ -1,5 +1,6 @@
 //! The recorded history, as other programs get it.
 
+mod cooling;
 pub mod processes;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -674,6 +675,7 @@ mod tests {
     assert!(detail.contains("\"Fan 8\""), "{detail}");
 
     processes::tests::what_was_recorded_is_answered(&archive, now()).await;
+    cooling::tests::a_hardware_change_has_only_its_date(&archive).await;
 
     dispatch::shutdown().await.unwrap();
     let closed = ask(&query(&metrics, 60, 6)).await;
