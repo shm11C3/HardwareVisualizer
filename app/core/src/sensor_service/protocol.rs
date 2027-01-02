@@ -177,6 +177,52 @@ impl Interval {
   }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GraphicsRuntime {
+  Dxgi,
+  D3d9,
+  /// Includes OpenGL and Vulkan, which the recorder does not tell apart.
+  Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PresentMode {
+  HardwareLegacyFlip,
+  HardwareLegacyCopy,
+  HardwareIndependentFlip,
+  HardwareComposedIndependentFlip,
+  ComposedFlip,
+  ComposedCopyGpu,
+  ComposedCopyCpu,
+  Other,
+}
+
+/// One row of PresentMon. With frame generation, an application frame can have more
+/// than one row, so a row count is not an application frame rate.
+///
+/// Durations are milliseconds. `None` means the recorder had no value, which is
+/// different from a measured zero.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FrameSample {
+  pub process_id: u32,
+  pub swap_chain: u64,
+  /// When the CPU started the frame, in performance counter ticks.
+  pub start_qpc: i64,
+  pub runtime: GraphicsRuntime,
+  pub sync_interval: i32,
+  pub allows_tearing: bool,
+  pub present_mode: PresentMode,
+  pub frame_ms: Option<f32>,
+  pub cpu_busy_ms: Option<f32>,
+  pub cpu_wait_ms: Option<f32>,
+  pub gpu_latency_ms: Option<f32>,
+  pub gpu_time_ms: Option<f32>,
+  pub gpu_busy_ms: Option<f32>,
+  pub gpu_wait_ms: Option<f32>,
+  pub display_latency_ms: Option<f32>,
+  pub displayed_ms: Option<f32>,
+}
+
 /// What a thread did in a part of an interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThreadWork {
