@@ -39,7 +39,7 @@ impl OutputReader {
         _ => (part, false),
       };
 
-      if self.pending.len() + text.len() > MAX_LINE {
+      if self.interrupted.len() + self.pending.len() + text.len() > MAX_LINE {
         self.too_long = true;
         self.pending.clear();
       }
@@ -74,7 +74,7 @@ impl OutputReader {
       return None;
     }
     let columns = text.split(',').collect::<Vec<_>>();
-    if columns.len() < Layout::MIN_COLUMNS {
+    if columns.len() < Layout::MIN_COLUMNS && columns[0] != Layout::FIRST_COLUMN {
       return Some(Line::Malformed);
     }
 
@@ -104,6 +104,7 @@ struct Layout {
 }
 
 impl Layout {
+  const FIRST_COLUMN: &'static str = "Application";
   /// The name of the program and the needed columns.
   const MIN_COLUMNS: usize = 1 + Self::NEEDED.len();
   const NEEDED: [&'static str; 16] = [
@@ -127,7 +128,7 @@ impl Layout {
   ];
 
   fn from_header(header: &[&str]) -> Option<Self> {
-    if header.first() != Some(&"Application") {
+    if header.first() != Some(&Self::FIRST_COLUMN) {
       return None;
     }
 
@@ -414,11 +415,30 @@ mod tests {
   }
 
   #[test]
+  fn a_row_that_status_lines_interrupt_again_and_again_does_not_grow_without_end() {
+    let part = format!("{}{STATUS}", "a".repeat(1000));
+    let mut reader = OutputReader::default();
+    let mut lines = Vec::new();
+    reader.feed(HEADER.as_bytes(), |line| lines.push(line));
+    for _ in 0..100 {
+      reader.feed(part.as_bytes(), |line| lines.push(line));
+      assert!(reader.interrupted.len() <= MAX_LINE);
+    }
+    assert!(lines.contains(&Line::Malformed));
+    assert!(lines.contains(&Line::OverflowedPresents(0)));
+
+    lines.clear();
+    reader.feed(format!("\n{ROW}").as_bytes(), |line| lines.push(line));
+    assert_eq!(lines.last(), Some(&Line::Frame(expected())));
+  }
+
+  #[test]
   fn a_different_column_layout_is_reported_instead_of_guessed() {
     for header in [
       HEADER.replace("CPUStartQPC", "CPUStartTime"),
       HEADER.replace("MsFlipDelay", "FrameTime"),
       HEADER.replace("Application", "Process"),
+      "Application,ProcessID\r\n".into(),
     ] {
       assert_eq!(read(&[header.as_bytes()]), [Line::UnknownLayout]);
     }
