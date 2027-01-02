@@ -86,7 +86,14 @@ Analysis reports that capture is unavailable and other monitoring continues.
 PresentMon is bundled rather than offered through
 [External Component Setup](0024-external-component-setup.md). Unlike PawnIO, it
 installs no driver, is not shared with other applications and is removed with
-this one. Starting a recording remains an explicit user action.
+this one.
+
+Nothing is recorded without an explicit user action: the user starts a recording,
+or allows automatic recording for one chosen application (amended 2027-01-03).
+Having to start each one was too much to ask, and a run from before a change
+cannot be made up for later. The
+[design](../design/performance-analysis.md#recording-without-starting-it-each-time-proposed)
+holds the details.
 
 ## Alternatives Considered
 
