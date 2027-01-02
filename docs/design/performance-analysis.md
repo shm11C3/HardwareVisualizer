@@ -337,11 +337,15 @@ The answer helps the user decide whether to change a setting or replace a part. 
 what limits the application and how certain that is. It does not advise buying or
 replacing anything; the user draws that conclusion.
 
-| Hypothesis                       | What the answer names                |
-| -------------------------------- | ------------------------------------ |
-| **GPU work of this application** | GPU performance                      |
-| **CPU work of one thread**       | CPU performance with one thread      |
-| **CPU work of several threads**  | CPU performance with several threads |
+| Hypothesis                       | What the answer names    |
+| -------------------------------- | ------------------------ |
+| **GPU work of this application** | GPU performance          |
+| **CPU work of one thread**       | CPU performance per core |
+| **CPU work of several threads**  | CPU performance per core |
+
+Both CPU hypotheses name the performance per core. In the second one, the threads run in
+turn, so more cores would not shorten that chain. The answer says that several threads
+share the work.
 
 The other hypotheses name their own cause, such as a frame cap or another program, and
 not the performance of a part.
