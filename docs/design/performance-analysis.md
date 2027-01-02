@@ -93,6 +93,10 @@ for more than the one before:
 - A run starts when the allowed application starts while HardwareVisualizer is running. It ends
   with the application or at the time limit of a capture. It is as visible as any other
   recording and can be stopped.
+- **Automatic recording may not work for games with anti-cheat.** It starts after the game, and some
+  anti-cheat software [denies a capture](../adr/0036-performance-capture-in-the-sensor-service.md)
+  from then on. The application shows this beside the permission, with the advice to start a
+  recording before the game. It does not keep a capture running just in case.
 - Only one capture runs at a time, and one that the user starts goes first.
 - **Automatic runs have a limited lifetime.** Runs that the user started are kept until the user
   deletes them.
