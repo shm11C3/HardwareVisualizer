@@ -792,9 +792,10 @@ interval does not assume that both sides vary equally (Welch's method).
   each side. A PC that warms up otherwise looks like an effect.
 - **The number of runs was fixed before the first one.** Adding runs until there is a verdict
   finds more differences that do not exist.
-- **A repeated series counts the earlier ones.** When a series ends undecided, the user can
-  record another one for the same comparison. The verdict then uses the runs of all of them
-  and a 99% interval. Otherwise, repeating until there is a difference would find one.
+- **A repeated series counts the earlier ones.** The user can record another series for the same
+  comparison, for example after an undecided one. The verdict then uses the runs of all of them
+  and a 99% interval, whatever the earlier ones showed. Otherwise, repeating until there is a
+  difference would find one.
 - **It is at most the third series.** The error rate below holds for up to three.
 - **Hardware, driver and Windows version are known and the same**, unless one of them is the
   change.
@@ -861,7 +862,7 @@ Rules that follow from this:
 
 - **The application gives the order**, such as A B B A. The user does not choose the side of
   the next run.
-- **The application finds repeated series itself.** An earlier undecided series counts when its
+- **The application finds repeated series itself.** An earlier series counts when its
   application, the part that changes with its value on both sides, all other conditions and the
   deciding result are the same. So driver A against B is not repeated by driver B against C.
   Text is compared as it was stated, so the application offers the values of earlier series to
