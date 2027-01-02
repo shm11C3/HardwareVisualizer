@@ -134,12 +134,13 @@ its metric and target when known.
 _Avoid_: Utilization threshold, hardware alert, tuning preset
 
 **Analysis Run**:
-A bounded, explicitly started recording of a selected application or workload,
-with its time interval and available time-correlated evidence. It includes the
+A bounded recording of a selected application or workload, with its time interval
+and available time-correlated evidence. The user starts it, or has allowed
+automatic recording for that application. It includes the
 performance outcome when observable; otherwise, a user-marked symptom interval
 anchors the investigation without inventing a measurement. Its recorded interval
 is not necessarily the application's entire lifetime.
-_Avoid_: Workload Period, play time, Hardware Archive, automatic session
+_Avoid_: Workload Period, play time, Hardware Archive
 
 **Performance Evidence**:
 A measurement or recorded observation within an Analysis Run, with its

@@ -21,12 +21,12 @@ live monitoring and historical analysis. It turns a user's performance
 question into a measurable improvement exercise, rather than another
 utilization chart or a generic list of upgrade recommendations.
 
-| Capability                   | Question it answers                                         | Time and subject                                        |
-| ---------------------------- | ----------------------------------------------------------- | ------------------------------------------------------- |
-| Performance Screen           | What is the machine doing now?                              | Current readings and short-window Usage Graphs          |
-| System Specifications Screen | What hardware and configuration are available?              | Machine and device facts                                |
-| Insights Screen              | What happened during this period?                           | Archived hardware and process observations              |
-| Performance Analysis Screen  | What limits this workload's outcome, and did a change help? | An explicitly recorded Analysis Run and comparable runs |
+| Capability                   | Question it answers                                         | Time and subject                               |
+| ---------------------------- | ----------------------------------------------------------- | ---------------------------------------------- |
+| Performance Screen           | What is the machine doing now?                              | Current readings and short-window Usage Graphs |
+| System Specifications Screen | What hardware and configuration are available?              | Machine and device facts                       |
+| Insights Screen              | What happened during this period?                           | Archived hardware and process observations     |
+| Performance Analysis Screen  | What limits this workload's outcome, and did a change help? | A recorded Analysis Run and comparable runs    |
 
 ## Product claim
 
@@ -72,6 +72,67 @@ threshold-derived interval remains distinct from the Analysis Run's recorded
 interval. Cooling Insight and Hardware Change retain their existing historical
 thermal semantics. The walkthroughs attached to issue #3214 show illustrative
 outcomes, not final UI or measured performance.
+
+## Recording without starting it each time (proposed)
+
+An answer that needs a recording on every occasion asks too much. Users forget to start it, and
+after a change it is too late to record the time before. So there are three ways in, and each asks
+for more than the one before:
+
+| Way in                                              | What the user does             | What it gives                                                     |
+| --------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------- |
+| Applications that recently used much of the CPU/GPU | Nothing                        | Candidates to analyze. Usage alone does not name a limit          |
+| Automatic recording                                 | Allows it once per application | An answer after ordinary use, and runs from before a later change |
+| [A planned series](#comparing-runs-proposed)        | Records each run as asked      | A confirmed difference                                            |
+
+- **Nothing is recorded before the user allows it**, for one chosen application at a time. The
+  permission can be taken back, and the screen lists every application that has one. Recording
+  every application would include ones that the user never asked about.
+- **Before the permission, the application says what it means:** what is recorded, and that a
+  game with anti-cheat is untested unless it was tested.
+- A run starts when the allowed application starts while HardwareVisualizer is running. It ends
+  with the application or at the time limit of a capture. It is as visible as any other
+  recording and can be stopped.
+- **Automatic recording may not work for games with anti-cheat.** It starts after the game, and some
+  anti-cheat software [denies a capture](../adr/0036-performance-capture-in-the-sensor-service.md)
+  from then on. The application shows this beside the permission, with the advice to start a
+  recording before the game. It does not keep a capture running just in case.
+- Only one capture runs at a time, and one that the user starts goes first.
+- **Automatic runs have a limited lifetime.** Runs that the user started are kept until the user
+  deletes them.
+- **They can be compared, never confirmed.** Nobody kept the conditions equal. An automatic run
+  gets no place in a planned series.
+- **The application notices changes of the PC itself**, such as a new graphics driver, because
+  every run keeps its environment. It can then offer the runs from before and after. It cannot
+  read the settings of a game or the scene that was played.
+
+**Asking about the settings.** A question during or right after a game is a nuisance, and nobody
+remembers whether a scene was the same two weeks ago. So the application asks as little as it can:
+
+- **It asks only on the screen of the comparison**, when the user opens it. There is no
+  notification.
+- **It asks one question: did you change the graphics settings in between?** A change that one
+  made is easier to remember than whether everything was the same. The answer is kept, so it is
+  asked once.
+- **It does not ask about the scene.** It states the workload of an automatic run as ordinary
+  use, so such runs match each other and never a run of a named scene. Different scenes then
+  show up as variation between the runs, and a large variation gives "undecided".
+- **It does not ask about the version**, but reads it from the executable.
+
+| Answer                  | What the user sees                                                            |
+| ----------------------- | ----------------------------------------------------------------------------- |
+| Not changed             | The difference with its interval, never as confirmed                          |
+| Changed                 | The values only, and that the effects of the two changes cannot be told apart |
+| Not known, or no answer | The values only                                                               |
+
+A game that gets heavier as the user advances can look like the effect of a new driver. The
+comparison says so beside every difference between automatic runs.
+
+Open questions:
+
+- How reliable the version of the executable is. A game can be updated without changing it
+- The cost and the size of recordings up to the time limit. Only short ones were measured
+- Which part of a longer use to record, and how long to keep automatic runs
 
 ## Evidence and uncertainty
 
@@ -730,7 +791,7 @@ of the analysis of each goal.
 There are two ways to get one. Both use the same check of the conditions and the same verdict:
 
 - **A planned series.** The user names the change, and the application says which side to
-  record next. Only this can confirm a difference.
+  record next. Only this can confirm a difference. It can be repeated.
 - **Saved runs.** The user chooses runs that exist already. The difference and its interval are
   shown, but never as confirmed. From there, the user can plan a series for the same change.
 
@@ -792,11 +853,11 @@ interval does not assume that both sides vary equally (Welch's method).
   each side. A PC that warms up otherwise looks like an effect.
 - **The number of runs was fixed before the first one.** Adding runs until there is a verdict
   finds more differences that do not exist.
-- **A repeated series counts the earlier ones.** The user can record another series for the same
-  comparison, for example after an undecided one. The verdict then uses the runs of all of them
+- **A repetition counts the earlier rounds.** The user can record another round of the same
+  series, for example after an undecided one. The verdict then uses the runs of all complete rounds
   and a 99% interval, whatever the earlier ones showed. Otherwise, repeating until there is a
   difference would find one.
-- **It is at most the third series.** The error rate below holds for up to three.
+- **There are at most three rounds.** The error rate below holds for up to three.
 - **Hardware, driver and Windows version are known and the same**, unless one of them is the
   change.
 
@@ -811,7 +872,7 @@ recorded more runs until a difference appeared.
 [Calculated](https://github.com/shm11C3/HardwareVisualizer/issues/3221#issuecomment-8307090022), not measured. The simulated runs vary by 1% (standard deviation of a normal
 distribution), or by 1% and 2% where there are two values. Each value is the share of 20,000
 comparisons in which the rules found a difference, although there was none. The repeated
-series were calculated with 2% and 4%.
+rounds were calculated with 2% and 4%.
 
 | Case                                                                          | Found a difference |
 | ----------------------------------------------------------------------------- | ------------------ |
@@ -819,8 +880,8 @@ series were calculated with 2% and 4%.
 | The same while the PC becomes 3% slower during the series                     | 0.4%               |
 | The same, but all runs of one side first                                      | 37%                |
 | Runs added after four, six and eight until there is a verdict                 | 5% to 9%           |
-| Up to three series of four runs a side, each judged alone                     | 11% to 12%         |
-| Up to three series, judged as described above                                 | 5%                 |
+| Up to three rounds of four runs a side, each judged alone                     | 11% to 12%         |
+| Up to three rounds, judged as described above                                 | 5%                 |
 | The four best of six runs chosen on one side, and the four worst on the other | 32%                |
 
 How much the runs vary decides what four runs a side can show:
@@ -830,7 +891,7 @@ How much the runs vary decides what four runs a side can show:
 | 1%                       | 91%                        | 100%                       |
 | 2%                       | 38%                        | 79%                        |
 
-With up to three series, a true change of 3% is found in 82% of the cases when the runs vary
+With up to three rounds, a true change of 3% is found in 82% of the cases when the runs vary
 by 2%.
 
 So "undecided" is a common and correct answer for a workload that varies. The application
@@ -844,44 +905,44 @@ then says how much the runs varied, and that a steadier scene helps more than on
   driver and the Windows version, as the application read them at the start. A part that
   could not be read is missing, and is never guessed. These are kept apart from the
   [conditions](#what-has-to-match), because a difference in them does not prevent the comparison.
-- **How the recording ended, and the lost events.** An unknown loss stays unknown, and such a run does
-  not count.
+- **How the recording ended, and the lost events.** An unknown loss stays unknown, and such a
+  run does not count.
 
 **With a planned series**, before its first run:
 
-- The application, and the [conditions](#what-has-to-match) of both sides, such as the
-  workload, the version and the settings. They differ only in the part that changes. When
-  that part is not a condition, such as the graphics driver, its value on both sides is saved as well
+- The application, and the [conditions](#what-has-to-match) of both sides, such as the workload,
+  the version and the settings. They differ only in the part that changes. When that part is not
+  a condition, such as the graphics driver, its value on both sides is saved as well
 - The result that decides
-- The number of runs for each side
+- The number of runs for each side in one round
 - The version of the rules
 
-None of this can be changed afterwards. Each run of the series also keeps its side and its place.
+None of this can be changed afterwards. Only the number of rounds grows. Each run of the series also
+keeps its place, which decides its side.
 
 Rules that follow from this:
 
 - **The application gives the order**, such as A B B A. The user does not choose the side of
   the next run.
-- **The application finds repeated series itself.** An earlier series counts when its
-  application, the part that changes with its value on both sides, all other conditions and the
-  deciding result are the same. So driver A against B is not repeated by driver B against C.
-  Text is compared as it was stated, so the application offers the values of earlier series to
-  choose from. When the user enters another text instead, such as 2560x1440 after 1440p, it
-  shows the earlier values and asks whether the new one really means something else.
-- **A repeated series keeps the sides.** B against A asks the same question as A against B, so
-  the application plans it in the direction of the earlier series.
-- **A series that was stopped halfway is continued**, not replaced by a new one. Until it is
-  complete, the values are shown without a verdict, so that nobody stops at a convenient
-  moment.
+- **A repetition belongs to its series.** The user repeats a complete series instead of planning
+  it again, so the change and the conditions are never entered twice. The application does not
+  guess whether two series ask the same question. Such a guess would depend on wording, on the
+  order of the sides and on what was deleted since.
+- **A series that was stopped halfway is continued**, and only a complete one can be repeated.
+  Until the first round is complete, the values are shown without a verdict, so that nobody
+  stops at a convenient moment. An unfinished repetition does not change what the earlier rounds
+  say.
+- **A round needs runs that are recorded after it was planned.** A result that is already known must
+  not decide which runs count.
 - **A deleted run leaves its place empty.** The series then lacks a run that was planned, so it can
-  no longer be confirmed. Neither can a later series of the same comparison, because it uses the
-  runs of this one.
+  no longer be confirmed, in any round.
 - **Deleting a series keeps its runs** as ordinary saved runs.
 
-**These rules prevent honest mistakes, not deliberate ones.** A user who deletes an undecided
-series and plans it again gets a first series, and the error rate above no longer holds. The
-application keeps no record of what was deleted, but says this before it deletes a series.
-The results are the user's own, so nobody else is misled.
+**What this does not prevent:** a user who plans the same question as a new series gets a first
+round, and three such series are wrong in 11% to 12% of the cases. So the application shows the
+series that exist for the application before it plans another one. The same is true after
+deleting a series, and the application says so before it deletes one. The results are the user's
+own, so nobody else is misled.
 
 **Replacing a part is usually compared, but not confirmed.** Nobody swaps a graphics card
 back and forth eight times. The runs before and after it are saved runs: the answer
@@ -906,7 +967,7 @@ the decisions. The measurements behind them are in
 | Part                                    | State                                                                                                                                                                                                                                |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Recording threads                       | Merged ([#3604](https://github.com/shm11C3/HardwareVisualizer/pull/3604), [#3610](https://github.com/shm11C3/HardwareVisualizer/pull/3610), [#3623](https://github.com/shm11C3/HardwareVisualizer/pull/3623)). No screen uses it yet |
-| Recording frames, the presenting thread | In review ([#3646](https://github.com/shm11C3/HardwareVisualizer/pull/3646), [#3647](https://github.com/shm11C3/HardwareVisualizer/pull/3647)). No screen uses it yet                                                                |
+| Recording frames, the presenting thread | Merged ([#3646](https://github.com/shm11C3/HardwareVisualizer/pull/3646), [#3647](https://github.com/shm11C3/HardwareVisualizer/pull/3647)). No screen uses it yet                                                                   |
 
 **One capture for frames and threads**
 
@@ -1039,7 +1100,8 @@ service on one PC and explained 79 of 80 imposed delays as expected. The merged 
 
 - The service reads the scheduler, drive read and page read events itself, in its own
   trace session. PresentMon is not involved.
-- These events cover every program, more than 100,000 per second in ordinary use. The service keeps only what each thread did in about the last 10 seconds.
+- These events cover every program, more than 100,000 per second in ordinary use. The service
+  keeps only what each thread did in about the last 10 seconds.
 - The application asks questions instead of receiving events:
   - What one thread did in an interval. The answer splits the interval into parts such as
     running, ready and waiting, and names the thread behind each part. A wait that ended
