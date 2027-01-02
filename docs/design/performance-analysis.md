@@ -739,7 +739,7 @@ the decisions. The measurements behind them are in
 | Part                                    | State                                                                                                                                                                                                                                |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Recording threads                       | Merged ([#3604](https://github.com/shm11C3/HardwareVisualizer/pull/3604), [#3610](https://github.com/shm11C3/HardwareVisualizer/pull/3610), [#3623](https://github.com/shm11C3/HardwareVisualizer/pull/3623)). No screen uses it yet |
-| Recording frames, the presenting thread | In review ([#3646](https://github.com/shm11C3/HardwareVisualizer/pull/3646) and the change after it). No screen uses it yet                                                                                                          |
+| Recording frames, the presenting thread | In review ([#3646](https://github.com/shm11C3/HardwareVisualizer/pull/3646), [#3647](https://github.com/shm11C3/HardwareVisualizer/pull/3647)). No screen uses it yet                                                                |
 
 **One capture for frames and threads**
 
@@ -830,7 +830,10 @@ the decisions. The measurements behind them are in
 - A call matches when it ended within 50 µs of the row. PresentMon takes its time in another
   trace session. In the probe, with two test windows and 1,154 rows, the two times differed by
   at most 5.2 µs, and the next call of the same swap chain was at least 244 µs away. This
-  has not been measured in a real game or under full load.
+  has not been measured in a real game.
+- PresentMon can write a row for which the program made no `Present` call. In a test in the
+  service, one to four such rows appeared per recording of a DXGI window. Their thread is
+  unknown.
 - These events exist only for programs that present through DXGI, such as Direct3D 11 and 12.
   For Direct3D 9, OpenGL and Vulkan, the thread stays unknown for now. Frame times and GPU
   work are still reported there. The CPU work, processor and storage hypotheses need this
@@ -1007,7 +1010,8 @@ proposed limit is 2% of the frame time.
   10 seconds
 - How to find the thread to start from in games that use Direct3D 9, OpenGL or Vulkan, and how
   many of the supported games need it
-- Whether 50 µs is enough to match rows with `Present` calls in a real game and under full load
+- Whether 50 µs is enough to match rows with `Present` calls in a real game
+- Whether rows of a DXGI program without a `Present` call should be left out of the frame times
 - How much memory PresentMon needs, and which limit its job object should set
 - What else uses memory in the service under an extreme load. The history alone explains
   only a part of the 494 MB in the table
