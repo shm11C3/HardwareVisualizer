@@ -480,8 +480,8 @@ CREATE TABLE analysis_run_environment (
 /// Version 16 (#3221): planned series of runs.
 ///
 /// `goal`, `changed_part` and `condition` are the keys in `crate::analysis_run`.
-/// `planned_at` is UTC text to the millisecond. A condition without a value does not
-/// apply. `place` counts from zero and decides the side.
+/// `planned_at` and `round_planned_at` are UTC text to the millisecond. A condition without
+/// a value does not apply. `place` counts from zero through all rounds and decides the side.
 ///
 /// The row of a deleted run stays, so that its series knows that one is missing. A run
 /// belongs to one series at most.
@@ -496,7 +496,9 @@ CREATE TABLE run_series (
   result VARCHAR NOT NULL,
   runs_per_side UINTEGER NOT NULL,
   rules_version UINTEGER NOT NULL,
-  planned_at VARCHAR NOT NULL
+  planned_at VARCHAR NOT NULL,
+  rounds UINTEGER NOT NULL,
+  round_planned_at VARCHAR NOT NULL
 );
 CREATE TABLE run_series_conditions (
   series_id BIGINT NOT NULL,

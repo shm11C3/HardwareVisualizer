@@ -12,8 +12,8 @@ use crate::analysis_run::{
 };
 use crate::database::archive_queries::format_datetime;
 use crate::run_series::{
-  ChangedPart, Comparison, RULES_VERSION, Series, SeriesId, SeriesPlan, SeriesRejection,
-  SeriesRun,
+  ChangedPart, Comparison, MAX_ROUNDS, RULES_VERSION, Series, SeriesId, SeriesPlan,
+  SeriesRejection, SeriesRun,
 };
 
 const SERIES: &str = "run_series";
@@ -26,11 +26,15 @@ fn unreadable(column: usize, what: &str) -> duckdb::Error {
   )
 }
 
+fn time(row: &Row<'_>, column: usize) -> duckdb::Result<DateTime<Utc>> {
+  let text: String = row.get(column)?;
+  text.parse().map_err(|_| unreadable(column, "time"))
+}
+
 /// A series without its conditions and its runs, which [`read`] adds.
 fn decode(row: &Row<'_>) -> duckdb::Result<Series> {
   let goal: String = row.get(1)?;
   let changed_part: String = row.get(3)?;
-  let planned_at: String = row.get(9)?;
   Ok(Series {
     id: SeriesId(row.get(0)?),
     plan: SeriesPlan {
@@ -47,9 +51,9 @@ fn decode(row: &Row<'_>) -> duckdb::Result<Series> {
       runs_per_side: row.get(7)?,
     },
     rules_version: row.get(8)?,
-    planned_at: planned_at
-      .parse::<DateTime<Utc>>()
-      .map_err(|_| unreadable(9, "time"))?,
+    planned_at: time(row, 9)?,
+    rounds: row.get(10)?,
+    round_planned_at: time(row, 11)?,
     runs: Vec::new(),
   })
 }
@@ -88,7 +92,7 @@ fn read(connection: &Connection) -> duckdb::Result<Vec<Series>> {
   let mut series = query(
     connection,
     "SELECT id, goal, process_name, changed_part, baseline, changed, result, \
-       runs_per_side, rules_version, planned_at \
+       runs_per_side, rules_version, planned_at, rounds, round_planned_at \
      FROM run_series ORDER BY planned_at DESC, id DESC",
     decode,
   )?;
@@ -143,8 +147,8 @@ fn insert(
   connection.execute(
     "INSERT INTO run_series \
        (id, goal, process_name, changed_part, baseline, changed, result, runs_per_side, \
-        rules_version, planned_at) \
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        rules_version, planned_at, rounds, round_planned_at) \
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
     params![
       id,
       comparison.goal.key(),
@@ -155,6 +159,7 @@ fn insert(
       comparison.result,
       plan.runs_per_side,
       RULES_VERSION,
+      format_datetime(planned_at),
       format_datetime(planned_at)
     ],
   )?;
@@ -182,16 +187,47 @@ pub async fn plan(
       context.with_transaction(|transaction| {
         let failed = |error| NativeDatabaseError::duckdb("plan a run series", error);
         let connection = transaction.connection();
-        let unfinished = read(connection)
-          .map_err(failed)?
-          .into_iter()
-          .find(|s| s.plan.comparison == plan.comparison && s.next_place().is_some());
-        if let Some(unfinished) = unfinished {
-          return Ok(Err(SeriesRejection::Unfinished(unfinished.id)));
-        }
         let id = transaction.next_id(SERIES)?;
         insert(connection, id, &plan, &planned_at).map_err(failed)?;
         Ok(Ok(SeriesId(id)))
+      })
+    })
+    .await
+}
+
+fn find(connection: &Connection, id: SeriesId) -> duckdb::Result<Option<Series>> {
+  let mut all = read(connection)?.into_iter();
+  Ok(all.find(|series| series.id == id))
+}
+
+pub async fn repeat(
+  database: &NativeDatabase,
+  cancellation: NativeCancellation,
+  id: SeriesId,
+  planned_at: DateTime<Utc>,
+) -> Result<Result<u32, SeriesRejection>, NativeDatabaseError> {
+  database
+    .request_write(cancellation, move |context| {
+      context.with_transaction(|transaction| {
+        let failed = |error| NativeDatabaseError::duckdb("repeat a run series", error);
+        let connection = transaction.connection();
+        let Some(series) = find(connection, id).map_err(failed)? else {
+          return Ok(Err(SeriesRejection::SeriesNotFound));
+        };
+        if series.next_place().is_some() {
+          return Ok(Err(SeriesRejection::Unfinished));
+        }
+        if series.rounds >= MAX_ROUNDS {
+          return Ok(Err(SeriesRejection::TooManyRounds));
+        }
+        let rounds = series.rounds + 1;
+        connection
+          .execute(
+            "UPDATE run_series SET rounds = ?, round_planned_at = ? WHERE id = ?",
+            params![rounds, format_datetime(&planned_at), id.0],
+          )
+          .map_err(failed)?;
+        Ok(Ok(rounds))
       })
     })
     .await
@@ -243,8 +279,7 @@ pub async fn add_run(
       context.with_transaction(|transaction| {
         let failed = |error| NativeDatabaseError::duckdb("add a run to a series", error);
         let connection = transaction.connection();
-        let mut all = read(connection).map_err(failed)?.into_iter();
-        let Some(series) = all.find(|series| series.id == id) else {
+        let Some(series) = find(connection, id).map_err(failed)? else {
           return Ok(Err(SeriesRejection::SeriesNotFound));
         };
         let Some(candidate) = candidate(connection, run).map_err(failed)? else {
@@ -259,7 +294,7 @@ pub async fn add_run(
         {
           return Ok(Err(SeriesRejection::AnotherApplication));
         }
-        if candidate.started_at < series.planned_at {
+        if candidate.started_at < series.round_planned_at {
           return Ok(Err(SeriesRejection::RecordedBeforePlan));
         }
         let Some(place) = series.next_place() else {

@@ -5,6 +5,8 @@
 //! - **The application gives the order**, so that the sides alternate and a PC that
 //!   warms up does not look like an effect.
 //! - **One thing changes.** Everything else of the plan is stated once for both sides.
+//! - **A repetition is another round of the same series.** Nothing has to find out later
+//!   whether two series ask the same question, and no earlier round gets lost.
 //! - **Runs outlive their series.** Deleting a series keeps them as saved runs. A
 //!   deleted run stays known to its series, which can no longer be confirmed.
 
@@ -19,6 +21,9 @@ use crate::database::dispatch::{self, DispatchError};
 
 /// Fewer runs on a side give no verdict.
 pub const MIN_RUNS_PER_SIDE: u32 = 4;
+
+/// The rate of wrong differences was calculated for up to this many rounds.
+pub const MAX_ROUNDS: u32 = 3;
 
 /// The version of the rules that new series are planned with.
 pub const RULES_VERSION: u32 = 1;
@@ -51,7 +56,7 @@ impl ChangedPart {
   }
 }
 
-/// Two series with the same comparison repeat each other.
+/// The question that a series answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comparison {
   pub goal: AnalysisGoal,
@@ -69,6 +74,7 @@ pub struct Comparison {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeriesPlan {
   pub comparison: Comparison,
+  /// In each round.
   pub runs_per_side: u32,
 }
 
@@ -150,17 +156,31 @@ pub struct Series {
   pub rules_version: u32,
   /// Kept to the millisecond.
   pub planned_at: DateTime<Utc>,
+  /// How many times the plan is recorded: once, and once more for each repetition.
+  pub rounds: u32,
+  /// When the latest round was planned.
+  pub round_planned_at: DateTime<Utc>,
   /// Ordered by place, and within a place by the time of recording.
   pub runs: Vec<SeriesRun>,
 }
 
 impl Series {
+  const fn places_per_round(&self) -> u32 {
+    self.plan.runs_per_side.saturating_mul(2)
+  }
+
   /// The place to record next. `None` when every place has a usable run.
   pub fn next_place(&self) -> Option<u32> {
-    (0..self.plan.runs_per_side.saturating_mul(2)).find(|place| {
+    (0..self.places_per_round().saturating_mul(self.rounds)).find(|place| {
       let mut runs = self.runs.iter();
       !runs.any(|run| run.place == *place && run.usable)
     })
+  }
+
+  /// The rounds without a place to record.
+  pub fn complete_rounds(&self) -> u32 {
+    let next = self.next_place();
+    next.map_or(self.rounds, |place| place / self.places_per_round())
   }
 }
 
@@ -176,15 +196,17 @@ pub enum SeriesRejection {
   /// A difference in an unknown condition would go unnoticed.
   #[error("a condition of the series is unknown")]
   UnknownCondition(RunCondition),
-  /// This series has the same comparison and is continued instead.
-  #[error("the same comparison has an unfinished series")]
-  Unfinished(SeriesId),
+  /// It is continued instead of repeated.
+  #[error("the series is unfinished")]
+  Unfinished,
+  #[error("the series was repeated too often")]
+  TooManyRounds,
   #[error("the series is complete")]
   Complete,
   #[error("the run is of another application or goal")]
   AnotherApplication,
   /// A result that is already known must not decide which runs count.
-  #[error("the run was recorded before the series was planned")]
+  #[error("the run was recorded before its round was planned")]
   RecordedBeforePlan,
   #[error("the run already belongs to a series")]
   AlreadyInSeries,
@@ -216,6 +238,11 @@ pub async fn plan(
 ) -> Result<SeriesId, SeriesWriteError> {
   let plan = plan.checked()?;
   Ok(dispatch::run_series::plan(plan, now).await??)
+}
+
+/// Plan another round of a complete series, and answer how many it has now.
+pub async fn repeat(id: SeriesId, now: DateTime<Utc>) -> Result<u32, SeriesWriteError> {
+  Ok(dispatch::run_series::repeat(id, now).await??)
 }
 
 /// Give a saved run the next place of the series, and answer which one it was.
@@ -333,6 +360,8 @@ mod tests {
       plan: plan(),
       rules_version: RULES_VERSION,
       planned_at: DateTime::UNIX_EPOCH,
+      rounds: 1,
+      round_planned_at: DateTime::UNIX_EPOCH,
       runs: Vec::new(),
     };
     let run = |place, usable| SeriesRun {
@@ -347,6 +376,13 @@ mod tests {
 
     series.runs = (0..8).map(|place| run(place, true)).collect();
     assert_eq!(series.next_place(), None);
+    assert_eq!(series.complete_rounds(), 1);
+
+    series.rounds = 2;
+    assert_eq!(series.next_place(), Some(8));
+    assert_eq!(series.complete_rounds(), 1);
+    series.runs.remove(7);
+    assert_eq!(series.complete_rounds(), 0);
   }
 
   #[test]
