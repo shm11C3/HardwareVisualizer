@@ -216,8 +216,7 @@ fn supervise(
   } else {
     signals.wait(|| recordings.are_running())
   };
-  recordings.finish(end);
-  Some(end)
+  Some(recordings.finish(end))
 }
 
 struct Recordings {
@@ -255,13 +254,15 @@ impl Recordings {
   }
 
   /// Frames stop first, and threads before the recorder of the frames has exited.
-  fn finish(self, end: CaptureEnd) {
+  /// Returns how the capture ended.
+  fn finish(self, end: CaptureEnd) -> CaptureEnd {
     let frames = self.frames.map(|recording| recording.stop());
     if let Some(threads) = self.threads {
       threads.finish();
     }
-    if let Some(frames) = frames {
-      frames.finish(end);
+    match frames {
+      Some(frames) => frames.finish(end),
+      None => end,
     }
   }
 }

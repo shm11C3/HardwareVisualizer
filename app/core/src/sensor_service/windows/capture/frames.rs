@@ -166,19 +166,31 @@ pub(super) struct Stopped {
 }
 
 impl Stopped {
-  /// Waits for the last rows.
-  pub(super) fn finish(self, end: CaptureEnd) {
-    self.recording.recorder.finish();
+  /// Waits for the last rows. Returns how the capture ended, which is a failure
+  /// when some of them were not written.
+  pub(super) fn finish(self, end: CaptureEnd) -> CaptureEnd {
+    let is_complete = self.recording.recorder.finish();
     let _ = self.recording.reader.join();
 
-    let mut shared = lock_unpoisoned(&self.recording.shared);
-    if self.loss.is_some() {
-      shared.etw = self.loss;
-    } else if end == CaptureEnd::RecorderFailed {
-      // The session is gone, and its final loss with it.
-      shared.etw = None;
-    }
+    let (loss, end) = outcome(self.loss, is_complete, end);
+    lock_unpoisoned(&self.recording.shared).etw = loss;
+    end
   }
+}
+
+/// The final loss and end. Rows that the recorder did not write are in no count,
+/// so the loss is then unknown.
+fn outcome(
+  loss: Option<EtwLoss>,
+  is_complete: bool,
+  end: CaptureEnd,
+) -> (Option<EtwLoss>, CaptureEnd) {
+  let end = match end {
+    CaptureEnd::Stopped if !is_complete => CaptureEnd::RecorderFailed,
+    end => end,
+  };
+  let is_known = is_complete && end != CaptureEnd::RecorderFailed;
+  (loss.filter(|_| is_known), end)
 }
 
 fn read_rows(mut output: File, selector: &SharedSelector, shared: &Mutex<Shared>) {
@@ -358,6 +370,24 @@ mod tests {
         unread_frames: 0,
       })
     );
+  }
+
+  #[test]
+  fn a_capture_without_its_last_rows_has_failed_and_its_loss_is_unknown() {
+    use CaptureEnd::{RecorderFailed, Stopped, SystemSuspended};
+    let loss = Some(EtwLoss::default());
+    assert_eq!(outcome(loss, true, Stopped), (loss, Stopped));
+    assert_eq!(outcome(loss, false, Stopped), (None, RecorderFailed));
+    assert_eq!(
+      outcome(loss, true, SystemSuspended),
+      (loss, SystemSuspended)
+    );
+    assert_eq!(
+      outcome(loss, false, SystemSuspended),
+      (None, SystemSuspended)
+    );
+    assert_eq!(outcome(loss, true, RecorderFailed), (None, RecorderFailed));
+    assert_eq!(outcome(None, true, Stopped), (None, Stopped));
   }
 
   #[test]
