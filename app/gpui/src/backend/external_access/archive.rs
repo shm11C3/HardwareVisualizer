@@ -49,7 +49,7 @@ impl Archive {
     self.is_recording.store(is_recording, Ordering::Relaxed);
   }
 
-  fn is_recording(&self) -> bool {
+  pub fn is_recording(&self) -> bool {
     self.is_recording.load(Ordering::Relaxed)
   }
 

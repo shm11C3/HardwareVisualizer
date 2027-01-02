@@ -329,6 +329,7 @@ impl QueryService for Service {
     let processes = self.ask_collector(|history| history.process_list()).await?;
     let latest = self.latest()?;
     let gpu = lock_unpoisoned(&self.latest_process_gpu).clone();
+    let gpu = gpu.filter(|_| self.archive.is_recording());
     let answer = answers::process_usage(&latest, gpu.as_ref(), processes, &query);
     Ok(answer)
   }

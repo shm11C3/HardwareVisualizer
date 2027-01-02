@@ -4,7 +4,7 @@
 use std::{
   collections::{HashMap, HashSet},
   sync::Arc,
-  time::{Duration, Instant},
+  time::Instant,
 };
 
 use chrono::{DateTime, Utc};
@@ -62,7 +62,7 @@ impl Latest {
 
 /// The collector measures the GPU use of programs every 10 seconds, and only while
 /// the history is recorded.
-const GPU_USE_IS_RECENT: Duration = Duration::from_secs(30);
+const GPU_USE_IS_RECENT_MILLISECONDS: u64 = 30_000;
 
 /// The programs that run now. `gpu` is the last snapshot with their GPU use.
 /// `processes` also has the threads of Linux processes, each with the memory of the
@@ -73,19 +73,23 @@ pub fn process_usage(
   processes: Vec<ProcessInfo>,
   query: &ProcessUsageQuery,
 ) -> ProcessUsage {
-  let gpu = gpu.filter(|gpu| gpu.arrived.elapsed() < GPU_USE_IS_RECENT);
+  let now = crate::clock::now();
+  let gpu = gpu.filter(|gpu| gpu.age_milliseconds(now) < GPU_USE_IS_RECENT_MILLISECONDS);
+  let known = latest.snapshot.processes.iter().map(|process| process.pid);
+  let known: HashSet<u32> = known.collect();
   let gpu_percent = |name: &str| {
     let of_name = gpu?.snapshot.processes.iter();
-    let mut of_name = of_name.filter(|process| process.name == name).peekable();
-    // It started after the measurement.
+    let of_name = of_name.filter(|process| process.name == name);
+    let mut of_name = of_name
+      .filter(|process| known.contains(&process.pid))
+      .peekable();
+    // All of its processes started after the measurement.
     of_name.peek()?;
     let percents = of_name.filter_map(|process| process.gpu_usage?.average_percent());
     // Core knows that a program without a reading used no GPU meanwhile.
     Some(rounded(percents.fold(0., |sum, percent| sum + percent)))
   };
   let mut by_name: HashMap<String, (u32, f64, f64)> = HashMap::new();
-  let known = latest.snapshot.processes.iter().map(|process| process.pid);
-  let known: HashSet<u32> = known.collect();
   for process in processes {
     if !known.contains(&process.pid.cast_unsigned()) {
       continue;
@@ -108,7 +112,7 @@ pub fn process_usage(
         name: Name::new(&name),
       });
   let programs = programs.collect();
-  let age = latest.age_milliseconds(crate::clock::now());
+  let age = latest.age_milliseconds(now);
   let time = UsageTime::now(latest.taken_at, age);
   ranked(query, time, programs)
 }
@@ -526,6 +530,7 @@ pub mod tests {
     });
     let before_java = Latest::new(Arc::new(measured.clone()));
     measured.processes.push(ProcessSample {
+      pid: 2,
       name: "java".into(),
       gpu_usage: None,
       ..measured.processes[0].clone()
@@ -561,6 +566,15 @@ pub mod tests {
       ask(Some(&before_java), UsageOrder::Cpu),
       [(browser.clone(), Some(30.)), (java.clone(), None)]
     );
+    // A process that has ended since says nothing about one that runs.
+    let mut restarted = (*measured.snapshot).clone();
+    restarted.processes[0].pid = 9;
+    let restarted = Latest::new(Arc::new(restarted));
+    assert_eq!(ask(Some(&restarted), UsageOrder::Cpu)[0].1, None);
+    // On some systems the monotonic clock stands still while the PC sleeps.
+    let mut before_sleep = measured.clone();
+    before_sleep.taken_at -= chrono::TimeDelta::seconds(31);
+    assert_eq!(ask(Some(&before_sleep), UsageOrder::Cpu)[0].1, None);
     // Without a measurement it is unknown.
     assert_eq!(ask(None, UsageOrder::Gpu), [(browser, None), (java, None)]);
     let answer = process_usage(&latest, None, processes(), &Default::default());
