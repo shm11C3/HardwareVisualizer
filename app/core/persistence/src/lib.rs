@@ -40,6 +40,7 @@ pub mod period_temperature;
 pub mod process_usage;
 pub mod run_comparison;
 pub mod run_series;
+pub mod run_verdict;
 pub mod storage_health;
 pub mod volume_capacity;
 pub mod workload_period;
