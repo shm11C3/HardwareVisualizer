@@ -288,6 +288,11 @@ arise.
 | **Possible**      | At least one hypothesis is supported, but another supported or undecided one could explain the same evidence |
 | **Indeterminate** | No hypothesis is supported, or the run cannot be judged                                                      |
 
+**"Likely" also needs a tested rule.** One recording is enough for it, but only for a
+cause whose rules were checked with cases of a known cause, as described in
+[Verifying the diagnosis](#verifying-the-diagnosis). Until then, that cause is at most
+possible, and the answer says that the rule is not tested yet.
+
 "Possible" names every cause that remains. Without scheduler evidence, for example,
 frame times that cluster at a cap give "a frame cap or CPU work of constant length",
 never the cap alone.
@@ -326,6 +331,37 @@ resolve it.
   CPU work from a cap.
 - **Use plain words.** The screen says "try this", not "experiment".
 
+### Naming the limiting part
+
+The answer helps the user decide whether to change a setting or replace a part. It says
+what limits the application and how certain that is. It does not advise buying or
+replacing anything; the user draws that conclusion.
+
+| Hypothesis                       | What the answer names    |
+| -------------------------------- | ------------------------ |
+| **GPU work of this application** | GPU performance          |
+| **CPU work of one thread**       | CPU performance per core |
+| **CPU work of several threads**  | CPU performance per core |
+
+Both CPU hypotheses name the performance per core. In the second one, the threads run in
+turn, so more cores would not shorten that chain. The answer says that several threads
+share the work.
+
+The other hypotheses name their own cause, such as a frame cap or another program, and
+not the performance of a part.
+
+A part can also be slowed by its own limits, so the answer shows their state beside it:
+
+- **Thermal limit reported in the same interval:** the answer says so and suggests
+  checking the cooling first.
+- **Power limit reported:** the answer names it. This is not a fault, because a GPU often
+  runs at its power limit in normal use.
+- **Signal unavailable:** the answer says that it is not known whether a limit slowed the
+  part. No signal never reads as "no limit".
+
+These states do not change the certainty level. The answer names no product and predicts
+no gain, because another part can become the next limit.
+
 ### What the user sees
 
 The answer keeps the steps apart, so that the user can check it. Example values:
@@ -340,11 +376,24 @@ The answer keeps the steps apart, so that the user can check it. Example values:
 > measurements cannot tell them apart.
 >
 > **You can try:** Turn off every frame cap, in the game and in the graphics driver,
-> and record again. If the frame rate rises, the cap was the limit. If it stays
-> the same, CPU work is the likely limit.
+> and compare several recordings with and without it. If the frame rate clearly rises,
+> the cap was holding it back. If it stays the same, CPU work is the more likely limit.
 
-It shows the certainty level in words. It contains no confidence percentage, no share of blame between devices, and no
-advice to buy hardware.
+When the evidence rules out the other causes and the rule is tested, the answer names
+the part as likely:
+
+> **Likely bottleneck:** GPU performance. The GPU was busy with this game for nearly the
+> whole of each slow frame. It reported no thermal limit.
+>
+> **You can try:** Lower only the rendering resolution, and compare several recordings at
+> both resolutions. If the frame rate clearly rises, a lower resolution helps in this
+> scene, which supports this answer.
+
+"Clearly" means by more than the runs differ from each other. One faster recording does
+not show that a change helped; a Run Comparison decides it.
+
+The answer shows the certainty level in words. It contains no confidence percentage,
+no share of blame between devices, and no advice to buy hardware.
 
 ### Evidence that a run must keep
 
@@ -362,6 +411,8 @@ advice to buy hardware.
   [separate programs that share the GPU](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8113256238),
   but only over about 100 ms. One slow frame cannot be matched to another
   program's work
+- Thermal and power limit signals of the GPU and the CPU, with missing signals kept
+  apart from "no limit"
 - Frame cap, VSync, frame generation, rendering resolution and refresh rate. Most
   of these can only come from the user, and are marked as entered by the user
 - The version of the rules, so that an old result is not read with new rules
@@ -394,9 +445,24 @@ known cause is among those it names, so report how many it names too.
 - Count runs, not frames. Frames of one run resemble each other.
 - Always include the pairs that are easily confused.
 
+### What v2.0.0 needs
+
+- **Frame rate:** the answer can reach "likely" for GPU work of this application, CPU
+  work of one or several threads, and a frame cap or VSync.
+- **Latency and benchmarks:** the answer names the possible causes and what to try next.
+  "Likely" is not required.
+- **Too little memory or video memory** has a hypothesis of its own, based on
+  measurements.
+
 ### Open questions
 
-- Which wrong rate is acceptable for release, for each cause and certainty level
+- Which wrong rate is acceptable for release, for each cause and certainty level. It is
+  decided from the measured rates
+- How too little memory or video memory shows in a recording. Neither has been measured
+- Whether the limit signals can be trusted. The reason that NVML reports for the GPU clock
+  did not reveal [an imposed lower clock](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8269163448),
+  a thermal limit has not been tested, and it is not known which signal identifies a
+  thermal or power limit of the CPU
 - How to choose between two threads that both match every frame, and how far to
   follow the threads that wake the render thread
 - What counts as "nearly the whole frame", "a small part" and "clearly more
