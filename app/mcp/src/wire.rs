@@ -9,7 +9,7 @@ use crate::query::{CurrentQuery, HistoryQuery, Name, QueryError};
 
 /// Raise it with every change to a query, a result or this module. Both ends
 /// come from the same build, so nothing older has to be understood.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 pub const MAX_QUERY_BYTES: usize = 16 * 1024;
 pub const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;

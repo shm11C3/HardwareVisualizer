@@ -202,12 +202,12 @@ impl Metric {
       Self::MemoryUsage => (Unit::Percent, "Physical memory in use."),
       Self::GpuUsage => (Unit::Percent, "Use of one GPU."),
       Self::GpuTemperature => (Unit::Celsius, "Temperature of one GPU."),
-      Self::GpuPower => (Unit::Watt, "GPU power of the whole PC, not of one GPU."),
+      Self::GpuPower => (Unit::Watt, "Power of one GPU and its board. On macOS it is the GPU power of the whole PC, and only there it is recorded."),
       Self::GpuMemoryDedicated => (Unit::Byte, "Dedicated memory in use on one GPU."),
       Self::GpuClockCore => (Unit::Megahertz, "Core clock of one GPU."),
       Self::GpuClockMemory => (Unit::Megahertz, "Memory clock of one GPU."),
       Self::GpuClockLimits => (Unit::ReasonList, "Why the driver holds the clocks of one GPU down now. An empty list means that nothing limits them."),
-      Self::GpuFanLevel => (Unit::Percent, "Fan level of one GPU as a share of its maximum, not a speed."),
+      Self::GpuFanLevel => (Unit::Percent, "Level of the fastest fan of one GPU, not a speed. 0 means that it stands still. It can go above 100."),
       Self::AnePower => (Unit::Watt, "Power of the Apple Neural Engine."),
       Self::PackagePower => (Unit::Watt, "Sum of the CPU, GPU and Apple Neural Engine power. It is not a CPU package sensor."),
       Self::MotherboardTemperature => (Unit::Celsius, "One motherboard temperature sensor. On Windows it can be up to 5 seconds older than the snapshot."),
@@ -215,12 +215,14 @@ impl Metric {
     }
   }
 
-  /// Whether its readings are recorded.
+  /// Whether its readings are recorded on this system.
   pub fn has_history(self) -> bool {
-    !matches!(
-      self,
-      Self::GpuClockLimits | Self::GpuFanLevel | Self::MotherboardTemperature
-    )
+    match self {
+      // Only the GPU power of the whole PC is recorded.
+      Self::GpuPower => cfg!(target_os = "macos"),
+      Self::GpuClockLimits | Self::GpuFanLevel | Self::MotherboardTemperature => false,
+      _ => true,
+    }
   }
 
   /// As clients write it.
