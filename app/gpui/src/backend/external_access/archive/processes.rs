@@ -286,7 +286,7 @@ pub mod tests {
 
   #[tokio::test]
   async fn without_a_database_it_is_unavailable_and_not_empty() {
-    let now = Utc::now();
+    let now = crate::clock::now();
     let archive = Archive::new(false);
     let range = (now - TimeDelta::hours(1), now);
     let query = ProcessUsageQuery::default();
