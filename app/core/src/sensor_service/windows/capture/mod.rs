@@ -1,9 +1,11 @@
-//! Records what the threads of the caller's programs do, for one client at a time.
+//! Captures of frames and threads, for one client at a time.
 //!
 //! A capture has its own threads and never takes the sensor provider gate,
 //! so a slow or failed recorder cannot delay sensor readings.
 
+mod frames;
 mod identity;
+mod recorder;
 mod session;
 mod target;
 mod threads;
@@ -34,15 +36,18 @@ pub(super) fn suspend() {
   SUSPENDS.fetch_add(1, Ordering::AcqRel);
 }
 
-/// A trace session outlives the process that made it. This removes the one that a
+/// A trace session outlives the process that made it. This removes those that a
 /// crashed service left behind.
-pub(super) fn remove_leftover_session() {
+pub(super) fn remove_leftover_sessions() {
+  TraceSession::claim(recorder::SESSION_NAME);
   TraceSession::claim(threads::SESSION_NAME);
 }
 
 type Started = oneshot::Sender<Result<(), CaptureRefusal>>;
 /// The reason for the client, and details for the log.
 type Failure = (CaptureRefusal, String);
+/// Frames and threads share it, so both belong to the same processes.
+type SharedSelector = Arc<Mutex<Selector>>;
 
 /// Allows one capture at a time.
 pub(super) struct CaptureSlot(Arc<Semaphore>);
@@ -56,6 +61,7 @@ impl CaptureSlot {
     &self,
     caller: Identity,
     executable: &str,
+    evidence: Evidence,
   ) -> Result<Capture, CaptureRefusal> {
     let permit = Arc::clone(&self.0)
       .try_acquire_owned()
@@ -63,17 +69,17 @@ impl CaptureSlot {
     let (stop, stop_requested) = mpsc::channel();
     let (started, start_result) = oneshot::channel();
     let (ended, end) = watch::channel(None);
-    let threads = Arc::new(Mutex::new(threads::Shared::new(target::qpc_frequency())));
+    let records = Records::new(evidence);
 
-    let recorded = Arc::clone(&threads);
-    let selector = Selector::new(caller, executable);
+    let recorded = records.clone();
+    let selector = Arc::new(Mutex::new(Selector::new(caller, executable)));
     thread::Builder::new()
       .name("capture".into())
       .spawn(move || {
         // Dropped last, so the next capture starts only after this one is gone.
         let _permit: OwnedSemaphorePermit = permit;
         let ended = ended;
-        if let Some(end) = supervise(&recorded, selector, &stop_requested, started) {
+        if let Some(end) = supervise(&recorded, &selector, &stop_requested, started) {
           ended.send_replace(Some(end));
         }
       })
@@ -82,20 +88,41 @@ impl CaptureSlot {
     start_result
       .await
       .unwrap_or(Err(CaptureRefusal::RecorderFailed))?;
-    Ok(Capture { stop, threads, end })
+    Ok(Capture { stop, records, end })
   }
 
   /// Waits until no capture is left, so the service does not stop before one
-  /// has removed its trace session.
+  /// has removed its trace sessions.
   pub(super) async fn wait_until_free(&self, limit: Duration) {
     let _ = tokio::time::timeout(limit, self.0.acquire()).await;
+  }
+}
+
+/// What was recorded. Evidence that was not asked for is `None`.
+#[derive(Clone)]
+struct Records {
+  frames: Option<Arc<Mutex<frames::Shared>>>,
+  threads: Option<Arc<Mutex<threads::Shared>>>,
+}
+
+impl Records {
+  fn new(evidence: Evidence) -> Self {
+    let frequency = target::qpc_frequency();
+    Self {
+      frames: evidence
+        .frames
+        .then(|| Arc::new(Mutex::new(frames::Shared::new(frequency)))),
+      threads: evidence
+        .threads
+        .then(|| Arc::new(Mutex::new(threads::Shared::new(frequency)))),
+    }
   }
 }
 
 /// A capture owned by one connection. Dropping it stops the capture.
 pub(super) struct Capture {
   stop: mpsc::Sender<()>,
-  threads: Arc<Mutex<threads::Shared>>,
+  records: Records,
   /// Set once the last events were recorded. The sender is gone after that.
   end: watch::Receiver<Option<CaptureEnd>>,
 }
@@ -113,35 +140,47 @@ impl Capture {
     }
   }
 
+  /// Takes the next frames.
+  pub(super) fn read_frames(&self) -> Option<FrameBatch> {
+    // Asked first. An end that is set after this is reported with the next batch,
+    // so that no client stops reading before it has the last frames.
+    let state = self.state();
+    let frames = self.records.frames.as_ref()?;
+    Some(lock_unpoisoned(frames).batch(state))
+  }
+
   /// Explains intervals of one thread. Without any, this only returns the state.
   pub(super) async fn explain(
     &self,
     thread_id: u32,
     intervals: Vec<Interval>,
-  ) -> Result<ThreadReport, String> {
+  ) -> Result<Option<ThreadReport>, String> {
     self
-      .ask(move |threads, state| threads.explain(state, thread_id, &intervals))
+      .ask_threads(move |threads, state| threads.explain(state, thread_id, &intervals))
       .await
   }
 
   pub(super) async fn active_threads(
     &self,
     interval: Interval,
-  ) -> Result<ThreadReport, String> {
+  ) -> Result<Option<ThreadReport>, String> {
     self
-      .ask(move |threads, state| threads.active(state, interval))
+      .ask_threads(move |threads, state| threads.active(state, interval))
       .await
   }
 
   /// Long intervals take milliseconds, which must not delay sensor requests.
-  async fn ask(
+  async fn ask_threads(
     &self,
     question: impl FnOnce(&threads::Shared, CaptureState) -> ThreadReport + Send + 'static,
-  ) -> Result<ThreadReport, String> {
+  ) -> Result<Option<ThreadReport>, String> {
     let state = self.state();
-    let threads = Arc::clone(&self.threads);
+    let Some(threads) = self.records.threads.clone() else {
+      return Ok(None);
+    };
     tokio::task::spawn_blocking(move || question(&lock_unpoisoned(&threads), state))
       .await
+      .map(Some)
       .map_err(|e| e.to_string())
   }
 
@@ -156,14 +195,14 @@ impl Capture {
 
 /// Records until something ends the capture. `None` if it did not start.
 fn supervise(
-  threads: &Arc<Mutex<threads::Shared>>,
-  selector: Selector,
+  records: &Records,
+  selector: &SharedSelector,
   stop: &mpsc::Receiver<()>,
   started: Started,
 ) -> Option<CaptureEnd> {
   let signals = EndSignals::new(stop);
-  let recording = match threads::Recording::start(threads, selector) {
-    Ok(recording) => recording,
+  let recordings = match Recordings::start(records, selector) {
+    Ok(recordings) => recordings,
     Err((refusal, detail)) => {
       crate::log_warn!("capture_refused", "capture::supervise", Some(detail));
       let _ = started.send(Err(refusal));
@@ -175,10 +214,57 @@ fn supervise(
     // The client has gone.
     CaptureEnd::Stopped
   } else {
-    signals.wait(|| recording.is_running())
+    signals.wait(|| recordings.are_running())
   };
-  recording.finish();
-  Some(end)
+  Some(recordings.finish(end))
+}
+
+struct Recordings {
+  frames: Option<frames::Recording>,
+  threads: Option<threads::Recording>,
+}
+
+impl Recordings {
+  /// Starts with the threads, so that they are known for every frame.
+  fn start(records: &Records, selector: &SharedSelector) -> Result<Self, Failure> {
+    let mut recordings = Self {
+      frames: None,
+      threads: None,
+    };
+    if let Some(threads) = &records.threads {
+      recordings.threads = Some(threads::Recording::start(threads, selector)?);
+    }
+    if let Some(frames) = &records.frames {
+      match frames::Recording::start(frames, selector) {
+        Ok(recording) => recordings.frames = Some(recording),
+        Err(failure) => {
+          recordings.finish(CaptureEnd::RecorderFailed);
+          return Err(failure);
+        }
+      }
+    }
+    Ok(recordings)
+  }
+
+  /// One that fails ends the whole capture, so that no analysis mistakes half of
+  /// the evidence for all of it.
+  fn are_running(&self) -> bool {
+    self.threads.as_ref().is_none_or(|r| r.is_running())
+      && self.frames.as_ref().is_none_or(|r| r.is_running())
+  }
+
+  /// Frames stop first, and threads before the recorder of the frames has exited.
+  /// Returns how the capture ended.
+  fn finish(self, end: CaptureEnd) -> CaptureEnd {
+    let frames = self.frames.map(|recording| recording.stop());
+    if let Some(threads) = self.threads {
+      threads.finish();
+    }
+    match frames {
+      Some(frames) => frames.finish(end),
+      None => end,
+    }
+  }
 }
 
 /// What ends a capture from outside. Made before the recorder starts, so that a
@@ -225,54 +311,80 @@ mod tests {
   use super::identity::current_process_identity;
   use super::*;
 
-  fn capture() -> (Capture, watch::Sender<Option<CaptureEnd>>) {
+  const EVERYTHING: Evidence = Evidence {
+    frames: true,
+    threads: true,
+  };
+
+  fn capture(evidence: Evidence) -> (Capture, watch::Sender<Option<CaptureEnd>>) {
     let (ended, end) = watch::channel(None);
     let capture = Capture {
       stop: mpsc::channel().0,
-      threads: Arc::new(Mutex::new(threads::Shared::new(1))),
+      records: Records::new(evidence),
       end,
     };
     (capture, ended)
   }
 
-  async fn state(capture: &Capture) -> CaptureState {
-    capture.explain(1, Vec::new()).await.unwrap().state
-  }
-
   #[tokio::test]
-  async fn a_second_capture_is_refused() {
+  async fn a_second_capture_is_refused_whatever_it_would_record() {
     let slot = CaptureSlot::new();
     let _held = Arc::clone(&slot.0).try_acquire_owned().unwrap();
-    let caller = current_process_identity().unwrap();
-    assert_eq!(
-      slot.start(caller, "game.exe").await.err(),
-      Some(CaptureRefusal::Busy)
-    );
+    for (frames, threads) in [(true, false), (false, true), (true, true)] {
+      let caller = current_process_identity().unwrap();
+      let evidence = Evidence { frames, threads };
+      assert_eq!(
+        slot.start(caller, "game.exe", evidence).await.err(),
+        Some(CaptureRefusal::Busy)
+      );
+    }
   }
 
   #[tokio::test]
-  async fn a_capture_reports_how_it_ended() {
-    let (mut capture, ended) = capture();
-    assert_eq!(state(&capture).await, CaptureState::Recording);
+  async fn frames_and_threads_report_the_same_end() {
+    let (mut capture, ended) = capture(EVERYTHING);
+    let states = async |capture: &Capture| {
+      let threads = capture.explain(1, Vec::new()).await.unwrap().unwrap();
+      (capture.read_frames().unwrap().state, threads.state)
+    };
+    assert_eq!(
+      states(&capture).await,
+      (CaptureState::Recording, CaptureState::Recording)
+    );
 
     ended.send_replace(Some(CaptureEnd::SystemSuspended));
     drop(ended);
     assert_eq!(capture.stop().await, CaptureEnd::SystemSuspended);
-    assert_eq!(
-      state(&capture).await,
-      CaptureState::Ended(CaptureEnd::SystemSuspended)
-    );
+    let end = CaptureState::Ended(CaptureEnd::SystemSuspended);
+    assert_eq!(states(&capture).await, (end, end));
   }
 
   #[tokio::test]
   async fn a_capture_that_ended_without_a_reason_has_failed() {
-    let (mut capture, ended) = capture();
+    let (mut capture, ended) = capture(EVERYTHING);
     drop(ended);
     assert_eq!(
-      state(&capture).await,
+      capture.read_frames().unwrap().state,
       CaptureState::Ended(CaptureEnd::RecorderFailed)
     );
     assert_eq!(capture.stop().await, CaptureEnd::RecorderFailed);
+  }
+
+  #[tokio::test]
+  async fn evidence_that_was_not_asked_for_is_absent_and_not_empty() {
+    let (frames_only, _ended) = capture(Evidence {
+      threads: false,
+      ..EVERYTHING
+    });
+    assert!(frames_only.read_frames().is_some());
+    assert!(frames_only.explain(1, Vec::new()).await.unwrap().is_none());
+
+    let (threads_only, _ended) = capture(Evidence {
+      frames: false,
+      ..EVERYTHING
+    });
+    assert!(threads_only.read_frames().is_none());
+    assert!(threads_only.explain(1, Vec::new()).await.unwrap().is_some());
   }
 
   #[test]

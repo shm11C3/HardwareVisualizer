@@ -21,9 +21,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::PWSTR;
 
-use super::Failure;
 use super::session::{EtwLoss, TraceSession};
 use super::target::{Selector, Verdict};
+use super::{Failure, SharedSelector};
 use crate::sensor_service::protocol::*;
 use crate::sensor_service::thread_history::{Event, EventKind, ReadKind, ThreadHistory};
 use crate::utils::sync::lock_unpoisoned;
@@ -104,7 +104,7 @@ pub(super) struct Recording {
 impl Recording {
   pub(super) fn start(
     shared: &Arc<Mutex<Shared>>,
-    mut selector: Selector,
+    selector: &SharedSelector,
   ) -> Result<Self, Failure> {
     let failed =
       |error: std::io::Error| (CaptureRefusal::RecorderFailed, error.to_string());
@@ -112,11 +112,12 @@ impl Recording {
     session.start_scheduler_events()?;
     let (blocks, received) = mpsc::sync_channel::<Vec<Event>>(MAX_QUEUED_BLOCKS);
 
-    let reduced = Arc::clone(shared);
+    let (reduced, selector) = (Arc::clone(shared), Arc::clone(selector));
     let reduce = thread::Builder::new()
       .name("capture-reduce".into())
       .spawn(move || {
         for block in received {
+          let mut selector = lock_unpoisoned(&selector);
           add(&mut lock_unpoisoned(&reduced), &mut selector, &block);
         }
       })
