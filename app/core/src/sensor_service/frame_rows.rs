@@ -175,6 +175,7 @@ impl Layout {
 
     Some(FrameSample {
       process_id: process_id.parse().ok()?,
+      thread_id: None,
       swap_chain: u64::from_str_radix(swap_chain.strip_prefix("0x")?, 16).ok()?,
       start_qpc: start_qpc.parse().ok()?,
       runtime: match runtime {
@@ -262,6 +263,7 @@ mod tests {
   fn expected() -> FrameSample {
     FrameSample {
       process_id: 30496,
+      thread_id: None,
       swap_chain: 0x1AD_843D_79A0,
       start_qpc: 739_427_512_156,
       runtime: GraphicsRuntime::Dxgi,
@@ -345,6 +347,7 @@ mod tests {
       ]),
       [Line::Frame(FrameSample {
         process_id: 12084,
+        thread_id: None,
         swap_chain: 0x226_9AB3_1F18,
         start_qpc: 1_039_332_600_958,
         runtime: GraphicsRuntime::D3d9,

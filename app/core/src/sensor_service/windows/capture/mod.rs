@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
+use crate::sensor_service::present_calls::PresentCalls;
 use crate::sensor_service::protocol::*;
 use crate::utils::sync::lock_unpoisoned;
 use identity::Identity;
@@ -103,6 +104,8 @@ impl CaptureSlot {
 struct Records {
   frames: Option<Arc<Mutex<frames::Shared>>>,
   threads: Option<Arc<Mutex<threads::Shared>>>,
+  /// Connects the two, so it exists only with both.
+  calls: Option<Arc<Mutex<PresentCalls>>>,
 }
 
 impl Records {
@@ -115,6 +118,8 @@ impl Records {
       threads: evidence
         .threads
         .then(|| Arc::new(Mutex::new(threads::Shared::new(frequency)))),
+      calls: (evidence.frames && evidence.threads)
+        .then(|| Arc::new(Mutex::new(PresentCalls::new(frequency)))),
     }
   }
 }
@@ -146,7 +151,8 @@ impl Capture {
     // so that no client stops reading before it has the last frames.
     let state = self.state();
     let frames = self.records.frames.as_ref()?;
-    Some(lock_unpoisoned(frames).batch(state))
+    let calls = self.records.calls.as_deref().map(lock_unpoisoned);
+    Some(lock_unpoisoned(frames).batch(state, calls.as_deref()))
   }
 
   /// Explains intervals of one thread. Without any, this only returns the state.
@@ -232,7 +238,11 @@ impl Recordings {
       threads: None,
     };
     if let Some(threads) = &records.threads {
-      recordings.threads = Some(threads::Recording::start(threads, selector)?);
+      recordings.threads = Some(threads::Recording::start(
+        threads,
+        records.calls.as_ref(),
+        selector,
+      )?);
     }
     if let Some(frames) = &records.frames {
       match frames::Recording::start(frames, selector) {
