@@ -98,9 +98,8 @@ These are distinctions in product language, not a universal provider-status
 model or uncalibrated confidence percentage. A detected thermal or power
 limit may be normal; a busy worker may not be on the critical path; low total
 CPU usage is not proof of spare capacity. Recommendations are hypotheses to
-test. A faster part can be one of them, but only under the rules in
-[Suggesting a faster part](#suggesting-a-faster-part). Show the outcome and
-remaining goal gap, not an invented percentage of bottleneck responsibility.
+test, not prescriptions to replace hardware. Show the outcome and remaining
+goal gap, not an invented percentage of bottleneck responsibility.
 
 ## Data and responsibility boundaries
 
@@ -289,6 +288,11 @@ arise.
 | **Possible**      | At least one hypothesis is supported, but another supported or undecided one could explain the same evidence |
 | **Indeterminate** | No hypothesis is supported, or the run cannot be judged                                                      |
 
+**"Likely" also needs a tested rule.** One recording is enough for it, but only for a
+cause whose rules were checked with cases of a known cause, as described in
+[Verifying the diagnosis](#verifying-the-diagnosis). Until then, that cause is at most
+possible, and the answer says that the rule is not tested yet.
+
 "Possible" names every cause that remains. Without scheduler evidence, for example,
 frame times that cluster at a cap give "a frame cap or CPU work of constant length",
 never the cap alone.
@@ -327,46 +331,32 @@ resolve it.
   CPU work from a cap.
 - **Use plain words.** The screen says "try this", not "experiment".
 
-### Suggesting a faster part
+### Naming the limiting part
 
-Whether to replace a part or to change a setting is one of the decisions that the
-answer has to support. Replacing a part costs money and is hard to undo, so a
-faster part is suggested only when all of these hold:
+The answer helps the user decide whether to change a setting or replace a part. It says
+what limits the application and how certain that is. It does not advise buying or
+replacing anything; the user draws that conclusion.
 
-- The run misses its target.
-- A hypothesis in the table below is at least **likely**. At "possible", another
-  cause remains, and the part could be replaced for nothing.
-- The answer also names a setting to try, and it comes first. The user does not have
-  to try it before the part is shown.
-- The device reported that no thermal limit affected it in the same interval. With a
-  thermal limit, better cooling can be enough, so the answer says to check the cooling
-  instead. When the signal is unavailable, the answer says so and suggests no part.
-  A CPU is therefore not suggested until a signal for its thermal limit is known.
+| Hypothesis                       | What the answer names                |
+| -------------------------------- | ------------------------------------ |
+| **GPU work of this application** | GPU performance                      |
+| **CPU work of one thread**       | CPU performance with one thread      |
+| **CPU work of several threads**  | CPU performance with several threads |
 
-A power limit does not hold the part back, because a GPU often runs at it in normal
-use. The answer names the limit beside the part.
+The other hypotheses name their own cause, such as a frame cap or another program, and
+not the performance of a part.
 
-| Hypothesis                       | Part that can be suggested                |
-| -------------------------------- | ----------------------------------------- |
-| **GPU work of this application** | A faster GPU                              |
-| **CPU work of one thread**       | A CPU that is faster with one thread      |
-| **CPU work of several threads**  | A CPU that is faster with several threads |
+A part can also be slowed by its own limits, so the answer shows their state beside it:
 
-No other hypothesis leads to a part. A frame cap, another program and a wait for a
-processor have a remedy that costs nothing. A storage request does not show that the
-drive is slow. Too little memory or video memory has no hypothesis yet, because it has
-not been measured.
+- **Thermal limit reported in the same interval:** the answer says so and suggests
+  checking the cooling first.
+- **Power limit reported:** the answer names it. This is not a fault, because a GPU often
+  runs at its power limit in normal use.
+- **Signal unavailable:** the answer says that it is not known whether a limit slowed the
+  part. No signal never reads as "no limit".
 
-The latency and benchmark goals give at most "possible" from one recording or comparison
-for now, so they suggest no part yet.
-
-The suggestion carries the certainty level "likely" and says what the level covers:
-that the part is the limit in the recorded scene. A Run Comparison can confirm that a
-change helped, but not that the part is the limit, so it does not raise this level.
-
-The level does not cover the gain. Another part can become the next limit, so the
-answer names no product and predicts no frame rate. Only a Run Comparison after the
-replacement can show that it helped.
+These states do not change the certainty level. The answer names no product and predicts
+no gain, because another part can become the next limit.
 
 ### What the user sees
 
@@ -382,25 +372,24 @@ The answer keeps the steps apart, so that the user can check it. Example values:
 > measurements cannot tell them apart.
 >
 > **You can try:** Turn off every frame cap, in the game and in the graphics driver,
-> and record again. If the frame rate clearly rises, the cap was the limit. If it
-> stays the same, CPU work is the likely limit.
+> and compare several recordings with and without it. If the frame rate clearly rises,
+> the cap was holding it back. If it stays the same, CPU work is the more likely limit.
 
-"Clearly" means by more than the runs differ from each other. One faster recording
-does not confirm a cause; a Run Comparison decides it.
+When the evidence rules out the other causes and the rule is tested, the answer names
+the part as likely:
 
-The answer shows the certainty level in words. It contains no confidence percentage and no
-share of blame between devices. This answer suggests no faster CPU, because a frame cap
-is still a possible cause.
-
-When the evidence rules out the other causes, the answer can go further:
-
-> **Likely cause:** GPU work of this game.
+> **Likely bottleneck:** GPU performance. The GPU was busy with this game for nearly the
+> whole of each slow frame. It reported no thermal limit.
 >
-> **You can try:** Lower only the rendering resolution and record again. If the frame
-> rate clearly rises, GPU work that depends on the resolution was the limit.
->
-> **If you want to keep the settings:** A faster GPU is an option. It is likely that the GPU
-> is the limit in this scene. How much faster the game would run is not known.
+> **You can try:** Lower only the rendering resolution, and compare several recordings at
+> both resolutions. If the frame rate clearly rises, a lower resolution helps in this
+> scene, which supports this answer.
+
+"Clearly" means by more than the runs differ from each other. One faster recording does
+not show that a change helped; a Run Comparison decides it.
+
+The answer shows the certainty level in words. It contains no confidence percentage,
+no share of blame between devices, and no advice to buy hardware.
 
 ### Evidence that a run must keep
 
@@ -452,9 +441,24 @@ known cause is among those it names, so report how many it names too.
 - Count runs, not frames. Frames of one run resemble each other.
 - Always include the pairs that are easily confused.
 
+### What v2.0.0 needs
+
+- **Frame rate:** the answer can reach "likely" for GPU work of this application, CPU
+  work of one or several threads, and a frame cap or VSync.
+- **Latency and benchmarks:** the answer names the possible causes and what to try next.
+  "Likely" is not required.
+- **Too little memory or video memory** has a hypothesis of its own, based on
+  measurements.
+
 ### Open questions
 
-- Which wrong rate is acceptable for release, for each cause and certainty level
+- Which wrong rate is acceptable for release, for each cause and certainty level. It is
+  decided from the measured rates
+- How too little memory or video memory shows in a recording. Neither has been measured
+- Whether the limit signals can be trusted. The reason that NVML reports for the GPU clock
+  did not reveal [an imposed lower clock](https://github.com/shm11C3/HardwareVisualizer/issues/3215#issuecomment-8269163448),
+  a thermal limit has not been tested, and it is not known which signal identifies a
+  thermal or power limit of the CPU
 - How to choose between two threads that both match every frame, and how far to
   follow the threads that wake the render thread
 - What counts as "nearly the whole frame", "a small part" and "clearly more
