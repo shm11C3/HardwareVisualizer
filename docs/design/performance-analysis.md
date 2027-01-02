@@ -854,7 +854,6 @@ then says how much the runs varied, and that a steadier scene helps more than on
 - The result that decides
 - The number of runs for each side
 - The version of the rules
-- The series that it repeats, if there is one
 
 None of this can be changed afterwards. Each run of the series also keeps its side and its place.
 
@@ -863,8 +862,9 @@ Rules that follow from this:
 - **The application gives the order**, such as A B B A. The user does not choose the side of
   the next run.
 - **The application finds repeated series itself.** An earlier undecided series counts when its
-  application, the conditions of both sides and the deciding result are the same. Text is
-  compared as it was stated, so the application offers the values of earlier series to
+  application, the part that changes with its value on both sides, all other conditions and the
+  deciding result are the same. So driver A against B is not repeated by driver B against C.
+  Text is compared as it was stated, so the application offers the values of earlier series to
   choose from.
 - **A series that was stopped halfway is continued**, not replaced by a new one. Until it is
   complete, the values are shown without a verdict, so that nobody stops at a convenient
